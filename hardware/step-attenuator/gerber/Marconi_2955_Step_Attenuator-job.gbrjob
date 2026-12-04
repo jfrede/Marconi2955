@@ -3,9 +3,9 @@
     "GenerationSoftware": {
       "Vendor": "KiCad",
       "Application": "Pcbnew",
-      "Version": "8.0.2"
+      "Version": "10.0.8+dfsg-1"
     },
-    "CreationDate": "2024-05-19T17:07:00+02:00"
+    "CreationDate": "2026-12-04T19:33:51+01:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
@@ -29,14 +29,15 @@
       "PadToTrack": 0.1,
       "TrackToTrack": 0.1,
       "MinLineWidth": 0.1483,
-      "TrackToRegion": 0.2,
-      "RegionToRegion": 0.2
+      "TrackToRegion": 0.1,
+      "RegionToRegion": 0.1
     },
     {
       "Layers": "Inner",
       "PadToPad": 0.0,
       "PadToTrack": 0.0,
       "TrackToTrack": 0.1,
+      "MinLineWidth": 1.0,
       "TrackToRegion": 0.25,
       "RegionToRegion": 0.25
     }
@@ -123,8 +124,8 @@
       "Color": "R109G116B75",
       "Thickness": 0.0994,
       "Material": "FR4",
-      "DielectricConstant": "4.5",
-      "LossTangent": "0.02",
+      "DielectricConstant": "4,5",
+      "LossTangent": "0,02",
       "Name": "F.Cu/In1.Cu",
       "Notes": "Type: dielectric layer 1 (from F.Cu to In1.Cu)"
     },
@@ -137,8 +138,8 @@
       "Type": "Dielectric",
       "Thickness": 1.265,
       "Material": "FR4",
-      "DielectricConstant": "4.5",
-      "LossTangent": "0.02",
+      "DielectricConstant": "4,5",
+      "LossTangent": "0,02",
       "Name": "In1.Cu/In2.Cu",
       "Notes": "Type: dielectric layer 2 (from In1.Cu to In2.Cu)"
     },
@@ -151,8 +152,8 @@
       "Type": "Dielectric",
       "Thickness": 0.0994,
       "Material": "FR4",
-      "DielectricConstant": "4.5",
-      "LossTangent": "0.02",
+      "DielectricConstant": "4,5",
+      "LossTangent": "0,02",
       "Name": "In2.Cu/B.Cu",
       "Notes": "Type: dielectric layer 3 (from In2.Cu to B.Cu)"
     },

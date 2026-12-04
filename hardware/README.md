@@ -19,6 +19,13 @@ Add-on boards for the Marconi 2955, as KiCad projects with Gerber files.
 ![Step attenuator board](step-attenuator/pictures/board_real.jpg)
 ![Step attenuator fitted in the instrument](step-attenuator/pictures/assembled.jpg)
 
+The photos show a V1.3 board. The design files and the 3D view are V1.5, which has not been built
+yet.
+
+Order the board with 4 layers, 1.6 mm thick, and the JLCPCB stackup JLC04161H-3313 (0.0994 mm
+prepreg) or an equivalent one. The 50 ohm traces are designed for it. With the common 7628 stackup
+they come out at about 65 ohm.
+
 ### OM345 replacement
 
 ![Original OM345 (left) and the replacement board with a MAR-7SM+ (right)](om345-replacement/pictures/original_vs_replacement.jpg)
