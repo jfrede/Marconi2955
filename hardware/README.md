@@ -16,11 +16,14 @@ Add-on boards for the Marconi 2955, as KiCad projects with Gerber files.
 ### Step attenuator
 
 ![Step attenuator, 3D view from KiCad](step-attenuator/pictures/board_CAD.png)
+![Step attenuator, 3D view of the back with the SMA jacks](step-attenuator/pictures/board_CAD_back.png)
 ![Step attenuator board](step-attenuator/pictures/board_real.jpg)
 ![Step attenuator fitted in the instrument](step-attenuator/pictures/assembled.jpg)
 
-The photos show a V1.3 board. The design files and the 3D view are V1.5, which has not been built
+The photos show a V1.3 board. The design files and the 3D views are V1.5, which has not been built
 yet.
+
+Fit the SMA jacks J1 and J2 on the back of the board and all other parts on the front.
 
 Order the board with 4 layers, 1.6 mm thick, and the JLCPCB stackup JLC04161H-3313 (0.0994 mm
 prepreg) or an equivalent one. The 50 ohm traces are designed for it. With the common 7628 stackup
