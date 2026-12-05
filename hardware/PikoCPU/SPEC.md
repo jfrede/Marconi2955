@@ -1,4 +1,4 @@
-# CPU adapter: RP2354B in the 8085 socket
+# PikoCPU: RP2354B in the 8085 socket
 
 A small board that plugs into the 8085 socket on board AB4, the processor board, in place of
 the 8085 (IC1 on the AB4 circuit diagram). An RP2354B runs the new firmware from `fw/` and

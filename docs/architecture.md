@@ -114,7 +114,7 @@ because the firmware uses the instrument's own memory map.
 | Target | Status |
 |---|---|
 | `fw/host/test_fw.c` | Runs the firmware against the emulator's hardware model |
-| `fw/target_rp2350/` | An RP2354B board in the 8085 socket ([specification](../hardware/cpu-adapter/SPEC.md)). Builds, not yet run on hardware |
+| `fw/target_rp2350/` | An RP2354B board in the 8085 socket ([specification](../hardware/PikoCPU/SPEC.md)). Builds, not yet run on hardware |
 | `fw/target8085/` | Only measures code size |
 
 On the RP2350 a PIO state machine (`bus.pio`) makes the 8085's bus cycles. The main loop

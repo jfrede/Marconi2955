@@ -1,4 +1,4 @@
-/* GPIO use of the RP2350 that replaces the 8085. See hardware/cpu-adapter/SPEC.md. */
+/* GPIO use of the RP2350 that replaces the 8085. See hardware/PikoCPU/SPEC.md. */
 #ifndef PINS_H
 #define PINS_H
 

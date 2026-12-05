@@ -9,7 +9,7 @@ Add-on boards for the Marconi 2955, as KiCad projects with Gerber files.
 | `om345-testrig/` | Test fixture for measuring an OM345 or a replacement board |
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
 | `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, not built or tested yet; see its SPEC.md) |
-| `cpu-adapter/` | RP2354B board for the 8085 socket, runs the new firmware (v1.0, not built or tested yet; see its SPEC.md) |
+| `PikoCPU/` | PikoCPU: RP2354B board for the 8085 socket, runs the new firmware (v1.0, not built or tested yet; see its SPEC.md) |
 
 ## Pictures
 
@@ -44,12 +44,12 @@ BC308B and needs -12 V besides +5 V. The second version uses a TLV3501 comparato
 and runs from +5 V alone. Specification and status:
 [10mhz-to-1mhz-v2/SPEC.md](10mhz-to-1mhz-v2/SPEC.md).
 
-### CPU adapter
+### PikoCPU
 
-![CPU adapter v1.0, 3D view from KiCad](cpu-adapter/pictures/board_CAD.png)
+![PikoCPU v1.0, 3D view from KiCad](PikoCPU/pictures/board_CAD.png)
 
 The RP2354B board that replaces the 8085 on AB4. Specification and status:
-[cpu-adapter/SPEC.md](cpu-adapter/SPEC.md).
+[PikoCPU/SPEC.md](PikoCPU/SPEC.md).
 
 ## Licence
 
@@ -63,7 +63,7 @@ allow it to be passed on as a library. It comes from SamacSys. The board file st
 footprint, so the board opens and can be fabricated as it is. To change the footprint, get the
 library for the MAR-7SM+ yourself and add it to the project as a library called `RF`.
 
-## Note on the CPU adapter's libraries and 3D models
+## Note on the libraries and 3D models of the PikoCPU
 
 The KiCad library for the SN74LVC16245ADGGR (from TI) and the STEP models for the RP2354B, the
 TSSOP-48 translators and the USB-C receptacle are not included, because their licences are
