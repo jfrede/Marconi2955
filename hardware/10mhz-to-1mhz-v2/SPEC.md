@@ -9,9 +9,9 @@ from through-hole parts that have become hard to get (74LS90, 2N2369, BC308B) an
 +5 V alone, on a board of about the same size.
 
 This document is the specification of the board and describes board v2.0 as laid out
-(`10MHz_to_1MHz_v2.kicad_pro`, Gerber files in `gerber/`).
+(`10MHz_to_1MHz_v2.kicad_pro`, Gerber files in `10MHz_to_1MHz_v2.zip`).
 
-Status: laid out, not built or tested yet. The figures for the switching threshold come from a
+Status: laid out and ordered, not built or tested yet. The figures for the switching threshold come from a
 calculation, not from a measurement.
 
 ## What the board has to do

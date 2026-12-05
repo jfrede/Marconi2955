@@ -1,6 +1,7 @@
 # Hardware
 
-Add-on boards for the Marconi 2955, as KiCad projects with Gerber files.
+Add-on boards for the Marconi 2955, as KiCad projects. Each folder has a zip file with the Gerber
+and drill files, which can be uploaded to a board maker such as JLCPCB or PCBWay as it is.
 
 | Folder | Board |
 |---|---|
@@ -8,7 +9,7 @@ Add-on boards for the Marconi 2955, as KiCad projects with Gerber files.
 | `om345-replacement/` | Replacement for the OM345 hybrid amplifier, using a MAR-7SM+ |
 | `om345-testrig/` | Test fixture for measuring an OM345 or a replacement board |
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
-| `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, not built or tested yet; see its SPEC.md) |
+| `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, ordered, not built or tested yet; see its SPEC.md) |
 | `PikoCPU/` | PikoCPU: RP2354B board for the 8085 socket, runs the new firmware (v1.0, ordered, not built or tested yet; see its SPEC.md) |
 
 ## Pictures

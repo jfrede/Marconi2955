@@ -8,7 +8,8 @@ back into the socket, the instrument runs its original firmware again.
 This document is the specification for the schematic and the layout. The firmware for it is in
 `fw/target_rp2350/`.
 
-Status: board v1.0 is laid out (`Marconi_2955_PikoCPU.kicad_pro`, Gerber files in `gerber/`)
+Status: board v1.0 is laid out (`Marconi_2955_PikoCPU.kicad_pro`, Gerber files in
+`Marconi_2955_PikoCPU-v1.0.zip`)
 and ordered, but not built or tested yet. Points still to be measured are listed at the end.
 
 ## Board v1.0 as built
