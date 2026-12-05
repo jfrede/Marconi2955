@@ -3,14 +3,14 @@
     "GenerationSoftware": {
       "Vendor": "KiCad",
       "Application": "Pcbnew",
-      "Version": "10.0.8"
+      "Version": "10.0.8+dfsg-1"
     },
-    "CreationDate": "2026-11-15T10:21:14+01:00"
+    "CreationDate": "2026-11-29T09:29:55+01:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
       "Name": "10MHz_to_1MHz_v2",
-      "GUID": "313a3130-5f74-4656-996c-65725f4d3239",
+      "GUID": "31304d48-7a5f-4746-9f5f-314d487a5f76",
       "Revision": "rev?"
     },
     "Size": {

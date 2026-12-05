@@ -1,12 +1,12 @@
-%TF.GenerationSoftware,KiCad,Pcbnew,10.0.8*%
-%TF.CreationDate,2026-11-15T10:21:14+01:00*%
-%TF.ProjectId,1:10_teiler_M2955,313a3130-5f74-4656-996c-65725f4d3239,rev?*%
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.8+dfsg-1*%
+%TF.CreationDate,2026-11-29T09:29:31+01:00*%
+%TF.ProjectId,10MHz_to_1MHz_v2,31304d48-7a5f-4746-9f5f-314d487a5f76,rev?*%
 %TF.SameCoordinates,Original*%
 %TF.FileFunction,Copper,L2,Bot*%
 %TF.FilePolarity,Positive*%
 %FSLAX46Y46*%
 G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
-G04 Created by KiCad (PCBNEW 10.0.8) date 2026-11-15 10:21:14*
+G04 Created by KiCad (PCBNEW 10.0.8+dfsg-1) date 2026-11-29 09:29:31*
 %MOMM*%
 %LPD*%
 G01*
@@ -80,9 +80,9 @@ X110390000Y-74460000D03*
 %TD*%
 D14*
 %TO.N,GND*%
-X120579300Y-78108400D03*
 X137964999Y-78232000D03*
 X122854300Y-77158400D03*
+X120579300Y-78108400D03*
 X126033701Y-88217600D03*
 X143114999Y-78232000D03*
 X113131600Y-88164900D03*
