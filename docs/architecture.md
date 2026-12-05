@@ -26,6 +26,21 @@ The emulator can run the original ROM (you need your own copy). The new firmware
 against the same hardware model. That lets us press the same keys in both and compare the
 screen and the registers.
 
+## Trying it out: the front panel in a browser
+
+```
+make -C fw panel
+fw/build/panel --eeprom EEPROM.bin --rom ROM.bin
+```
+
+Then open <http://localhost:2955/>. Both files are optional and are only read, never written.
+With a ROM image (56 KB, your own copy), the original firmware runs next to the new one. Keys,
+knob and input signals go to both, so you can switch between the two screens and compare.
+
+Below the panel you can apply an RF frequency and an audio signal. Transmitter power,
+modulation, audio frequency and the scope trace are not simulated. The character shapes are our own, because
+the character PROM is not part of this project.
+
 ## Firmware modules
 
 | Module | What it does |

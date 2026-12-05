@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marconi 2955 front panel</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --phosphor: #7dffa0;
+    --room: #23272b;
+    --panel: #d9d5c8;
+    --panel-edge: #4a443c;
+    --ink: #26231f;
+    --key: #f1eee4;
+    --key-blue: #4d7fb0;
+    --text: #e4e6e8;
+    --muted: #9aa3ab;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: 16px; background: var(--room); color: var(--text);
+         font: 14px/1.4 "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 1500px; margin: 0 auto; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; margin: 0 4px 12px; }
+  .bar + .panel { margin-bottom: 14px; }
+  fieldset { border: 0; margin: 0; padding: 0; display: flex; gap: 14px; }
+  label { display: inline-flex; gap: 7px; align-items: center; }
+  input[type=number] { width: 8.5em; font: inherit; color: var(--text); background: #14171a;
+         border: 1px solid #4a5259; border-radius: 4px; padding: 4px 6px; }
+  .muted { color: var(--muted); }
+  .lost { color: #ffb070; }
+  .panel { position: relative; }
+  .panel svg { display: block; width: 100%; height: auto; user-select: none; }
+  /* The screen area in panel units of 1574 x 822; its rows line up with the keys beside it. */
+  .panel canvas { position: absolute; left: 10.48%; top: 12.23%; width: 38.25%; height: 58.39%; }
+  text { font-family: "Helvetica Neue", Arial, sans-serif; fill: var(--ink); text-anchor: middle; }
+  .key { cursor: pointer; outline: none; }
+  .key rect { fill: var(--key); stroke: var(--ink); stroke-width: 2; }
+  .key.blue rect { fill: var(--key-blue); }
+  .key.blue text { fill: #fff; }
+  .key:hover rect { filter: brightness(1.08); }
+  .key:focus-visible rect { stroke: #d2691e; stroke-width: 4; }
+  .key:active rect, .key.down rect { filter: brightness(.8); }
+  .knob { cursor: grab; touch-action: none; }
+  .led { fill: #5a2a24; stroke: var(--ink); stroke-width: 2; }
+  .led.on { fill: #ff4a30; }
+  .frame { fill: none; stroke: var(--ink); stroke-width: 4; }
+  .fixed { fill: var(--panel); stroke: var(--ink); stroke-width: 2.5; }
+</style>
+</head>
+<body>
+<main>
+  <div class="bar">
+    <fieldset id="units">
+      <label><input type="radio" name="unit" value="ours" checked> New firmware</label>
+      <label id="original-choice"><input type="radio" name="unit" value="original"> Original firmware</label>
+    </fieldset>
+    <span class="muted" id="status"></span>
+  </div>
+
+  <div class="panel">
+    <svg id="panel" viewBox="0 0 1574 822" role="group" aria-label="Marconi 2955 front panel"></svg>
+    <canvas id="screen" width="1600" height="1024"></canvas>
+  </div>
+
+  <div class="bar">
+    <label>RF input <input type="number" id="rf" min="0" max="1000" step="any" placeholder="no signal"> MHz</label>
+    <label>AF input <input type="number" id="af" min="0" max="100" step="any" value="0"> V</label>
+    <label>SINAD of the AF signal <input type="number" id="sinad" min="0" max="60" step="any" value="20"> dB</label>
+    <span class="muted">VARIABLE: mouse wheel or drag. Digits, point, minus and Backspace work on the keyboard.</span>
+  </div>
+</main>
+
+<script>
+"use strict";
+
+/* ---- character set ------------------------------------------------------------------------
+ * The instrument's character PROM is not available. The shapes here are our own; which code
+ * means what follows docs/hardware-spec.md. A cell has 8 x 8 pixels, text uses 5 x 7 wide dots.
+ */
+const CELL_W = 40, CELL_H = 32, PX_W = 5, PX_H = 4, DOT_W = 7;
+
+/* Seven rows of five dots each. */
+const LETTERS = {
+  A: "0E11111F111111", B: "1E11111E11111E", C: "0E11101010110E", D: "1E11111111111E",
+  E: "1F10101E10101F", F: "1F10101E101010", G: "0E11101711110F", H: "1111111F111111",
+  I: "0E04040404040E", J: "0702020202120C", K: "11121418141211", L: "1010101010101F",
+  M: "111B1515111111", N: "11111915131111", O: "0E11111111110E", P: "1E11111E101010",
+  Q: "0E11111115120D", R: "1E11111E141211", S: "0F10100E01011E", T: "1F040404040404",
+  U: "1111111111110E", V: "11111111110A04", W: "1111111515150A", X: "11110A040A1111",
+  Y: "1111110A040404", Z: "1F01020408101F",
+  0: "0E11131519110E", 1: "040C040404040E", 2: "0E11010204081F", 3: "1F02040201110E",
+  4: "02060A121F0202", 5: "1F101E0101110E", 6: "0608101E11110E", 7: "1F010204080808",
+  8: "0E11110E11110E", 9: "0E11110F01020C",
+};
+const SYMBOLS = {
+  18: "00150E1F0E1500", 20: "040F140E051E04", 21: "0A0A1F0A1F0A0A", 22: "040E0E0E1F0004",
+  24: "0E110102040004", 25: "0E11171517100E", 26: "0E11171917110E", 28: "02040808080402",
+  29: "0E08080808080E", 30: "0E02020202020E", 33: "00000E100E011E", 34: "00001F0204081F",
+  36: "00001111131D10", 37: "18190204081303", 38: "0E1111110A0A1B", 39: "00001A15151515",
+  40: "01010D1311110F", 41: "10101214181412", 42: "040E1515150E04", 43: "0004041F040400",
+  44: "000000000C0408", 45: "0000001F000000", 46: "00000000000C0C", 47: "00010204081000",
+  58: "000C0C000C0C00", 93: "08040202020408", 96: "080C0E0F0E0C08",
+  126: "04040404150E04", 127: "040E1504040404",
+};
+/* Reverse-field digits; 0 and 7 exist twice. */
+const REVERSE_DIGITS = {2: 0, 3: 0, 4: 1, 5: 2, 6: 3, 7: 4, 8: 5, 9: 6, 10: 7, 11: 8, 12: 9, 19: 7};
+
+/* The scope graticule: ten divisions over 29 cells, and the codes of each kind of row. */
+const GRATICULE = [
+  {y: 4, from: 4, to: 7, fill: [0x82], codes: [0x81, 0x88, 0x9E, 0x8D, 0x8A, 0xA0, 0xA1, 0xA2, 0x88, 0x9E, 0xA3]},
+  {y: 4, from: 0, to: 7, dots: true, fill: [0xAF, 0xB0], codes: [0xAE, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6]},
+  {y: -1, from: 0, to: 7, fill: [0x80], codes: [0x83, 0x84, 0x85, 0x86, 0x87, 0x89, 0x8B]},
+  {y: 0, from: 0, to: 7, fill: [0x9F], codes: [0x8C, 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x93, 0x94, 0x8E, 0x8F, 0x9D]},
+  {y: 4, from: 0, to: 7, fill: [0x82], codes: [0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x96, 0x97, 0xAD]},
+  {y: 4, from: 0, to: 7, dots: true, fill: [0xB8, 0xB9], codes: [0xB7, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF]},
+  {y: 4, from: 0, to: 4, fill: [0x82], codes: [0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xA5, 0xA6, 0xAC]},
+];
+
+const isFlashing = code => code >= 192 && code < 224;
+const isDim = code => (code >= 128 && code < 192) || code >= 224;
+
+/* Draws one character; px() fills a rectangle of pixels, dots() a text pattern. */
+function drawGlyph(code, px, dots) {
+  const reversed = pattern => { px(0, 0, 8, 8); dots(pattern, true); };
+
+  if (code === 32 || code === 128) return;
+  if (code >= 193 && code <= 218) return dots(LETTERS[String.fromCharCode(code - 128)]);
+  if (code >= 97 && code <= 122) return reversed(LETTERS[String.fromCharCode(code - 32)]);
+  if (code in REVERSE_DIGITS) return reversed(LETTERS[REVERSE_DIGITS[code]]);
+  if (code === 0) return reversed(SYMBOLS[45]);
+  if (code === 1) return reversed(SYMBOLS[46]);
+  if (code === 31) return px(0, 0, 8, 8);
+  if (code in SYMBOLS) return dots(SYMBOLS[code]);
+  const letter = LETTERS[String.fromCharCode(code)];
+  if (letter && code < 128) return dots(letter);
+
+  switch (code) {
+    case 0x23: return px(0, 1, 8, 1);                       /* underline of the row above */
+    case 0x3B: return px(0, 7, 8, 1);                       /* top edge of reverse-field text */
+    case 0x3C: px(0, 4, 8, 1); return px(0, 4, 1, 4);       /* soft key box */
+    case 0x3E: px(0, 4, 8, 1); return px(0, 0, 1, 5);
+    case 0x3F: return px(0, 0, 1, 8);
+    case 0x40: return px(0, 4, 8, 1);
+    case 0x5B: px(0, 4, 5, 1); for (let i = 5; i < 8; i++) px(i, i, 1, 1); return;
+    case 0x5C: px(0, 4, 4, 1); for (let i = 4; i < 8; i++) px(i, 7 - i, 1, 1); return;
+    case 0x5D: for (let i = 0; i < 8; i++) px(Math.min(i, 7 - i), i, 1, 1); return;
+    case 0xDC: return px(0, 1, 8, 2);                       /* entry cursor */
+    case 0xEE: return px(0, 7, 8, 1);                       /* bar chart scale: 100 % */
+    case 0xEF: return px(0, 4, 5, 1);
+    case 0xFE: return px(0, 1, 5, 1);
+    case 0xFF: return px(0, 0, 5, 1);
+  }
+  if (code >= 0xE0) {                                       /* bar, or its mirror image */
+    const left = code < 0xF0 ? 1 : 0, piece = code & 15, bottom = piece >= 9;
+    const height = bottom ? 4 : 8, filled = bottom ? piece - 9 : piece;
+    px(left, 0, 1, height);
+    px(left + 6, 0, 1, height);
+    px(left, height - filled, 7, filled);
+    if (bottom) px(left, 4, 7, 1);
+    return;
+  }
+  for (const row of GRATICULE) {
+    const k = row.codes.indexOf(code);
+    if (k < 0 && !row.fill.includes(code)) continue;
+    const x = k < 0 ? -1 : Math.floor(2 + k * 160 / 7) % 8;
+    const start = k === 0 && row.codes.length > 7 ? x : 0;
+    const end = k === 10 ? x : 7;
+    if (row.y >= 0)
+      for (let i = start; i <= end; i++)
+        if (!row.dots || i % 2 === 0) px(i, row.y, 1, 1);
+    if (k >= 0) px(x, row.from, 1, row.to - row.from + 1);
+    return;
+  }
+  px(1, 0, 6, 1); px(1, 6, 6, 1); px(1, 0, 1, 7); px(6, 0, 1, 7);  /* unknown */
+}
+
+const screen = document.getElementById("screen").getContext("2d");
+const phosphor = getComputedStyle(document.documentElement).getPropertyValue("--phosphor");
+
+function drawCell(row, col, code, flashOn) {
+  const x0 = col * CELL_W, y0 = row * CELL_H;
+  screen.globalAlpha = 1;
+  screen.clearRect(x0, y0, CELL_W, CELL_H);
+  if (isFlashing(code) && !flashOn) return;
+  screen.globalAlpha = isDim(code) ? 0.6 : 1;
+  screen.fillStyle = phosphor;
+  drawGlyph(code,
+    (x, y, w, h) => screen.fillRect(x0 + x * PX_W, y0 + y * PX_H, w * PX_W, h * PX_H),
+    (pattern, erase) => {
+      for (let r = 0; r < 7; r++) {
+        const bits = parseInt(pattern.substr(r * 2, 2), 16);
+        for (let c = 0; c < 5; c++) {
+          if (!(bits & (16 >> c))) continue;
+          const at = [x0 + 2 + c * DOT_W, y0 + r * PX_H, DOT_W, PX_H];
+          if (erase) screen.clearRect(...at); else screen.fillRect(...at);
+        }
+      }
+    });
+}
+
+/* ---- front panel -------------------------------------------------------------------------- */
+
+const SVG = "http://www.w3.org/2000/svg";
+const panel = document.getElementById("panel");
+
+function add(parent, name, attributes, text) {
+  const node = document.createElementNS(SVG, name);
+  for (const key in attributes) node.setAttribute(key, attributes[key]);
+  if (text !== undefined) node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+
+function caption(x, y, text, size = 15, weight = 700) {
+  add(panel, "text", {x, y, "font-size": size, "font-weight": weight}, text);
+}
+
+/* A frame with its captions set into the top line. */
+function captionedFrame(x, y, w, h, captions) {
+  add(panel, "rect", {x, y, width: w, height: h, rx: 6, class: "frame"});
+  for (const [cx, text] of captions) {
+    const width = text.length * 11 + 8;
+    add(panel, "rect", {x: cx - width / 2, y: y - 8, width, height: 16, fill: "var(--panel)"});
+    caption(cx, y + 5, text);
+  }
+}
+
+const ROWS = [123, 185, 244, 304, 364, 424, 482, 542];
+const MODE = 904, FUNCTION = 999, FIELD = 1094;
+
+/* x, y, matrix row, matrix column, label (| separates lines), blue */
+const KEYS = [
+  [MODE, ROWS[0], 0, 0, "Tx", 1], [MODE, ROWS[1], 6, 0, "Rx", 1], [MODE, ROWS[2], 7, 0, "DUPLEX", 1],
+  [MODE, ROWS[3], 3, 0, "TONES", 1], [MODE, ROWS[4], 4, 0, "BAR|CHART", 1], [MODE, ROWS[5], 1, 0, "SCOPE", 1],
+  [MODE, ROWS[6], 5, 0, "HOLD|DISPLAY", 1], [MODE, ROWS[7], 2, 0, "HELP"],
+  [FUNCTION, ROWS[0], 0, 1, "AF|GEN"], [FUNCTION, ROWS[1], 6, 1, "Rx=Tx|FREQ"], [FUNCTION, ROWS[2], 7, 1, "RF|GEN"],
+  [FUNCTION, ROWS[3], 3, 1, "SET|MOD"], [FUNCTION, ROWS[4], 4, 1, "MOD|ON-OFF"], [FUNCTION, ROWS[5], 1, 1, "SINAD|S/N"],
+  [FUNCTION, ROWS[6], 5, 1, "DIST'N|ON-OFF"], [FUNCTION, ROWS[7], 2, 1, "AC|DC"],
+  [FIELD, ROWS[0], 0, 2, "FREQ"], [FIELD, ROWS[1], 6, 2, "LEVEL"], [FIELD, ROWS[2], 7, 2, "Δ|INCR"],
+  [FIELD, ROWS[3], 3, 2, "STORE"], [FIELD, ROWS[4], 4, 2, "RECALL"],
+  [FIELD, ROWS[6], 5, 2, "BAND|PASS"], [FIELD, ROWS[7], 2, 2, "LOW|PASS"],
+  [1166, ROWS[0], 6, 3, "7"], [1236, ROWS[0], 7, 3, "8"], [1309, ROWS[0], 0, 4, "9"],
+  [1166, ROWS[1], 3, 3, "4"], [1236, ROWS[1], 4, 3, "5"], [1309, ROWS[1], 5, 3, "6"],
+  [1166, ROWS[2], 0, 3, "1"], [1236, ROWS[2], 1, 3, "2"], [1309, ROWS[2], 2, 3, "3"],
+  [1166, ROWS[3], 1, 4, "0"], [1236, ROWS[3], 4, 4, "."], [1309, ROWS[3], 5, 4, "-"],
+  [1309, ROWS[4], 2, 4, "DELETE"],
+  [1381, ROWS[0], 0, 5, "MHz|V"], [1381, ROWS[1], 3, 5, "kHz|mV"], [1381, ROWS[2], 1, 5, "Hz|µV"],
+  [1381, ROWS[3], 5, 5, "dB"], [1381, ROWS[4], 2, 5, "dBm"],
+  [1457, ROWS[0], 6, 5, "FM"], [1457, ROWS[1], 7, 5, "AM|%"], [1457, ROWS[2], 4, 5, "ΦM|RAD"],
+  [1381, ROWS[6], 5, 6, "FREQ|↑"], [1457, ROWS[6], 5, 7, "LEVEL|↑"],
+  [1381, ROWS[7], 2, 6, "FREQ|↓"], [1457, ROWS[7], 2, 7, "LEVEL|↓"],
+  [1419, 637, 1, 6, "SELECT|← →"],
+  [446, 701, 3, 6, "▲|▼"], [511, 701, 3, 7, "◀ ▶"], [576, 701, 7, 7, "SINGLE"],
+  [446, 761, 4, 6, "▼|▲"], [511, 761, 4, 7, "▶ ◀"], [576, 761, 7, 6, "REP"],
+];
+const KEY_NAMES = {"▲|▼": "VERT expand", "▼|▲": "VERT compress", "◀ ▶": "HORIZ expand", "▶ ◀": "HORIZ compress"};
+
+const LEDS = [[1507, ROWS[0], 0x20], [1507, ROWS[1], 0x80], [1507, ROWS[2], 0x40], [1338, 640, 0x10], [1488, 640, 0x08]];
+
+const send = path => fetch(path, {method: "POST"}).catch(() => {});
+const pressKey = (row, col) => send(`/key?${row},${col}`);
+
+function buildPanel() {
+  add(panel, "rect", {x: 2, y: 2, width: 1570, height: 818, rx: 26, fill: "var(--panel)",
+                      stroke: "var(--panel-edge)", "stroke-width": 4});
+  caption(185, 42, "MARCONI INSTRUMENTS", 20);
+  caption(1372, 42, "radio communications test set 2955", 20);
+  add(panel, "rect", {x: 108, y: 66, width: 716, height: 548, rx: 22, fill: "#0c0f0d",
+                      stroke: "var(--panel-edge)", "stroke-width": 6});
+
+  captionedFrame(866, 70, 76, 508, [[MODE, "MODE"]]);
+  caption(FUNCTION, 75, "FUNCTION");
+  captionedFrame(1056, 70, 476, 326, [[1236, "DATA"], [1381, "FREQ/LEVEL"], [1484, "MOD"]]);
+  caption(FIELD + 2, 447, "AF FILTERS");
+  caption(1242, 447, "VARIABLE");
+  caption(1419, 447, "Δ INCREMENT");
+  captionedFrame(404, 642, 406, 154, [[612, "OSCILLOSCOPE"]]);
+  caption(446, 668, "VERT", 13); caption(511, 668, "HORIZ", 13); caption(576, 668, "SWEEP", 13);
+  captionedFrame(1274, 640, 258, 154, []);
+
+  /* Controls and sockets that are only drawn. */
+  caption(150, 664, "SUPPLY"); caption(150, 683, "ON");
+  add(panel, "circle", {cx: 150, cy: 727, r: 20, class: "fixed"});
+  add(panel, "rect", {x: 143, y: 724, width: 14, height: 40, rx: 7, class: "fixed"});
+  for (const [x, text] of [[256, "VOLUME"], [352, "INTENSITY"]]) {
+    caption(x, 664, text);
+    add(panel, "circle", {cx: x, cy: 727, r: 25, class: "fixed"});
+  }
+  caption(726, 668, "POSITION", 13);
+  for (const [x, text] of [[676, "↕"], [772, "↔"]]) {
+    caption(x, 692, text, 16);
+    add(panel, "circle", {cx: x, cy: 732, r: 25, class: "fixed"});
+  }
+  for (const [x, a, b] of [[901, "EXT MOD", "INPUT"], [997, "AF", "INPUT"], [1093, "AF GEN", "OUTPUT"], [1201, "ACCESSORY", "IN/OUT"]]) {
+    caption(x, 650, a, 14); caption(x, 668, b, 14);
+    add(panel, "circle", {cx: x, cy: 727, r: a === "ACCESSORY" ? 42 : 33, class: "fixed"});
+    if (a !== "ACCESSORY") add(panel, "circle", {cx: x, cy: 727, r: 12, class: "fixed"});
+  }
+  for (const [x, text, r] of [[1341, "30 W MAX", 44], [1488, "0.5 W MAX", 36]]) {
+    caption(x, 672, text, 12);
+    add(panel, "circle", {cx: x, cy: 732, r, class: "fixed"});
+    add(panel, "circle", {cx: x, cy: 732, r: 12, class: "fixed"});
+  }
+  caption(1419, 712, "50 Ω", 13); caption(1419, 734, "RF", 17); caption(1419, 754, "IN/OUT", 13);
+
+  for (const [x, y, bit] of LEDS)
+    add(panel, "circle", {cx: x, cy: y, r: 9, class: "led", "data-bit": bit});
+
+  for (const [x, y, row, col, label, blue] of KEYS) {
+    const name = KEY_NAMES[label] || label.replace("|", " ");
+    const key = add(panel, "g", {class: blue ? "key blue" : "key", tabindex: 0, role: "button",
+                                 "aria-label": name, "data-key": label});
+    add(key, "rect", {x: x - 29, y: y - 24, width: 58, height: 48, rx: 7});
+    const lines = label.split("|");
+    const size = label.length === 1 ? 24 : label.length === 2 ? 20 : 12.5;
+    lines.forEach((line, i) => add(key, "text", {
+      x, y: y + size * 0.36 + (i - (lines.length - 1) / 2) * 17,
+      "font-size": size, "font-weight": 600}, line));
+    key.addEventListener("click", () => pressKey(row, col));
+    key.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        pressKey(row, col);
+      }
+    });
+  }
+  buildKnob(1242, 514);
+}
+
+function buildKnob(cx, cy) {
+  const STEP_DEGREES = 12, DRAG_PIXELS = 6;
+  const knob = add(panel, "g", {class: "knob"});
+  add(knob, "circle", {cx, cy, r: 46, fill: "var(--key)", stroke: "var(--ink)", "stroke-width": 3});
+  const mark = add(knob, "circle", {cx, cy: cy - 30, r: 7, fill: "var(--ink)"});
+  let angle = 0, dragX = null;
+
+  const turn = steps => {
+    if (!steps) return;
+    angle += steps * STEP_DEGREES;
+    mark.setAttribute("transform", `rotate(${angle} ${cx} ${cy})`);
+    send(`/knob?${steps}`);
+  };
+  knob.addEventListener("wheel", event => {
+    event.preventDefault();
+    turn(event.deltaY < 0 ? 1 : -1);
+  }, {passive: false});
+  knob.addEventListener("pointerdown", event => {
+    dragX = event.clientX;
+    knob.setPointerCapture(event.pointerId);
+  });
+  knob.addEventListener("pointermove", event => {
+    if (dragX === null) return;
+    const steps = Math.trunc((event.clientX - dragX) / DRAG_PIXELS);
+    dragX += steps * DRAG_PIXELS;
+    turn(steps);
+  });
+  for (const type of ["pointerup", "pointercancel"])
+    knob.addEventListener(type, () => { dragX = null; });
+}
+
+buildPanel();
+
+/* ---- keyboard and signals ----------------------------------------------------------------- */
+
+document.addEventListener("keydown", event => {
+  if (event.target.matches("input[type=number]") || event.ctrlKey || event.metaKey || event.altKey) return;
+  const label = {Backspace: "DELETE", ",": "."}[event.key] || event.key;
+  const key = /^([0-9.-]|DELETE)$/.test(label) && KEYS.find(k => k[4] === label);
+  if (!key) return;
+  event.preventDefault();
+  pressKey(key[2], key[3]);
+  const node = panel.querySelector(`[data-key="${label}"]`);
+  node.classList.add("down");
+  setTimeout(() => node.classList.remove("down"), 120);
+});
+
+const field = id => document.getElementById(id);
+
+const NOTCH_GAIN = 10; /* the path behind the notch filter amplifies by this factor */
+
+function sendSignals() {
+  const volts = Math.max(0, Number(field("af").value));
+  send(`/rf?${Math.max(0, Math.round(Number(field("rf").value) * 1e6))}`);
+  send(`/af?${volts},${NOTCH_GAIN * volts / 10 ** (Number(field("sinad").value) / 20)}`);
+}
+for (const id of ["rf", "af", "sinad"]) field(id).addEventListener("change", sendSignals);
+
+/* ---- display refresh ---------------------------------------------------------------------- */
+
+const REFRESH_MS = 40, FLASH_ON_MS = 300, FLASH_PERIOD_MS = 900;
+let shown = [], shownFlash = true, connected = false;
+
+/* unitCount is 0 while the panel program does not answer. */
+function showConnection(unitCount) {
+  const status = field("status");
+  status.textContent = ["The panel program is not running.", "", "Keys and signals go to both."][unitCount];
+  status.className = unitCount ? "muted" : "lost";
+  field("original-choice").hidden = unitCount < 2;
+  if (unitCount && !connected) sendSignals();
+  connected = unitCount > 0;
+}
+
+async function refresh() {
+  try {
+    const units = await (await fetch("/state")).json();
+    const wanted = document.querySelector("input[name=unit]:checked").value;
+    const unit = units.find(u => u.name === wanted) || units[0];
+    const flashOn = Date.now() % FLASH_PERIOD_MS < FLASH_ON_MS;
+
+    showConnection(units.length);
+    for (let i = 0; i < unit.screen.length / 2; i++) {
+      const code = parseInt(unit.screen.substr(i * 2, 2), 16);
+      if (code !== shown[i] || (isFlashing(code) && flashOn !== shownFlash))
+        drawCell(Math.floor(i / 40), i % 40, code, flashOn);
+      shown[i] = code;
+    }
+    shownFlash = flashOn;
+    for (const led of panel.querySelectorAll(".led"))
+      led.classList.toggle("on", (unit.leds & led.dataset.bit) !== 0);
+  } catch {
+    showConnection(0);
+  }
+  setTimeout(refresh, REFRESH_MS);
+}
+refresh();
+</script>
+</body>
+</html>

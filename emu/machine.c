@@ -75,7 +75,8 @@ static uint8_t read_status(const machine *m)
 
 /*
  * Voltmeter front end: ten ranges selected by E03E bits 7, 1 and E03D bits 3, 2.
- * Each range gives volts per ADC count. E03D bit 0 inserts the notch filter.
+ * Each range gives volts per ADC count. E03D bit 0 inserts the notch filter;
+ * bit 1 connects the power meter instead, which takes its reading from adc[2].
  */
 static uint8_t read_af_adc(const machine *m)
 {
@@ -89,6 +90,9 @@ static uint8_t read_af_adc(const machine *m)
     uint8_t e3d = m->io[0xE03D - IO_BASE], e3e = m->io[0xE03E - IO_BASE];
     uint8_t key = (uint8_t)((e3e & 0x82u) | (e3d & 0x0Cu));
     double input = (e3d & 1u) ? m->af_notch_volts : m->af_volts;
+
+    if (e3d & 2u)
+        return m->adc[2];
 
     for (size_t i = 0; i < sizeof ranges / sizeof ranges[0]; i++) {
         if (ranges[i].switches == key) {
