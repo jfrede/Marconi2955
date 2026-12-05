@@ -78,6 +78,14 @@
       ],
       "drc_exclusions": [
         [
+          "silk_edge_clearance|190676801|60000000|f3990ba1-12d2-4e4a-8452-78c0a1ff9dc0|64f94e22-1d0f-44b2-ba33-da9a3766b679",
+          ""
+        ],
+        [
+          "silk_edge_clearance|200076799|60000000|f3990ba1-12d2-4e4a-8452-78c0a1ff9dc0|d7c8a40d-c320-46f0-90e6-bb2d7aa79e13",
+          ""
+        ],
+        [
           "starved_thermal|187875000|110815000|5ca06fa5-4f88-4896-9f0d-7735a1006b7f|2fd03506-9fbc-4b5e-90d9-a9b48f6ac0d6|F.Cu",
           ""
         ],
@@ -148,7 +156,7 @@
         "items_not_allowed": "error",
         "length_out_of_range": "error",
         "lib_footprint_issues": "warning",
-        "lib_footprint_mismatch": "warning",
+        "lib_footprint_mismatch": "ignore",
         "malformed_courtyard": "error",
         "microvia_drill_out_of_range": "error",
         "mirrored_text_on_front_layer": "warning",

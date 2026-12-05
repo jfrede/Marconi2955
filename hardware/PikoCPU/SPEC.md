@@ -9,7 +9,7 @@ This document is the specification for the schematic and the layout. The firmwar
 `fw/target_rp2350/`.
 
 Status: board v1.0 is laid out (`Marconi_2955_PikoCPU.kicad_pro`, Gerber files in `gerber/`)
-but not built or tested yet. Points still to be measured are listed at the end.
+and ordered, but not built or tested yet. Points still to be measured are listed at the end.
 
 ## Board v1.0 as built
 
