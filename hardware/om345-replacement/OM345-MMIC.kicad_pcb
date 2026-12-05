@@ -79,7 +79,7 @@
 	)
 	(net 0 "")
 	(net 1 "Net-(IC1-RF-OUT_AND_DC-IN)")
-	(net 2 "Net-(FB1-Pad1)")
+	(net 2 "Net-(L1-Pad1)")
 	(net 3 "Net-(IC1-RF_IN)")
 	(net 4 "GND")
 	(net 5 "Net-(J1-Pin_4)")
@@ -413,9 +413,10 @@
 		(at 137.668 79.248 180)
 		(descr "Inductor SMD 0805 (2012 Metric), square (rectangular) end terminal, IPC-7351 nominal with elongated pad for handsoldering. (Body size source: https://docs.google.com/spreadsheets/d/1BsfQQcO9C6DZCsRaXUlFlo91Tg2WpOkGARC1WS5S8t0/edit?usp=sharing), generated with kicad-footprint-generator")
 		(tags "inductor handsolder")
-		(property "Reference" "CHK"
+		(property "Reference" "L1"
 			(at 0 1.524 180)
 			(layer "F.SilkS")
+			(hide yes)
 			(uuid "02b9911f-66ef-4bde-984c-360dfae97fa4")
 			(effects
 				(font
@@ -424,7 +425,7 @@
 				)
 			)
 		)
-		(property "Value" "1k"
+		(property "Value" "100nH"
 			(at 0 1.65 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -448,7 +449,7 @@
 				)
 			)
 		)
-		(property "Description" "Ferrite bead, small symbol"
+		(property "Description" "Inductor, small symbol"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -460,7 +461,31 @@
 				)
 			)
 		)
-		(property ki_fp_filters "Inductor_* L_* *Ferrite*")
+		(property "Manufacturer" "Delta Electronics"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0de63c72-befc-4e87-a2f1-5ed63ea05748")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "MPN" "0805CT-101EGTS"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "85d73e4b-14ee-4b85-9b7e-c339af7c03af")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property ki_fp_filters "Choke_* *Coil* Inductor_* L_*")
 		(path "/fbfe9ac0-03ee-466b-bb34-a2ca7f2402f6")
 		(sheetname "/")
 		(sheetfile "OM345-MMIC.kicad_sch")
@@ -565,6 +590,17 @@
 			(layer "F.Fab")
 			(uuid "309acc2a-9c63-474b-b783-f8b2cd8517a2")
 		)
+		(fp_text user "CHK"
+			(at 0 1.524 180)
+			(layer "F.SilkS")
+			(uuid "16cedac4-4cea-4c33-8c20-95f235b59ae1")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
 		(fp_text user "${REFERENCE}"
 			(at 0 0 0)
 			(layer "F.Fab")
@@ -581,7 +617,7 @@
 			(size 1.15 1.4)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.217391)
-			(net 2 "Net-(FB1-Pad1)")
+			(net 2 "Net-(L1-Pad1)")
 			(pintype "passive")
 			(teardrops
 				(best_length_ratio 0.5)
@@ -1401,7 +1437,7 @@
 			(size 1.2 1.4)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.208333)
-			(net 2 "Net-(FB1-Pad1)")
+			(net 2 "Net-(L1-Pad1)")
 			(pintype "passive")
 			(teardrops
 				(best_length_ratio 0.5)
@@ -1726,7 +1762,7 @@
 	)
 	(zone
 		(net 2)
-		(net_name "Net-(FB1-Pad1)")
+		(net_name "Net-(L1-Pad1)")
 		(layer "F.Cu")
 		(uuid "337700df-d053-40c9-8015-2749a1a4c723")
 		(name "$teardrop_padvia$")
@@ -2000,7 +2036,7 @@
 	)
 	(zone
 		(net 2)
-		(net_name "Net-(FB1-Pad1)")
+		(net_name "Net-(L1-Pad1)")
 		(layer "F.Cu")
 		(uuid "e70798df-4ad9-44c6-9e27-90c2729e55ab")
 		(name "$teardrop_padvia$")

@@ -6,7 +6,7 @@ and drill files, which can be uploaded to a board maker such as JLCPCB or PCBWay
 | Folder | Board |
 |---|---|
 | `step-attenuator/` | Solid-state replacement for the coarse step attenuator |
-| `om345-replacement/` | Replacement for the OM345 hybrid amplifier, using a MAR-7SM+ |
+| `om345-replacement/` | Replacement for the OM345 hybrid amplifier, using a MAR-7SM+ or a MAR-2SM+ |
 | `om345-testrig/` | Test fixture for measuring an OM345 or a replacement board |
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
 | `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, ordered, not built or tested yet; see its SPEC.md) |
@@ -34,7 +34,40 @@ they come out at about 65 ohm.
 
 ![Original OM345 (left) and the replacement board with a MAR-7SM+ (right)](om345-replacement/pictures/original_vs_replacement.jpg)
 ![Two replacement boards fitted in the instrument](om345-replacement/pictures/fitted.jpg)
-![Frequency response of the original OM345 and the replacement, 0-1 GHz](om345-replacement/pictures/response.png)
+![Gain from 1 MHz to 1 GHz of three replacement boards and two original OM345 modules](om345-replacement/pictures/response.png)
+
+The bias resistor R1 sets the MMIC's current from the instrument's +12 V: 340 ohm for a
+MAR-7SM+, 261 ohm for a MAR-2SM+. The bias choke L1, marked CHK on the board, is a 100 nH
+wirewound inductor, Delta Electronics 0805CT-101EGTS. A 1k ferrite bead in 0805 fits the
+same pads and works as well; the measurements below compare the two.
+
+Gain in dB, measured in the test fixture (`om345-testrig/`) with the tracking generator of a
+spectrum analyzer:
+
+| Board | 10 MHz | 100 MHz | 300 MHz | 500 MHz | 800 MHz | 900 MHz | 1 GHz |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Replacement, MAR-7SM+, 100 nH, four boards | 13.8 | 13.7 to 13.8 | 13.4 to 13.5 | 12.4 to 12.7 | 14.0 to 14.1 | 13.9 to 14.0 | 13.8 to 13.9 |
+| Replacement, MAR-7SM+, 1k ferrite bead | 13.8 | 14.2 | 13.6 | 12.4 | 13.5 | 13.1 | 13.2 |
+| Replacement, MAR-2SM+, 100 nH | 12.8 | 12.8 | 12.8 | 12.2 | 13.7 | 13.7 | 13.6 |
+| Original OM345, sample 1 | 12.6 | 12.7 | 12.7 | 12.1 | 13.4 | 11.7 | 7.6 |
+| Original OM345, sample 2 | 12.5 | 12.6 | 12.6 | 12.0 | 13.4 | 12.3 | 9.7 |
+
+- Up to 800 MHz the MAR-2SM+ board matches the original within 0.2 dB, and the MAR-7SM+ board
+  has about 1 dB more gain.
+- The OM345 is specified up to 800 MHz and falls off above it. The instrument uses it up to
+  1 GHz, where the replacement has 4 to 6 dB more gain.
+- The ferrite bead gives up to 0.4 dB more gain between 40 and 300 MHz and up to 0.8 dB less
+  above 800 MHz than the inductor. The 340 ohm bias resistor alone costs about 0.6 dB, so no
+  choke can gain more than that.
+- The dip around 550 MHz and the peaks near 800 and 950 MHz are the same on all boards,
+  including the originals, so they come from the test fixture.
+
+How it was measured: a 10 dB attenuator sits in front of the fixture's input, as there is a pad in
+front of the OM345 in the instrument. Without it, a MAR-7SM+ board measured about 6 dB low,
+independent of the level. The reference is a replacement board with a 0 ohm resistor in place of
+the MMIC, measured in the same set-up, so the attenuator, the fixture and the cables cancel. Below
+about 1 MHz this reference does not hold: the fixture's 10 nF coupling capacitors act differently
+with the 0 ohm board than with an amplifier.
 
 ### 10 MHz to 1 MHz converter
 
