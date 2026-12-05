@@ -14400,7 +14400,7 @@
 		(in_bom yes)
 		(on_board yes)
 		(in_pos_files yes)
-		(dnp no)
+		(dnp yes)
 		(fields_autoplaced yes)
 		(uuid "2e9c87da-b160-4716-801a-ea3a29c506da")
 		(property "Reference" "J2"
