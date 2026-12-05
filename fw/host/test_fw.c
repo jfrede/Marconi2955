@@ -68,6 +68,74 @@ static void test_keys(void)
     m.key_row = m.key_col = -1;
 }
 
+/* Presses a key and checks the LEDs after the next main loop pass. Expected values are those
+ * of the original firmware in the emulator. */
+static void check_leds_after(int row, int col, uint8_t expected, const char *what)
+{
+    if (row >= 0)
+        app_key(KEY_CODE(row, col));
+    poll_all();
+    if (m.leds != expected) {
+        printf("FAIL: LEDs %s: %02X, expected %02X\n", what, m.leds, expected);
+        failures++;
+    }
+}
+
+static void test_leds(void)
+{
+    check_leds_after(-1, 0, 0x30, "RX at start (FM, N socket)");
+    check_leds_after(1, 6, 0x28, "RX after SELECT (BNC socket)");
+    check_leds_after(0, 0, 0x30, "TX (FM, its own N socket)");
+    check_leds_after(4, 5, 0x50, "TX after PM");
+    check_leds_after(7, 5, 0x90, "TX after AM");
+    check_leds_after(1, 6, 0x88, "TX after SELECT");
+    check_leds_after(6, 0, 0x28, "back to RX");
+    check_leds_after(0, 1, 0x08, "AUDIO TEST (modulation LEDs off)");
+    check_leds_after(6, 0, 0x28, "RX after AUDIO TEST");
+    check_leds_after(7, 0, 0x38, "DUPLEX two port");
+    check_leds_after(1, 6, 0x30, "DUPLEX one port");
+    check_leds_after(4, 5, 0x50, "DUPLEX after the PM key");
+    check_leds_after(3, 0, 0x50, "TONES");
+    check_leds_after(3, 0, 0x50, "TONES again");
+}
+
+/* Presses a key and checks the generator modulation: the fixed 1 kHz source level, the
+ * modulation bits of the routing register (with the band bits of 300 MHz) and the output mode.
+ * Checked before the main loop runs, because an S/N measurement switches the output off for a while;
+ * after a key that changes nothing the output mode is not checked (ANY). */
+#define ANY 0xFFu
+static void check_modulation_after(int row, int col, uint8_t level, uint8_t routing, uint8_t output,
+                                   const char *what)
+{
+    app_key(KEY_CODE(row, col));
+    uint8_t got_level = m.io[REG_MOD_LEVEL - IO_BASE];
+    uint8_t got_routing = m.io[REG_ROUTING - IO_BASE] & 0x0Fu;
+    uint8_t got_output = m.io[REG_LEVEL_DAC_LOW - IO_BASE] & 0x0Fu;
+    if (got_level != level || got_routing != routing || (output != ANY && got_output != output)) {
+        printf("FAIL: modulation %s: %02X %X %X, expected %02X %X %X\n", what, got_level, got_routing,
+               got_output, level, routing, output);
+        failures++;
+    }
+    poll_all();
+}
+
+/* Values from the original firmware for the same settings typed by hand. */
+static void test_mod_presets(void)
+{
+    check_modulation_after(4, 5, 0x8C, 0x6, 4, "PM key: 1 kHz, 3.5 rad");
+    check_modulation_after(7, 5, 0x80, 0xB, 3, "AM key: 1 kHz, 50 %");
+    app_key(KEY_MOD_ON_OFF);
+    check_modulation_after(6, 5, 0x8C, 0xA, 4, "FM key after MOD OFF: 1 kHz, 3.5 kHz, on again");
+    app_key(KEY_SET_MOD);
+    app_key(KEY_LEVEL);
+    check_modulation_after(7, 5, 0x8C, 0xA, ANY, "AM key in SET MOD LEVEL without entry");
+    app_key(KEY_2);
+    check_modulation_after(4, 5, 0x50, 0x6, 4, "2 PM in SET MOD LEVEL");
+    check_modulation_after(6, 5, 0x50, 0x6, ANY, "FM key in SET MOD LEVEL without entry");
+    app_key(KEY_RF_GEN);
+    check_modulation_after(6, 5, 0x8C, 0xA, 4, "FM key with RF GEN selected");
+}
+
 static void read_screen_lines(FILE *f, char lines[][LINE_SIZE], int count)
 {
     for (int i = 0; i < count; i++) {
@@ -272,6 +340,8 @@ int main(int argc, char **argv)
                     poll_all();
             } else if (sscanf(line, "peek %x", &addr) == 1) {
                 printf("%04X=%02X\n", addr, hal_read((uint16_t)addr));
+            } else if (!strncmp(line, "leds", 4)) {
+                printf("leds=%02X\n", m.leds);
             } else if (sscanf(line, "rawscreen %d %d", &a, &b) == 2) {
                 for (int row = a; row <= b; row++) {
                     printf("%2d|", row);
@@ -411,6 +481,10 @@ int main(int argc, char **argv)
     app_init();
     if (argc == 3)
         replay(argv[1], argv[2]);
+    else {
+        test_mod_presets();
+        test_leds();
+    }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;
 }

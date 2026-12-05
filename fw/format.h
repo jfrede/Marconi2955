@@ -8,6 +8,9 @@
 char *put_fixed(char *out, uint32_t value, uint8_t decimals);
 char *put_text(char *out, const char *text);
 
+/* A phase deviation given in 0.0001 rad, as "1.25RAD". */
+char *put_radians(char *out, uint32_t ten_thousandths);
+
 /* Prints text and blanks the rest of the field. */
 void print_field(uint8_t col, uint8_t row, const char *text, uint8_t width);
 

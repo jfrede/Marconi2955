@@ -50,7 +50,7 @@ the character PROM is not part of this project.
 | `meter.c` | The AF voltmeter, SINAD, S/N, distortion, range switching |
 | `level.c` | RF output level: attenuator and fine DAC |
 | `synth.c` | RF generator frequency |
-| `modulation.c` | FM and AM of the RF generator |
+| `modulation.c` | FM, AM and PM of the RF generator |
 | `rfcounter.c` | The RF frequency counter |
 | `afcounter.c` | The audio frequency counter |
 | `bargraph.c` | Bar charts made of characters |
@@ -67,6 +67,7 @@ the character PROM is not part of this project.
 | `params.c` | Permanent parameters in the EEPROM |
 | `screen.c`, `format.c` | Writing characters and formatting numbers |
 | `keys.c` | Finding which key is pressed |
+| `leds.c` | The modulation and socket LEDs |
 | `control.c` | Shared write register at `EE00` |
 | `hal.h` | The connection to the hardware |
 

@@ -15,6 +15,7 @@
  *   vin V [VN]     apply V volts to the voltmeter, VN volts behind the notch filter
  *   status VALUE   set the static bits (6-0) of the EE00 status input
  *   peek ADDR      print one memory byte (hex address)
+ *   leds           print the front panel LED latch (E024)
  *   runto ADDR N   run until the program counter reaches ADDR, at most N T-states
  *   watch ADDR     count reads of ADDR per program counter
  *   watchlist      print the counts collected by watch
@@ -120,6 +121,8 @@ static int run_script(machine *m, const char *path)
                 printf("runto %04X: timeout\n", (unsigned)a);
         } else if (!strcmp(cmd, "peek") && sscanf(line, "%*s %x", (unsigned *)&a) == 1) {
             printf("%04X=%02X\n", (unsigned)a, m->cpu.read(m, (uint16_t)a));
+        } else if (!strcmp(cmd, "leds")) {
+            printf("leds=%02X\n", m->leds);
         } else if (!strcmp(cmd, "timer") && sscanf(line, "%*s %d %d", &a, &b) == 2 && a >= 1 && a <= 5) {
             m->timer_hold[a] = (uint16_t)b;
         } else if (!strcmp(cmd, "rf")) {

@@ -37,7 +37,7 @@ Where we only inferred a meaning, the text says so.
 |---|---|---|
 | `E000` | write | Synthesizer band and divider |
 | `E001` | write | Serial data to the synthesizer. Bits 6-4 strobe, bits 3-0 data. Bit 7 is one attenuator step. |
-| `E016` | write | Routing: low bits follow the RF band; AM or FM; transmit bit; AF generator range |
+| `E016` | write | Routing: low bits follow the RF band; AM, FM (bit 3) or PM (bit 2); transmit bit; AF generator range |
 | `E017` | write | Coarse attenuator (bits 7-5), BNC socket select (bit 4), power range (bit 3) |
 | `E018` | write | Modulation tracking DAC |
 | `E019` | write | IF correction DAC |
@@ -182,6 +182,49 @@ The firmware treats row 0, column 6 as a direct 300 Hz filter key. We do not kno
 front panel key for it.
 
 The eight keys in column 0 sit beside the screen. Menus use them as soft keys.
+
+## Front panel LEDs
+
+`E024` latches the LEDs beside the modulation keys and the RF sockets. A 1 lights the LED.
+
+| Bit | LED |
+|---|---|
+| 7 | AM |
+| 6 | PM |
+| 5 | FM |
+| 4 | N socket |
+| 3 | BNC socket |
+| 2-0 | Not known. The original never sets them on purpose. |
+
+The original writes the LEDs in this order:
+
+1. Disable interrupts.
+2. Write the LED byte to `E023`, then the same byte to `E024`.
+3. Write the keyboard column value back to `E023`.
+4. Pulse `EE00` bit 5 low. This clears the key-pressed latch that step 2 may have set.
+5. Enable interrupts.
+
+The LED latch may take its data from the column lines rather than from the data bus. We have
+not checked this in the circuit diagram, so keep the whole sequence.
+
+The original keeps a copy of the LED byte. It changes either the modulation bits or the socket
+bits and leaves the others as they are.
+
+What the original shows:
+
+| Situation | LEDs |
+|---|---|
+| Power on, self test | All five on |
+| TX | The TX modulation kind: AM, FM or PM |
+| RX | The RX modulation kind: AM or FM |
+| AUDIO TEST | Modulation LEDs off. The socket LEDs stay as they were. |
+| DUPLEX | Both modulation kinds. They are normally the same, so one LED is on. |
+| RX, TX: BNC or N selected | That socket |
+| DUPLEX two port | Both sockets |
+| DUPLEX one port | N |
+| HELP, TONES, HOLD DISPLAY, MOD ON/OFF | No change |
+
+TX and RX each keep their own socket selection, so the socket LED can change with the mode.
 
 ## GPIB
 

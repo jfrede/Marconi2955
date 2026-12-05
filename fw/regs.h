@@ -27,6 +27,7 @@
 #define REG_STATUS 0xEE00u      /* read: status inputs */
 #define REG_KEY_ROWS 0xE022u    /* read: keyboard rows, active low */
 #define REG_KEY_COLS 0xE023u    /* write: keyboard column drive */
+#define REG_LEDS 0xE024u        /* write: front panel LEDs, see leds.h */
 #define REG_SCREEN_CHAR 0xE025u /* write: character, stored at the current position */
 #define REG_SCREEN_COL 0xE026u  /* write: column 0-39 */
 #define REG_SCREEN_ROW 0xE027u  /* write: row 0-31 */

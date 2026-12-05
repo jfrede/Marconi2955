@@ -6,14 +6,22 @@
 
 typedef struct {
     uint32_t freq;        /* modulation frequency in 0.1 Hz */
-    uint32_t deviation;   /* FM deviation in 0.1 Hz */
+    uint32_t deviation;   /* FM deviation in 0.1 Hz, or the PM depth in 0.0001 rad */
     uint8_t am_percent;   /* AM depth in percent */
-    uint8_t am;           /* non-zero for AM, zero for FM */
+    uint8_t am;           /* non-zero for AM */
+    uint8_t pm;           /* non-zero for PM; with am and pm both zero it is FM */
     uint8_t off;          /* non-zero when the modulation is switched off */
     uint8_t sat_on;       /* the sub-audible tone is mixed in, from the variable oscillator */
     uint32_t sat_freq;    /* 0.1 Hz */
     uint32_t sat_level;   /* 0.1 Hz of deviation, or percent AM */
 } modulation_state;
+
+/*
+ * PM uses the frequency modulator through a pre-emphasis network. The DAC count is that of FM
+ * with 1 rad standing for 1 kHz of deviation, which is why PM keeps its depth in the deviation
+ * field. At a modulation frequency of 1 kHz both give the same signal.
+ */
+#define PM_UNITS_PER_RAD 10000u
 
 void modulation_apply(const modulation_state *state);
 

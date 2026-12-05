@@ -19,6 +19,7 @@ The checks so far are:
 | Overload warning | Screen and restore, with a simulated status bit | No |
 | Calibration data menu | Reading and writing, with our own access keys | No |
 | Self test | Screens and error codes, with simulated readings | No |
+| Front panel LEDs | Yes | No |
 | AUDIO TEST | Screens and registers; readings with the audio model | No |
 | TONES menus, sub-audible tone, two tones, sending | Screens and registers | No |
 | TONES decoding | No (the emulator has no audio signal); tested with simulated samples | No |
@@ -44,6 +45,7 @@ These can change a displayed value in the last digit.
 | Item | Change |
 |---|---|
 | `LV4.5FM` | Accepted as kHz of deviation. In the original, the FM key does not finish the entry. |
+| FM, AM and PM keys in the receiver test and DUPLEX | New. Outside `SET MOD`, `LEVEL` they set a test modulation at 1 kHz: FM with 3.5 kHz deviation, AM with 50 %, or PM with 3.5 rad. At 1 kHz the PM signal is the same as the FM one. The modulation is switched on, and a sub-audible tone stops, as after a typed modulation frequency. A half-typed entry in another field stays. In `SET MOD`, `LEVEL` the keys end the typed level as before. In DUPLEX the transmitter measurement follows the new kind. In the transmitter test the keys select the demodulator, as in the original. This works over GPIB too. In the original these keys do nothing outside `SET MOD`, `LEVEL`. |
 | `RECALL` of a low pass filter | The stored filter is restored. In the emulator, the original does not. |
 | HELP text | Own wording, and no manufacturer's copyright line |
 | Calling tones | Timed from a millisecond clock in the main loop rather than an interrupt. A loop that takes long will make tones uneven. |
@@ -52,7 +54,7 @@ These can change a displayed value in the last digit.
 | Self test screen | Shows the measured value and the deviation next to the result. The column layout differs for that. |
 | Calibration data menu | Own access keys. Shows the address and data in hex as well. Starts at `F000`. |
 | RF level table | Measured on one instrument instead of taken from the original firmware. It differs from the original by less than 1 dB. |
-| External attenuator | New. Set per socket on a third parameter page. Changes the RF level, its limits and the power reading. |
+| External attenuator | New. Set per socket on the second parameter page, with the two keys the original leaves free there, by typing or with the VARIABLE control. Changes the RF level, its limits and the power reading. |
 | Overload warning | One extra line under the large letters says which input is the likely cause. The letters and the tone are our own design. |
 
 ### Small display differences

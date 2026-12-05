@@ -49,6 +49,7 @@ uint8_t tx_manual(void);
 uint8_t tx_filter(void);
 uint8_t tx_distortion_on(void);
 uint8_t tx_input_select(void);
+uint8_t tx_mod_kind(void);  /* the demodulated kind: 1 AM, 2 FM, 3 PM */
 
 /* Copies the transmitter test settings to or from a stored settings record. */
 void tx_get_settings(instrument_settings *s);
@@ -61,7 +62,8 @@ void tx_selftest_demod(uint8_t kind);
 double tx_selftest_power_mw(void);
 double tx_selftest_mod_level(void);
 
-/* DUPLEX: the transmitter half of the screen and the shared measurement cycle. */
+/* DUPLEX: the transmitter half of the screen and the shared measurement cycle.
+ * The transmitter is measured with the generator's modulation kind: 1 AM, 2 FM, 3 PM. */
 void tx_duplex_begin(uint8_t mod_kind);
 void tx_duplex_end(void);
 void tx_duplex_set_one_port(uint8_t one_port);
@@ -72,7 +74,7 @@ void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8
                     const char *entry, uint8_t entry_len);
 uint8_t tx_duplex_set_frequency(const char *entry, uint8_t entry_len, int32_t scale, const char *unit);
 uint8_t tx_duplex_set_af_level(const char *entry, uint8_t entry_len, uint8_t unit_key);
-void tx_duplex_set_modulation(uint8_t am);
+void tx_duplex_set_modulation(uint8_t mod_kind);
 void tx_duplex_set_af_level_value(int32_t tenths_mv);
 int32_t tx_duplex_af_level(void);
 uint8_t tx_duplex_knob_af_level(int8_t direction);

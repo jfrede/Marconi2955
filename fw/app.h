@@ -27,6 +27,7 @@ uint8_t app_two_tone(void);
 void app_two_tone_toggle(void);
 uint8_t app_sat_on(void);
 uint8_t app_sat_is_am(void);
+uint8_t app_sat_is_pm(void);
 uint32_t app_sat_freq(void);
 uint32_t app_sat_level(void);
 void app_sat_set_freq(uint32_t tenths);

@@ -144,6 +144,7 @@ static void configure_generator(void)
             mod.am = 1u;
             mod.am_percent = AM_DEPTH;
         }
+        mod.pm = st.index == 3u; /* 5 rad, as the original */
         tx_selftest_demod(st.index == 2u ? DEMOD_AM : (st.index == 3u ? DEMOD_PM : DEMOD_FM));
         break;
     }

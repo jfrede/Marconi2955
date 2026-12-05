@@ -19,4 +19,7 @@ uint8_t help_active(void);
 /* Takes every key while the menu is on the screen. */
 void help_key(uint8_t code);
 
+/* The VARIABLE control while the menu is on the screen. */
+void help_knob(int8_t direction);
+
 #endif

@@ -29,6 +29,11 @@ char *put_text(char *out, const char *text)
     return out;
 }
 
+char *put_radians(char *out, uint32_t ten_thousandths)
+{
+    return put_text(put_fixed(out, (ten_thousandths + 50u) / 100u, 2), "RAD");
+}
+
 void print_field(uint8_t col, uint8_t row, const char *text, uint8_t width)
 {
     uint8_t used = 0;

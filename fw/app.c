@@ -11,6 +11,7 @@
 #include "help.h"
 #include "hal.h"
 #include "keys.h"
+#include "leds.h"
 #include "params.h"
 #include "level.h"
 #include "meter.h"
@@ -138,6 +139,10 @@
 #define DEV_MAX_VALUE 254000L      /* the largest value accepted after rounding */
 #define AM_MAX_EXCLUSIVE 995L      /* 99.5 %, in 0.1 % */
 #define AM_MAX_PERCENT 99
+#define PRESET_MOD_FREQ 10000u      /* 1 kHz, in 0.1 Hz: the SINAD notch frequency */
+#define PRESET_FM_DEVIATION 35000u  /* 3.5 kHz, in 0.1 Hz */
+#define PRESET_AM_PERCENT 50u
+#define PRESET_PM_DEPTH 35000u      /* 3.5 rad: at 1 kHz the same peak deviation as the FM preset */
 
 /* Bar charts of the receiver test screen. */
 #define BAR_TITLE_ROW 17
@@ -184,8 +189,9 @@ typedef struct {
     int16_t level_offset; /* 0.1 dB, from the knob and the step keys, on top of level_volts */
     int32_t mod_freq_inc; /* 0.1 Hz, 0 = not set */
     char mod_freq_inc_text[ENTRY_SIZE + UNIT_SIZE];
-    int32_t mod_level_inc; /* 0.1 Hz of deviation or percent, 0 = not set */
+    int32_t mod_level_inc; /* 0.1 Hz of deviation, 0.0001 rad or percent, 0 = not set */
     uint8_t mod_level_inc_am;
+    uint8_t mod_level_inc_pm;
     uint8_t settings_changed;
     uint8_t duplex;
     uint8_t one_port;
@@ -291,6 +297,7 @@ void app_init(void)
     app.mod_freq_inc_text[0] = 0;
     app.mod_level_inc = 0;
     app.mod_level_inc_am = 0;
+    app.mod_level_inc_pm = 0;
     app.settings_changed = 1;
     app.duplex = 0;
     app.one_port = 0;
@@ -305,6 +312,7 @@ void app_init(void)
     app.mod.deviation = 15000;
     app.mod.am_percent = 0;
     app.mod.am = 0;
+    app.mod.pm = 0;
     app.mod.off = 0;
     app.mod_freq_text[0] = 0;
     app.group = GROUP_NONE;
@@ -366,8 +374,37 @@ static void save_live_settings(void)
     app.settings_changed = 0;
 }
 
+/* 1 AM, 2 FM, 3 PM, as in the stored settings. */
+static uint8_t generator_mod_kind(void)
+{
+    return app.mod.am ? 1u : (app.mod.pm ? 3u : 2u);
+}
+
+/* The LEDs show the modulation kind and the RF socket of the current mode. */
+static void update_leds(void)
+{
+    static const uint8_t mod_leds[] = {0, LED_AM, LED_FM, LED_PM}; /* by kind: 1 AM, 2 FM, 3 PM */
+    uint8_t generator = mod_leds[generator_mod_kind()];
+
+    if (selftest_active()) {
+        leds_set(LEDS_ALL, LEDS_ALL);
+    } else if (app.duplex) {
+        /* The transmitter half follows the generator's modulation kind. */
+        leds_set(LEDS_ALL, (uint8_t)(generator | LED_N | (app.one_port ? 0u : LED_BNC)));
+    } else if (app.transmit) {
+        uint8_t kind = tx_mod_kind();
+        leds_set(LEDS_ALL, (uint8_t)((kind < sizeof mod_leds ? mod_leds[kind] : 0u) |
+                                     (tx_input_select() ? LED_N : LED_BNC)));
+    } else if (app.audio) {
+        leds_set(LEDS_MODULATION, 0); /* the socket LEDs stay as the previous mode left them */
+    } else {
+        leds_set(LEDS_ALL, (uint8_t)(generator | (app.bnc_selected ? LED_BNC : LED_N)));
+    }
+}
+
 void app_poll(void)
 {
+    update_leds();
     if (overload_poll())
         return;
     gpib_poll();
@@ -533,18 +570,22 @@ static void format_mod_inc(char *out)
 {
     if (app.mod_level_inc_am)
         put_text(put_fixed(out, (uint32_t)app.mod_level_inc, 0), "%");
+    else if (app.mod_level_inc_pm)
+        put_radians(out, (uint32_t)app.mod_level_inc);
     else
         format_deviation(out, (uint32_t)app.mod_level_inc);
 }
 
 static void format_mod_level(char *out)
 {
-    if (app.mod.am) {
+    if (app.mod.am)
         put_text(put_fixed(out, app.mod.am_percent, 0), "%");
-    } else {
+    else if (app.mod.pm)
+        put_radians(out, app.mod.deviation);
+    else
         format_deviation(out, app.mod.deviation);
-    }
 }
+
 
 static void clear_range(uint8_t row, uint8_t first, uint8_t last)
 {
@@ -1132,7 +1173,8 @@ static uint32_t round_deviation(int32_t raw)
     return (uint32_t)((raw + DEV_STEP_FINE / 2) / DEV_STEP_FINE * DEV_STEP_FINE);
 }
 
-static void finish_mod_deviation(int32_t scale)
+/* An FM deviation, or with pm a PM depth (scale 1 rad = 10000). */
+static void finish_mod_deviation(int32_t scale, uint8_t pm)
 {
     int32_t value;
 
@@ -1146,12 +1188,14 @@ static void finish_mod_deviation(int32_t scale)
         clear_level_incs();
         app.mod_level_inc = value;
         app.mod_level_inc_am = 0;
+        app.mod_level_inc_pm = pm;
         app.entering_inc = 0;
         entry_clear();
         return;
     }
     app.mod.deviation = round_deviation(value);
     app.mod.am = 0;
+    app.mod.pm = pm;
     entry_clear();
     modulation_apply(&app.mod);
 }
@@ -1170,14 +1214,47 @@ static void finish_mod_am(void)
         clear_level_incs();
         app.mod_level_inc = (value + 5) / 10;
         app.mod_level_inc_am = 1;
+        app.mod_level_inc_pm = 0;
         app.entering_inc = 0;
         entry_clear();
         return;
     }
     app.mod.am_percent = (uint8_t)((value + 5) / 10);
     app.mod.am = 1;
+    app.mod.pm = 0;
     entry_clear();
     modulation_apply(&app.mod);
+}
+
+/* SET MOD, LEVEL: the FM, AM and PM keys end a typed modulation level there. */
+static uint8_t mod_level_field_selected(void)
+{
+    return app.group == GROUP_MOD && app.field == FIELD_LEVEL;
+}
+
+/*
+ * Not in the original: elsewhere in the receiver test and in DUPLEX the FM, AM and PM keys set a
+ * standard test modulation, as if the modulation frequency and level had been typed. In DUPLEX
+ * the transmitter measurement follows the new kind. A sub-audible
+ * tone stops, as it does after a typed modulation frequency, and the modulation is switched on.
+ */
+static void preset_modulation(uint8_t am, uint8_t pm)
+{
+    app.mod.freq = PRESET_MOD_FREQ;
+    app.mod_freq_text[0] = 0;
+    app.mod.sat_on = 0;
+    app.mod.am = am;
+    app.mod.pm = pm;
+    if (am)
+        app.mod.am_percent = PRESET_AM_PERCENT;
+    else
+        app.mod.deviation = pm ? PRESET_PM_DEPTH : PRESET_FM_DEVIATION;
+    if (app.mod.off) {
+        app.mod.off = 0;
+        meter_set_mod_off(0);
+    }
+    modulation_apply(&app.mod);
+    draw_mod_mark();
 }
 
 /* Switches the RF socket; a level outside the new range moves by the attenuator value. */
@@ -1317,7 +1394,7 @@ static void capture_settings(instrument_settings *s)
         s->af_freq = app.mod.sat_on ? (int32_t)app.mod.sat_freq : (int32_t)app.mod.freq;
         s->sat_on = app.mod.sat_on;
         s->af_level = app.duplex ? tx_duplex_af_level() : 1000;
-        s->mod_kind = app.mod.am ? 1u : 2u;
+        s->mod_kind = generator_mod_kind();
         s->level_is_am = app.mod.am;
         s->input_select = app.duplex ? (app.one_port ? DUPLEX_INPUT_ONE_PORT : DUPLEX_INPUT_TWO_PORT) : !app.bnc_selected;
         s->filter = app.filter;
@@ -1411,7 +1488,7 @@ static void show_duplex_screen(void)
     output_rf_level();
     synth_set_frequency(app.rf_freq);
     modulation_apply(&app.mod);
-    tx_duplex_begin(app.mod.am ? 1u : 2u);
+    tx_duplex_begin(generator_mod_kind());
     tx_duplex_set_one_port(app.one_port);
     draw_bar_charts();
     app_redraw();
@@ -1542,6 +1619,7 @@ static void apply_settings(const instrument_settings *s)
         format_inc_freq(app.mod_freq_inc_text, app.mod_freq_inc);
     app.mod_level_inc = s->mod_level_inc;
     app.mod_level_inc_am = s->mod_level_inc_am;
+    app.mod_level_inc_pm = !s->mod_level_inc_am && s->mod_kind == 3u; /* stored in the unit of the level */
     app.mod.freq = (uint32_t)(s->af_freq > 0 ? s->af_freq : 10000);
     app.mod.deviation = s->deviation;
     app.mod.am_percent = s->am_percent;
@@ -1551,6 +1629,7 @@ static void apply_settings(const instrument_settings *s)
         app.mod.sat_level = s->sat_level;
     }
     app.mod.am = s->mod_kind == 1u;
+    app.mod.pm = s->mod_kind == 3u;
     app.mod.off = s->mod_off;
     app.mod_freq_text[0] = 0;
     app.group = s->group == 2u ? GROUP_RF : (s->group == 1u ? GROUP_MOD : (s->group == 3u && s->duplex ? GROUP_AF : GROUP_NONE));
@@ -1607,7 +1686,7 @@ static void step_level_key(int8_t direction)
 {
     if (app.rf_level_inc) {
         step_rf_level((int16_t)(direction * app.rf_level_inc));
-    } else if (app.mod_level_inc && app.mod_level_inc_am == app.mod.am) {
+    } else if (app.mod_level_inc && app.mod_level_inc_am == app.mod.am && app.mod_level_inc_pm == app.mod.pm) {
         int32_t step = direction * app.mod_level_inc;
 
         if (app.mod.am) {
@@ -1745,6 +1824,7 @@ static uint8_t prompt_key(uint8_t code)
 
 void app_power_on(void)
 {
+    leds_set(LEDS_ALL, LEDS_ALL); /* all on until the first mode is shown, as in the original */
     control_set(CONTROL_NOVRAM_RECALL, 0);
     control_set(CONTROL_NOVRAM_RECALL, CONTROL_NOVRAM_RECALL);
     for (uint8_t i = 0; i < SETTINGS_IMAGE_SIZE; i++)
@@ -1841,7 +1921,7 @@ void app_format_tone_mod(char *out)
     format_mod_level(p);
     while (*p)
         p++;
-    put_text(p, app.mod.am ? " AM" : " FM");
+    put_text(p, app.mod.am ? " AM" : (app.mod.pm ? " PM" : " FM"));
 }
 
 uint8_t app_two_tone(void) { return tx_two_tone(); }
@@ -1853,6 +1933,7 @@ void app_two_tone_toggle(void)
 
 uint8_t app_sat_on(void) { return app.mod.sat_on; }
 uint8_t app_sat_is_am(void) { return app.mod.am; }
+uint8_t app_sat_is_pm(void) { return app.mod.pm; }
 uint32_t app_sat_freq(void) { return app.mod.sat_freq; }
 uint32_t app_sat_level(void) { return app.mod.sat_level; }
 
@@ -1992,7 +2073,7 @@ void app_command_key(uint8_t code)
     app.settings_changed = 1;
     key_action(code);
     if (app.duplex)
-        tx_duplex_set_modulation(app.mod.am);
+        tx_duplex_set_modulation(generator_mod_kind());
     if (app.prompt && app.prompt_cursor)
         screen_put((uint8_t)(prompt_col() + app.prompt_cursor_col), PROMPT_ROW + 1, SCREEN_CURSOR);
     gpib_redraw_indicators();
@@ -2251,7 +2332,7 @@ static void key_action(uint8_t code)
         else if (rf_level_entry_active())
             finish_rf_level_voltage(LEVEL_UNIT_UV, 0.000001);
         else if (app.group == GROUP_MOD && app.field == FIELD_LEVEL && app.entry_len)
-            finish_mod_deviation(10);
+            finish_mod_deviation(10, 0);
         else
             freq_unit_key(0, 10L, "Hz");
         break;
@@ -2261,13 +2342,17 @@ static void key_action(uint8_t code)
         else if (rf_level_entry_active())
             finish_rf_level_voltage(LEVEL_UNIT_MV, 0.001);
         else if (app.group == GROUP_MOD && app.field == FIELD_LEVEL && app.entry_len)
-            finish_mod_deviation(10000);
+            finish_mod_deviation(10000, 0);
         else
             freq_unit_key(100L, 10000L, "kHz");
         break;
     case KEY_AM_PERCENT:
-        if (app.group == GROUP_MOD && app.field == FIELD_LEVEL && app.entry_len)
-            finish_mod_am();
+        if (mod_level_field_selected()) {
+            if (app.entry_len)
+                finish_mod_am();
+        } else {
+            preset_modulation(1u, 0u);
+        }
         break;
     case KEY_DBM:
         if (rf_level_inc_entry_active())
@@ -2308,8 +2393,20 @@ static void key_action(uint8_t code)
         select_filter(AF_FILTER_LOW_PASS_300);
         break;
     case KEY_FM:
-        if (app.group == GROUP_MOD && app.field == FIELD_LEVEL && app.entry_len)
-            finish_mod_deviation(10000); /* an extension: the original needs kHz here */
+        if (mod_level_field_selected()) {
+            if (app.entry_len)
+                finish_mod_deviation(10000, 0); /* an extension: the original needs kHz here */
+        } else {
+            preset_modulation(0u, 0u);
+        }
+        break;
+    case KEY_PM:
+        if (mod_level_field_selected()) {
+            if (app.entry_len)
+                finish_mod_deviation((int32_t)PM_UNITS_PER_RAD, 1u);
+        } else {
+            preset_modulation(0u, 1u);
+        }
         break;
     case KEY_AF_LOW_PASS:
         select_filter(app.filter == AF_FILTER_LOW_PASS_50K ? AF_FILTER_LOW_PASS_300 : AF_FILTER_LOW_PASS_50K);
@@ -2377,7 +2474,12 @@ void app_knob(int8_t direction)
         regmenu_knob(direction);
         return;
     }
-    if (app.held || overload_active() || help_active() || tones_active() || !gpib_variable_enabled())
+    if (help_active()) {
+        if (!overload_active() && gpib_variable_enabled())
+            help_knob(direction);
+        return;
+    }
+    if (app.held || overload_active() || tones_active() || !gpib_variable_enabled())
         return;
     app.settings_changed = 1;
     if (app.duplex && app.group == GROUP_AF) {

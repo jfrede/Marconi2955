@@ -10,8 +10,9 @@ void synth_set_frequency(int32_t freq_10hz);
 /* Sets bit 7 of the synthesizer data register, which drives an attenuator pad. */
 void synth_set_aux(uint8_t high);
 
-/* Selects AM or FM tracking and sets the modulation bits of the routing register. */
-void synth_set_modulation(uint8_t am, uint8_t routing_high_bit);
+/* Selects AM or FM tracking and sets the modulation bits of the routing register.
+ * PM is tracked as FM. */
+void synth_set_modulation(uint8_t am, uint8_t pm, uint8_t routing_high_bit);
 
 /* Recalculates the tracking DAC after a level or modulation change. */
 void synth_update_tracking(void);

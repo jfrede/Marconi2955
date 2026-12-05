@@ -75,7 +75,7 @@ int16_t level_external_attenuator(uint8_t bnc)
 
 uint8_t level_external_valid(int16_t tenths_db)
 {
-    return tenths_db == 0 || (tenths_db >= LEVEL_EXTERNAL_MIN && tenths_db <= LEVEL_EXTERNAL_MAX);
+    return tenths_db >= 0 && tenths_db <= LEVEL_EXTERNAL_MAX;
 }
 
 void level_store_external_attenuator(uint8_t bnc, int16_t tenths_db)

@@ -13,8 +13,7 @@
  * Both the RF generator level and the power meter use this value. */
 int16_t level_socket_loss(uint8_t bnc);
 
-/* An external attenuator is 3 to 40 dB, or 0 for none. It stays in the EEPROM. */
-#define LEVEL_EXTERNAL_MIN 30
+/* An external attenuator is 0 to 40 dB in 0.1 dB; 0 means none. It stays in the EEPROM. */
 #define LEVEL_EXTERNAL_MAX 400
 int16_t level_external_attenuator(uint8_t bnc);
 uint8_t level_external_valid(int16_t tenths_db);

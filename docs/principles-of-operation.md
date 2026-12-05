@@ -39,7 +39,7 @@ attenuation = -level - socket loss
 ```
 
 The socket loss is 0 dB on BNC and 20 dB on N, which has a 20 dB pad. An external attenuator of
-3 to 40 dB can be added for each socket. The firmware keeps the total as one value per socket
+0 to 40 dB can be added for each socket. The firmware keeps the total as one value per socket
 (`level_socket_loss`), so the shown level is always the level at the connected equipment.
 
 The tens of dB choose the attenuator step. The remainder is an index into the level table,
@@ -70,7 +70,13 @@ A DAC sets the modulation level. Each has two ranges, for better resolution:
 | Modulation | Low range | High range |
 |---|---|---|
 | FM | 25 Hz per count, below 6.375 kHz | 100 Hz per count |
+| PM | 0.025 rad per count, below 6.375 rad | 0.1 rad per count |
 | AM | below 25 %, four times finer | 25 % and above |
+
+PM uses the FM modulator with a pre-emphasis network in front of it, selected by bit 2 of `E016`
+instead of bit 3. The DAC count is that of FM, with 1 rad counting as 1 kHz. At a modulation
+frequency of 1 kHz, PM and FM with the same number give the same signal. The limit is the same
+too: below 25.5. The original also stores the PM level in the format of the FM deviation.
 
 ## AF voltmeter
 
@@ -363,7 +369,11 @@ The HELP key opens a menu on the soft keys, and measurements stop while it is op
 `CHANGE PARAMETERS` holds settings that stay in the EEPROM. See
 [data-formats.md](data-formats.md).
 
-The external attenuators are set on the third page. A reverse-field `EXT` next to the level or
+The external attenuators are set on the second page, below the accessories, with the TONES key
+for the N socket and the BAR CHART key for BNC. The value ends with dB or dBm. After SET, the
+VARIABLE control works too: its first step shows the stored value, each further step changes it
+by 1 dB within 0 (off) to 40 dB. As a typed value, it is stored only with dB or dBm. The other
+SET key, CONTINUE or RETURN drop it. Typing replaces it. A reverse-field `EXT` next to the level or
 power reading shows that the socket in use has one.
 
 Two optional accessories can be enabled there:

@@ -1067,6 +1067,7 @@ uint8_t tx_manual(void) { return tx.manual; }
 uint8_t tx_filter(void) { return tx.filter; }
 uint8_t tx_distortion_on(void) { return tx.dist_on; }
 uint8_t tx_input_select(void) { return tx.sel; }
+uint8_t tx_mod_kind(void) { return (uint8_t)tx.mod; }
 
 /* ---- public interface ---------------------------------------------------------------- */
 
@@ -1827,6 +1828,7 @@ void tx_audio_draw(void)
 #define DUPLEX_CYCLES_PER_SIDE 2u
 #define DUPLEX_FILTER_FM 0x02u
 #define DUPLEX_FILTER_AM 0x00u
+#define DUPLEX_FILTER_PM 0x01u
 #define DUPLEX_SEPARATOR 0x3Fu
 #define DUPLEX_SEPARATOR_COL 19u
 #define DUPLEX_LAST_FRAME_ROW 13u
@@ -1901,14 +1903,24 @@ static void duplex_draw_counter(void)
     readings_set(READING_MOD_FREQ, text);
 }
 
-void tx_duplex_set_modulation(uint8_t am)
+static mod_kind duplex_kind(uint8_t kind)
 {
-    mod_kind kind = am ? MOD_AM : MOD_FM;
+    return kind == MOD_AM ? MOD_AM : (kind == MOD_PM ? MOD_PM : MOD_FM);
+}
+
+static uint8_t duplex_filter(void)
+{
+    return tx.mod == MOD_FM ? DUPLEX_FILTER_FM : (tx.mod == MOD_PM ? DUPLEX_FILTER_PM : DUPLEX_FILTER_AM);
+}
+
+void tx_duplex_set_modulation(uint8_t kind_value)
+{
+    mod_kind kind = duplex_kind(kind_value);
 
     if (kind == tx.mod)
         return;
     tx.mod = kind;
-    meter_set_filter_extra(0x03u, kind == MOD_FM ? DUPLEX_FILTER_FM : DUPLEX_FILTER_AM);
+    meter_set_filter_extra(0x03u, duplex_filter());
     duplex_draw_mod_bars();
 }
 
@@ -1949,7 +1961,7 @@ void tx_duplex_begin(uint8_t mod_kind_value)
         memcpy(saved_manual_text, tx.manual_text, sizeof saved_manual_text);
         tx.manual = 0;
     }
-    tx.mod = mod_kind_value == 1u ? MOD_AM : MOD_FM;
+    tx.mod = duplex_kind(mod_kind_value);
     tx.dist_on = 0;
     tx.scope_shown = 0;
     tx.sel = 1;
@@ -1963,7 +1975,7 @@ void tx_duplex_begin(uint8_t mod_kind_value)
     tx.switching_done = 0;
     meter_prepare_transmit(1);
     meter_set_scope_gain_following(0);
-    meter_set_filter_extra(0x03u, tx.mod == MOD_FM ? DUPLEX_FILTER_FM : DUPLEX_FILTER_AM);
+    meter_set_filter_extra(0x03u, duplex_filter());
     duplex_apply_af();
     duplex_draw_static();
     duplex_draw_counter();

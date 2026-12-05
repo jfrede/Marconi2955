@@ -24,6 +24,7 @@
 #define ROUTING_FIXED_BITS 0x30u /* other functions sharing REG_ROUTING */
 #define ROUTING_TRANSMIT 0x40u
 #define ROUTING_FM 0x08u         /* plus the band bits */
+#define ROUTING_PM 0x04u         /* FM through the pre-emphasis network, plus the band bits */
 #define ROUTING_AM 0x0Bu
 #define IF_CORRECTION_STEP_HZ 5000000.0
 #define AM_TRACK_TABLE 0xF717u   /* EEPROM: AM tracking against the level step position */
@@ -71,6 +72,7 @@ static uint8_t aux_bit = SYNTH_AUX;
 static const synth_band *current_band = bands;
 static double current_synth_hz;
 static uint8_t am_selected;
+static uint8_t pm_selected;
 static uint8_t routing_high_bit = 0x80u;
 static uint8_t routing_transmit;
 static uint8_t af_range_bits = ROUTING_FIXED_BITS;
@@ -78,7 +80,8 @@ static uint8_t af_range_bits = ROUTING_FIXED_BITS;
 static void write_routing(void)
 {
     hal_write(REG_ROUTING, (uint8_t)(routing_high_bit | routing_transmit | af_range_bits
-                                     | (am_selected ? ROUTING_AM : (ROUTING_FM | current_band->routing))));
+                                     | (am_selected ? ROUTING_AM
+                                                    : ((pm_selected ? ROUTING_PM : ROUTING_FM) | current_band->routing))));
 }
 
 void synth_set_aux(uint8_t high)
@@ -135,9 +138,10 @@ void synth_set_transmit(uint8_t transmit)
     write_routing();
 }
 
-void synth_set_modulation(uint8_t am, uint8_t high_bit)
+void synth_set_modulation(uint8_t am, uint8_t pm, uint8_t high_bit)
 {
     am_selected = am;
+    pm_selected = pm;
     routing_high_bit = high_bit;
     write_routing();
     synth_update_tracking();

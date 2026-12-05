@@ -106,5 +106,5 @@ void modulation_apply(const modulation_state *s)
                                                                   : (!fixed_source && low_range ? AF_LOW_NIBBLE_LOW_RANGE
                                                                                                 : AF_LOW_NIBBLE_DEFAULT)))));
     level_set_output_mode(s->off ? OUTPUT_OFF : (s->am ? OUTPUT_AM : OUTPUT_FM));
-    synth_set_modulation(s->am, transmit_mode || (fixed_source && low_range) ? ROUTING_LOW_RANGE : 0);
+    synth_set_modulation(s->am, s->pm, transmit_mode || (fixed_source && low_range) ? ROUTING_LOW_RANGE : 0);
 }

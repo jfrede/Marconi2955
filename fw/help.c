@@ -28,9 +28,11 @@
 #define PARAM_VALUE_COL 22u
 #define PARAM_VALUE_WIDTH 6u
 #define ROW_PER_KEY 4u
-#define EXT_ROW_N 5u
-#define EXT_ROW_BNC 9u
+#define EXT_ROW_N 13u   /* beside the TONES key */
+#define EXT_ROW_BNC 17u /* beside the BAR CHART key */
+#define EXT_HINT_ROW 21u
 #define EXT_ENTRY_MAX 5u
+#define EXT_KNOB_STEP 10 /* 1 dB, in 0.1 dB */
 #define ACCESS_KEYS 3u
 #define TITLE_LABEL_COL 1u
 #define TITLE_KEYS_COL 20u
@@ -41,7 +43,6 @@ typedef enum {
     VIEW_TEXT,
     VIEW_PARAMS_1,
     VIEW_PARAMS_2,
-    VIEW_PARAMS_3,
 } help_view;
 
 typedef struct {
@@ -60,6 +61,8 @@ static uint8_t access_position; /* 0, or the next key of the calibration menu se
 static char ext_entry[EXT_ENTRY_MAX + 1u];
 static uint8_t ext_entry_len;
 static uint8_t ext_entry_row; /* 0 while no attenuator value is being typed */
+static uint8_t ext_knob_used; /* the knob has set ext_knob_value since the entry began */
+static int16_t ext_knob_value; /* 0.1 dB */
 static const text_page *pages;
 static uint8_t page_count, page_index;
 
@@ -236,9 +239,8 @@ static void print_value(uint8_t row, const char *text)
     screen_print(PARAM_VALUE_COL, row, text);
 }
 
-static void print_ext_value(uint8_t row, uint8_t bnc)
+static void print_attenuation(uint8_t row, int16_t tenths)
 {
-    int16_t tenths = level_external_attenuator(bnc);
     char text[12];
 
     if (tenths)
@@ -246,6 +248,11 @@ static void print_ext_value(uint8_t row, uint8_t bnc)
     else
         put_text(text, "OFF");
     print_value(row, text);
+}
+
+static void print_ext_value(uint8_t row, uint8_t bnc)
+{
+    print_attenuation(row, level_external_attenuator(bnc));
 }
 
 static void draw_params_values(void)
@@ -256,10 +263,9 @@ static void draw_params_values(void)
         print_value(9, param_get(PARAM_STORE_DISABLE) ? "OFF" : "ON");
         print_value(13, param_get(PARAM_COUNTER_FINE) ? "1Hz" : "10Hz");
         print_value(17, param_get(PARAM_SN_DEFAULT) ? "S/N" : "SINAD");
-    } else if (view == VIEW_PARAMS_2) {
+    } else {
         print_value(5, param_get(PARAM_AF_600_OHM) ? "ON" : "OFF");
         print_value(9, param_get(PARAM_AF_ATTENUATOR) ? "ON" : "OFF");
-    } else {
         print_ext_value(EXT_ROW_N, 0);
         print_ext_value(EXT_ROW_BNC, 1);
     }
@@ -279,7 +285,7 @@ static void draw_params_header(uint8_t page_col, const char *page_text)
 
 static void draw_params_1(void)
 {
-    draw_params_header(33, "1 OF 3");
+    draw_params_header(33, "1 OF 2");
     if (!param_get(PARAM_NO_EMF_CHOICE)) {
         screen_print(PARAM_LABEL_COL, 5, "RF LEVEL");
         page_box(POS_RX, "PD-EMF");
@@ -295,29 +301,24 @@ static void draw_params_1(void)
     draw_params_values();
 }
 
+/* The original has the two accessories; the external attenuators below them are our own. */
 static void draw_params_2(void)
 {
-    draw_params_header(28, "PAGE 2 OF 3");
+    draw_params_header(28, "PAGE 2 OF 2");
     screen_print(0, 5, "600 OHM dBm ACCESSORY");
     page_box(POS_RX, "ON-OFF");
     screen_print(0, 8, "20dB AF GEN ATTEN");
     screen_print(0, 10, "ACCESSORY");
     page_box(POS_DUPLEX, "ON-OFF");
-    view = VIEW_PARAMS_2;
-    draw_params_values();
-}
-
-static void draw_params_3(void)
-{
-    draw_params_header(28, "PAGE 3 OF 3");
     screen_print(0, EXT_ROW_N, "EXT ATTEN AT N");
-    page_box(POS_RX, "SET");
+    page_box(POS_TONES, "SET");
     screen_print(0, EXT_ROW_BNC, "EXT ATTEN AT BNC");
-    page_box(POS_DUPLEX, "SET");
-    screen_print(0, 13, "SET, TYPE 3 TO 40");
-    screen_print(0, 15, "AND PRESS dB. 0 IS OFF");
+    page_box(POS_BAR_CHART, "SET");
+    screen_print(0, EXT_HINT_ROW, "SET, TYPE 0 TO 40");
+    screen_print(0, EXT_HINT_ROW + 2u, "AND PRESS dB. 0 IS OFF");
     ext_entry_row = 0;
-    view = VIEW_PARAMS_3;
+    ext_knob_used = 0;
+    view = VIEW_PARAMS_2;
     draw_params_values();
 }
 
@@ -448,11 +449,14 @@ static void begin_ext_entry(uint8_t row)
         cancel_ext_entry();
     ext_entry_row = row;
     ext_entry_len = 0;
+    ext_knob_used = 0;
     show_ext_entry();
 }
 
+/* Ends the entry; what was typed or set with the knob without dB is dropped. */
 static void cancel_ext_entry(void)
 {
+    ext_knob_used = 0;
     for (uint8_t col = PARAM_VALUE_COL; col < PARAM_VALUE_COL + PARAM_VALUE_WIDTH; col++)
         screen_put(col, (uint8_t)(ext_entry_row + 1u), ' ');
     ext_entry_row = 0;
@@ -476,6 +480,7 @@ static uint8_t ext_entry_key(uint8_t code)
 
     if (c) {
         if (ext_entry_len < EXT_ENTRY_MAX) {
+            ext_knob_used = 0; /* typing replaces what the knob set */
             ext_entry[ext_entry_len++] = (char)c;
             show_ext_entry();
         }
@@ -488,9 +493,17 @@ static uint8_t ext_entry_key(uint8_t code)
         }
         return 1;
     }
-    if (code == KEY_DB) {
+    if (code == KEY_DB || code == KEY_DBM) { /* either unit key ends the value */
         int16_t value = ext_entry_value();
 
+        if (!ext_entry_len && ext_knob_used) {
+            uint8_t bnc = ext_entry_row == EXT_ROW_BNC;
+
+            if (ext_knob_value != level_external_attenuator(bnc)) /* spares the EEPROM */
+                level_store_external_attenuator(bnc, ext_knob_value);
+            cancel_ext_entry();
+            return 1;
+        }
         if (level_external_valid(value)) {
             level_store_external_attenuator(ext_entry_row == EXT_ROW_BNC, value);
             cancel_ext_entry();
@@ -500,15 +513,21 @@ static uint8_t ext_entry_key(uint8_t code)
     return 0;
 }
 
-static void params_3_key(uint8_t code)
+static void params_2_key(uint8_t code)
 {
     if (ext_entry_row && ext_entry_key(code))
         return;
     switch (code) {
     case KEY_RX:
-        begin_ext_entry(EXT_ROW_N);
+        params_toggle(PARAM_AF_600_OHM);
         break;
     case KEY_DUPLEX:
+        params_toggle(PARAM_AF_ATTENUATOR);
+        break;
+    case KEY_TONES:
+        begin_ext_entry(EXT_ROW_N);
+        break;
+    case KEY_BAR_CHART:
         begin_ext_entry(EXT_ROW_BNC);
         break;
     case KEY_SCOPE:
@@ -522,24 +541,27 @@ static void params_3_key(uint8_t code)
     }
 }
 
-static void params_2_key(uint8_t code)
+/*
+ * While an external attenuator is being set, the first step of the knob shows the value stored
+ * and each further step changes it by 1 dB, within 0 (off) to 40 dB. As a typed value, it is
+ * stored with dB or dBm.
+ */
+void help_knob(int8_t direction)
 {
-    switch (code) {
-    case KEY_RX:
-        params_toggle(PARAM_AF_600_OHM);
-        break;
-    case KEY_DUPLEX:
-        params_toggle(PARAM_AF_ATTENUATOR);
-        break;
-    case KEY_SCOPE:
-        draw_params_3();
-        break;
-    case KEY_HOLD_DISPLAY:
-        draw_menu();
-        break;
-    default:
-        break;
+    if (view != VIEW_PARAMS_2 || !ext_entry_row || service_active() || selftest_active())
+        return;
+    if (!ext_knob_used) {
+        ext_knob_value = level_external_attenuator(ext_entry_row == EXT_ROW_BNC);
+        ext_knob_used = 1;
+    } else {
+        ext_knob_value = (int16_t)(ext_knob_value + direction * EXT_KNOB_STEP);
+        if (ext_knob_value < 0)
+            ext_knob_value = 0;
+        else if (ext_knob_value > LEVEL_EXTERNAL_MAX)
+            ext_knob_value = LEVEL_EXTERNAL_MAX;
     }
+    ext_entry_len = 0;
+    print_attenuation(ext_entry_row, ext_knob_value);
 }
 
 void help_open(void)
@@ -569,9 +591,6 @@ void help_redraw(void)
         break;
     case VIEW_PARAMS_2:
         draw_params_2();
-        break;
-    case VIEW_PARAMS_3:
-        draw_params_3();
         break;
     default:
         break;
@@ -638,9 +657,6 @@ void help_key(uint8_t code)
         break;
     case VIEW_PARAMS_2:
         params_2_key(code);
-        break;
-    case VIEW_PARAMS_3:
-        params_3_key(code);
         break;
     default:
         break;

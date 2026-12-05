@@ -49,7 +49,7 @@ if(PICO_BOARD STREQUAL "marconi2955_cpu")
     add_executable(marconi2955
         ${CMAKE_CURRENT_LIST_DIR}/main.c
         ${FW}/afcounter.c ${FW}/app.c ${FW}/bargraph.c ${FW}/control.c ${FW}/format.c
-        ${FW}/gpib.c ${FW}/help.c ${FW}/keys.c ${FW}/level.c ${FW}/meter.c
+        ${FW}/gpib.c ${FW}/help.c ${FW}/keys.c ${FW}/leds.c ${FW}/level.c ${FW}/meter.c
         ${FW}/modulation.c ${FW}/overload.c ${FW}/params.c ${FW}/readings.c
         ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c
         ${FW}/service.c ${FW}/settings.c ${FW}/synth.c ${FW}/tones.c ${FW}/tx.c)

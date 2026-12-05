@@ -56,7 +56,8 @@
 
 #define SAT_FREQ_MIN 200u
 #define SAT_FREQ_MAX 200000u
-#define SAT_LEVEL_MAX 25500u   /* 0.1 Hz of deviation */
+#define SAT_LEVEL_MAX 25500u   /* 0.1 Hz of deviation, or 0.0001 rad */
+#define SAT_LABEL_PM "*M  LEVEL:" /* the character set has a phi at the position of the asterisk */
 
 /* Decoder limits, from the instrument's specification. */
 #define DECODE_MIN_HZ 280.0
@@ -563,6 +564,9 @@ static void draw_sat_values(void)
     if (app_sat_is_am()) {
         put_text(put_fixed(text, app_sat_level(), 0), "%");
         print_field(16, 11, text, 10);
+    } else if (app_sat_is_pm()) {
+        put_radians(text, app_sat_level());
+        print_field(16, 11, text, 10);
     } else {
         format_mod_level(text, app_sat_level());
         print_field(16, 11, text, 10);
@@ -575,7 +579,7 @@ static void draw_sat(void)
     title(10, "RX SUB-AUDIBLE TONE");
     screen_print(5, 4, "FREQUENCY:");
     screen_print(5, 6, "USE DATA ENTRY KEYS");
-    screen_print(5, 11, app_sat_is_am() ? "AM  LEVEL:" : "FM  LEVEL:");
+    screen_print(5, 11, app_sat_is_am() ? "AM  LEVEL:" : (app_sat_is_pm() ? SAT_LABEL_PM : "FM  LEVEL:"));
     screen_print(5, 13, "USE DATA ENTRY KEYS");
     screen_print(5, 17, "AUDIBLE TONE MODULATION");
     screen_print(5, 19, "FREQUENCY NOW: 1kHz");
@@ -866,8 +870,9 @@ static void sat_key(uint8_t code)
         if (t.entry_len)
             t.entry_len--;
         show_entry(16, row, 10);
-    } else if (t.entry_kind != ENTRY_NONE && (code == KEY_HZ || code == KEY_KHZ || code == KEY_AM_PERCENT)) {
-        int32_t scale = code == KEY_KHZ ? 10000 : 10;
+    } else if (t.entry_kind != ENTRY_NONE && (code == KEY_HZ || code == KEY_KHZ || code == KEY_AM_PERCENT
+                                              || (code == KEY_PM && t.entry_kind == ENTRY_SAT_LEVEL))) {
+        int32_t scale = code == KEY_KHZ || code == KEY_PM ? 10000 : 10; /* PM: 1 rad counts as 1 kHz */
 
         if (code == KEY_AM_PERCENT)
             scale = 1;
