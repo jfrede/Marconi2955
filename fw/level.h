@@ -31,6 +31,10 @@ void level_set_self_test(int16_t attenuation);
 /* DUPLEX, one port: the generator output through the path to the shared N socket. */
 void level_set_one_port(int16_t tenths_dbm);
 
+/* The most attenuation, on the socket selected now: the generator has no off switch.
+ * The socket stays, since it also decides where a transmitter's power goes. */
+void level_set_lowest(void);
+
 /* Position within the current 10 dB step, in 0.1 dB, for the AM tracking table. */
 uint8_t level_step_position(void);
 

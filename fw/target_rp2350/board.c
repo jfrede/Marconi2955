@@ -29,11 +29,27 @@ static void input(uint pin)
 }
 
 static volatile int32_t knob_steps;
+#endif
 
+/*
+ * Waits until the queued bus cycles have run. None is cut short: a write only pulls /WR low
+ * once both its words are in the state machine. Then the level translators go off, and the
+ * pull-ups on the socket side keep /RD and /WR high, ALE low and the GPIB board in reset,
+ * whatever the RP2350's pins do from here on.
+ */
+void board_stop(void)
+{
+    bus_flush();
+#ifdef HAVE_BOARD_SIGNALS
+    gpio_put(PIN_BUS_OE_N, 1);
+#endif
+}
+
+#ifdef HAVE_BOARD_SIGNALS
 /*
  * The instrument's reset line is an RC network on its +5 V: it falls when the power fails or
  * when someone shorts TP1. Like a real 8085, stop using the bus at once and start again when
- * the line is high. The level translators go off and the pull-ups keep /RD and /WR high.
+ * the line is high.
  * The restart waits in board_start, not here: USB may keep the board powered while the
  * instrument is off, and waiting inside this interrupt would stall the USB console.
  */
@@ -42,7 +58,7 @@ static void stop_and_restart(void)
     busy_wait_us(RESET_CONFIRM_US);
     if (gpio_get(PIN_RESET_IN))
         return; /* a glitch, not a reset */
-    gpio_put(PIN_BUS_OE_N, 1);
+    board_stop();
     watchdog_reboot(0, 0, 0);
     for (;;)
         tight_loop_contents();

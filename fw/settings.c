@@ -35,7 +35,6 @@
 #define AF_FREQ_MIN 200
 #define AF_FREQ_MAX 200000
 #define AF_LEVEL_MAX 25500
-#define AF_LEVEL_DEFAULT 1000
 #define MODE_TRANSMIT 0u
 #define MODE_RECEIVE 1u
 #define MODE_AUDIO 2u
@@ -80,6 +79,18 @@ static double get_float(const uint8_t *in)
     double magnitude = ldexp((double)(in[1] | ((uint16_t)in[2] << 8)), (int8_t)in[0]);
 
     return in[3] ? -magnitude : magnitude;
+}
+
+/* A stored value rounded to a whole number. Damaged data can hold any number up to about 1e43:
+ * whatever is far outside every valid range comes back as +-ROUND_LIMIT, which every range
+ * check after this refuses. */
+#define ROUND_LIMIT 1000000000L
+
+static int32_t rounded(double value)
+{
+    if (!(value > -(double)ROUND_LIMIT && value < (double)ROUND_LIMIT))
+        return value > 0.0 ? ROUND_LIMIT : -ROUND_LIMIT;
+    return (int32_t)floor(value + 0.5);
 }
 
 static void put_bcd(uint8_t *out, uint32_t value)
@@ -191,18 +202,20 @@ static void decode(const uint8_t *b, instrument_settings *s)
         s->level_unit = LEVEL_UNIT_DBM;
         s->level_volts = 0.0;
         s->level_offset = 0;
-        s->level_tenths = (int16_t)(floor(level * 10.0 + 0.5) + offset);
+        int32_t tenths = rounded(level * 10.0) + offset;
+
+        s->level_tenths = (int16_t)(tenths < INT16_MIN || tenths > INT16_MAX ? INT16_MIN : tenths);
     }
-    s->af_freq = (int32_t)floor(get_float(b + OFS_AF_FREQ) * 10.0 + 0.5);
-    s->af_level = (int32_t)floor(get_float(b + OFS_AF_LEVEL) * 10000.0 + 0.5);
+    s->af_freq = rounded(get_float(b + OFS_AF_FREQ) * 10.0);
+    s->af_level = rounded(get_float(b + OFS_AF_LEVEL) * 10000.0);
     s->sat_on = (b[OFS_FLAGS3] & FLAGS3_SUBAUDIO) != 0;
     s->two_tone = (b[OFS_FLAGS3] & FLAGS3_TWO_TONE) != 0;
     s->sat_freq = s->af_freq;
-    s->sat_level = (int32_t)floor(get_float(b + OFS_SAT_LEVEL) * SAT_LEVEL_SCALE + 0.5);
+    s->sat_level = rounded(get_float(b + OFS_SAT_LEVEL) * SAT_LEVEL_SCALE);
     if (s->sat_on || s->af_freq < AF_FREQ_MIN || s->af_freq > AF_FREQ_MAX)
         s->af_freq = AF_FREQ_FIXED; /* the stored frequency is the sub-audible tone */
     if (s->af_level < 0 || s->af_level > AF_LEVEL_MAX)
-        s->af_level = AF_LEVEL_DEFAULT;
+        s->af_level = SETTINGS_AF_LEVEL_DAMAGED;
 
     s->sinad = b[OFS_FLAGS1] & 0x03u;
     s->input_select = (b[OFS_FLAGS1] >> 2) & 0x03u;
@@ -229,11 +242,12 @@ static void decode(const uint8_t *b, instrument_settings *s)
     s->level_is_am = !s->transmit && s->mod_kind == 1u;
     if (s->level_is_am) {
         if (s->sat_on)
-            s->sat_level = (int32_t)floor(get_float(b + OFS_SAT_LEVEL) * AM_LEVEL_DIVISOR - AM_LEVEL_OFFSET + 0.5);
-        double percent = modulation * AM_LEVEL_DIVISOR - AM_LEVEL_OFFSET;
-        s->am_percent = percent <= 0.0 ? 0u : (uint8_t)floor(percent + 0.5);
+            s->sat_level = rounded(get_float(b + OFS_SAT_LEVEL) * AM_LEVEL_DIVISOR - AM_LEVEL_OFFSET);
+        int32_t percent = rounded(modulation * AM_LEVEL_DIVISOR - AM_LEVEL_OFFSET);
+        s->am_percent = (uint8_t)(percent <= 0 ? 0 : (percent > UINT8_MAX ? UINT8_MAX : percent));
     } else {
-        s->deviation = (uint32_t)floor(modulation * FM_LEVEL_KHZ_PER_UNIT * 10000.0 + 0.5);
+        int32_t deviation = rounded(modulation * FM_LEVEL_KHZ_PER_UNIT * 10000.0);
+        s->deviation = deviation < 0 ? UINT32_MAX : (uint32_t)deviation;
     }
 
     s->rf_inc_10hz = 0;
@@ -242,23 +256,23 @@ static void decode(const uint8_t *b, instrument_settings *s)
     if (b[OFS_FREQ_INC_KIND] == INC_KIND_RF)
         s->rf_inc_10hz = (int32_t)(get_bcd(b + OFS_FREQ_INC) / 10u);
     else if (b[OFS_FREQ_INC_KIND] == INC_KIND_AF)
-        s->af_freq_inc = (int32_t)floor(get_float(b + OFS_FREQ_INC) * 10.0 + 0.5);
+        s->af_freq_inc = rounded(get_float(b + OFS_FREQ_INC) * 10.0);
     s->rf_level_inc = 0;
     s->mod_freq_inc = 0;
     s->mod_level_inc = 0;
     s->mod_level_inc_am = s->level_is_am;
     if (b[OFS_FREQ_INC_KIND] == INC_KIND_MOD)
-        s->mod_freq_inc = (int32_t)floor(get_float(b + OFS_FREQ_INC) * 10.0 + 0.5);
+        s->mod_freq_inc = rounded(get_float(b + OFS_FREQ_INC) * 10.0);
     if (b[OFS_LEVEL_INC_KIND] == INC_KIND_MOD) {
         double value = get_float(b + OFS_LEVEL_INC);
 
-        s->mod_level_inc = s->level_is_am ? (int32_t)floor(value * AM_LEVEL_DIVISOR - AM_LEVEL_OFFSET + 0.5)
-                                          : (int32_t)floor(value * FM_LEVEL_KHZ_PER_UNIT * 10000.0 + 0.5);
+        s->mod_level_inc = s->level_is_am ? rounded(value * AM_LEVEL_DIVISOR - AM_LEVEL_OFFSET)
+                                          : rounded(value * FM_LEVEL_KHZ_PER_UNIT * 10000.0);
     }
     if (b[OFS_LEVEL_INC_KIND] == INC_KIND_RF)
         s->rf_level_inc = (int16_t)(b[OFS_LEVEL_INC] | ((uint16_t)b[OFS_LEVEL_INC + 1u] << 8));
     if (b[OFS_LEVEL_INC_KIND] == INC_KIND_AF)
-        s->af_level_inc = (int32_t)floor(get_float(b + OFS_LEVEL_INC) * 10000.0 + 0.5);
+        s->af_level_inc = rounded(get_float(b + OFS_LEVEL_INC) * 10000.0);
 }
 
 static uint16_t slot_address(uint8_t slot)
@@ -359,6 +373,37 @@ void settings_to_image(const instrument_settings *settings, uint8_t *image)
     image[IMG_FILTER] = b[OFS_FLAGS3] & 7u;
     for (uint8_t i = 0; i < SLOT_SIZE - (OFS_FLAGS3 + 1u); i++)
         image[IMG_TAIL + i] = b[OFS_FLAGS3 + 1u + i];
+}
+
+/* The largest value each spread-out flag byte can hold, from IMG_FLAGS1 to IMG_FILTER;
+ * 0xFF: not checked. */
+static const uint8_t image_field_max[IMG_FILTER - IMG_FLAGS1 + 1u] = {
+    1u, 1u, 1u, 3u, 3u,      /* FLAGS1: AC coupling, scope shown, distortion, input, SINAD */
+    15u, 15u, 15u, 15u,      /* scope settings */
+    3u, 6u, 1u, 1u, 1u,      /* FLAGS2: group, field, three flags */
+    7u, 3u, 3u, 0xFFu, 1u,   /* mode, modulation kind twice, unused, a flag */
+    1u, 1u, 1u, 1u, 7u,      /* FLAGS3: four flags, filter */
+};
+/* Sign bytes of the floats at fixed places: 00 or FF. */
+static const uint8_t image_signs[] = {OFS_LEVEL + 3u, OFS_AF_FREQ + 3u, OFS_AF_LEVEL + 3u, OFS_MOD_LEVEL + 3u,
+                                      IMG_TAIL + 3u};
+
+uint8_t settings_image_plausible(const uint8_t *image)
+{
+    for (uint8_t i = 0; i < BCD_BYTES; i++)
+        if ((image[OFS_RF_FREQ + i] & 0x0Fu) > 9u || (image[OFS_RF_FREQ + i] >> 4) > 9u)
+            return 0;
+    if (image[OFS_LEVEL_UNIT] < LEVEL_UNIT_V || image[OFS_LEVEL_UNIT] > UNIT_DBM)
+        return 0;
+    if (image[OFS_LEVEL_INC_KIND] > INC_KIND_AF || image[OFS_FREQ_INC_KIND] > INC_KIND_AF)
+        return 0;
+    for (uint8_t i = 0; i < sizeof image_signs; i++)
+        if (image[image_signs[i]] != 0u && image[image_signs[i]] != 0xFFu)
+            return 0;
+    for (uint8_t i = 0; i < sizeof image_field_max; i++)
+        if (image_field_max[i] != 0xFFu && image[IMG_FLAGS1 + i] > image_field_max[i])
+            return 0;
+    return 1;
 }
 
 void settings_from_image(const uint8_t *image, instrument_settings *settings)

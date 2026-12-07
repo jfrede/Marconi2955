@@ -1,0 +1,28 @@
+# The browser front panel for a few visitors, behind Caddy. See README.md in this folder.
+services:
+  panel:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: marconi2955-panel
+    command: ["--sessions", "8", "--idle", "600", "--state", "/state"]
+    restart: unless-stopped
+    volumes:
+      - state:/state # EEPROM and NOVRAM, shared by all visitors
+    ports:
+      - "127.0.0.1:2955:2955" # only this host can connect: Caddy, not the internet
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32 # at least 2 * --sessions + 2
+    mem_limit: 256m
+    cpus: 2
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+
+volumes:
+  state:

@@ -23,7 +23,15 @@ typedef struct {
  */
 #define PM_UNITS_PER_RAD 10000u
 
+/* The sub-audible tone. */
+#define SAT_FREQ_MIN 200u      /* 20 Hz in 0.1 Hz */
+#define SAT_FREQ_MAX 200000u   /* 20 kHz */
+#define SAT_LEVEL_MAX 25500u   /* 0.1 Hz of deviation, or 0.0001 rad */
+
 void modulation_apply(const modulation_state *state);
+
+/* Modulation off and every audio source at zero, the AF generator output too. */
+void modulation_silence(void);
 
 /* Selects the AF path setting used while a transmitter is measured. */
 void modulation_set_transmit(uint8_t transmit);

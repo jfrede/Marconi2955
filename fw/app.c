@@ -8,6 +8,7 @@
 #include "control.h"
 #include "format.h"
 #include "gpib.h"
+#include "ham.h"
 #include "help.h"
 #include "hal.h"
 #include "keys.h"
@@ -21,6 +22,7 @@
 #include "settings.h"
 #include "screen.h"
 #include "selftest.h"
+#include "sensitivity.h"
 #include "readings.h"
 #include "regmenu.h"
 #include "rfcounter.h"
@@ -33,6 +35,20 @@
 #define INC_COL 24
 #define INC_VALUE_COL 28
 #define INC_VALUE_WIDTH 12
+#define BAND_WIDTH 4        /* the amateur band below the generator frequency */
+#define S_UNITS_WIDTH 10    /* the level in S units below the level */
+#define SINAD_ENTRY_SIZE 5  /* a target SINAD or S/N, typed over the reading */
+/* The box of the sensitivity search, between the two bar charts: a title and up to four lines,
+ * with a blank row between two lines as in the upper part of the screen. */
+#define SENS_BOX_LEFT 11
+#define SENS_BOX_RIGHT 26   /* a blank column before it: the edge is drawn at the left of its cell */
+#define SENS_BOX_TOP 18     /* below the bar chart titles */
+#define SENS_BOX_BOTTOM 30
+#define SENS_TEXT_COL 12
+#define SENS_TEXT_WIDTH 13
+#define SENS_TITLE_ROW 20
+#define SENS_FIRST_LINE_ROW 22
+#define SENS_LINES 4
 #define OFF_COL 20
 #define AF_VALUE_WIDTH 12
 #define SINAD_VALUE_COL 11
@@ -176,7 +192,8 @@ static const rx_layout *layout = &receiver_layout;
 #define VOLTS_BAR_INITIAL_SCALE 10 /* above the highest scale, so the first reading draws the labels */
 
 typedef enum { FIELD_NONE, FIELD_FREQ, FIELD_LEVEL } field_t;
-typedef enum { GROUP_NONE, GROUP_RF, GROUP_MOD, GROUP_AF, GROUP_TX } group_t;
+/* GROUP_SINAD: the SINAD or S/N reading, marked for a target of the sensitivity search. */
+typedef enum { GROUP_NONE, GROUP_RF, GROUP_MOD, GROUP_SINAD, GROUP_AF, GROUP_TX } group_t;
 
 typedef struct {
     int32_t rf_freq;      /* 10 Hz units */
@@ -187,6 +204,7 @@ typedef struct {
     uint8_t level_unit;   /* LEVEL_UNIT_DBM, or the voltage unit it was entered in */
     double level_volts;   /* voltage as entered */
     int16_t level_offset; /* 0.1 dB, from the knob and the step keys, on top of level_volts */
+    uint8_t s_units_shown; /* the level in S units below it, from an S step until a level is typed */
     int32_t mod_freq_inc; /* 0.1 Hz, 0 = not set */
     char mod_freq_inc_text[ENTRY_SIZE + UNIT_SIZE];
     int32_t mod_level_inc; /* 0.1 Hz of deviation, 0.0001 rad or percent, 0 = not set */
@@ -228,6 +246,9 @@ static app_state duplex_state, receiver_state;
 static uint8_t last_session[SETTINGS_IMAGE_SIZE];
 
 static bargraph sinad_bar, volts_bar;
+
+static uint8_t sens_box_shown;
+static uint8_t front_panel_key; /* the key being handled comes from the front panel, not GPIB */
 
 static void entry_clear(void)
 {
@@ -293,6 +314,7 @@ void app_init(void)
     app.level_unit = LEVEL_UNIT_DBM;
     app.level_volts = 0.0;
     app.level_offset = 0;
+    app.s_units_shown = 0;
     app.mod_freq_inc = 0;
     app.mod_freq_inc_text[0] = 0;
     app.mod_level_inc = 0;
@@ -325,6 +347,8 @@ void app_init(void)
     app.transmit = 0;
     app.prompt = 0;
     entry_clear();
+    sens_stop();
+    sens_box_shown = 0;
     screen_clear();
     readings_clear();
     output_rf_level();
@@ -347,6 +371,8 @@ void app_init(void)
 }
 
 static void draw_readings(void);
+static void poll_sensitivity(void);
+static void end_sensitivity(void);
 
 /* Switches the modulation for the S/N measurement without changing the user's setting. */
 static void gate_modulation(uint8_t enable)
@@ -433,8 +459,11 @@ void app_poll(void)
 
     if (app.held)
         return;
-    if (new_readings)
+    if (new_readings) {
         draw_readings();
+        if (sens_phase_now() != SENS_OFF)
+            poll_sensitivity();
+    }
     if (new_frequency)
         draw_af_frequency();
 }
@@ -478,8 +507,17 @@ static int16_t level_max(void)
 static void clear_freq_incs(void);
 static void clear_level_incs(void);
 
+/* Far below and far above every level range, for a voltage that cannot be a level. */
+#define LEVEL_TOO_LOW INT16_MIN
+#define LEVEL_TOO_HIGH INT16_MAX
+#define VOLTS_LIMIT 1000.0
+
 static int32_t tenths_from_volts(double volts, int16_t offset)
 {
+    if (volts >= VOLTS_LIMIT)
+        return LEVEL_TOO_HIGH;
+    if (!(volts > 0.0)) /* NaN too */
+        return LEVEL_TOO_LOW;
     double dbm = 20.0 * log10(volts / VOLTS_AT_0DBM);
 
     if (hal_read(PARAM_LEVEL_EMF))
@@ -681,12 +719,14 @@ static void draw_readings(void)
             put_text(put_fixed(end, tenths, 1),
                      mode != MEASURE_DBV ? "dB" : (meter_db_relative() ? "dBR" : (param_get(PARAM_AF_600_OHM) ? "dBm" : "dBV")));
         }
-        print_field(layout->value_col, 13, text, SINAD_VALUE_WIDTH);
+        print_field(layout->value_col, 13, entry_shown_in(GROUP_SINAD, FIELD_LEVEL) ? app.entry : text,
+                    SINAD_VALUE_WIDTH);
         readings_set(READING_RX_SECOND, mode == MEASURE_DBV ? "" : text);
         if (mode != MEASURE_DBV && !app.scope_shown)
             bargraph_update(&sinad_bar, value, mode == MEASURE_DISTORTION ? "%  " : "dB ");
     } else {
-        print_field(layout->value_col, 13, "", SINAD_VALUE_WIDTH);
+        print_field(layout->value_col, 13, entry_shown_in(GROUP_SINAD, FIELD_LEVEL) ? app.entry : "",
+                    SINAD_VALUE_WIDTH);
         readings_set(READING_RX_SECOND, "");
         if (meter_mode() != MEASURE_DBV && !app.scope_shown)
             bargraph_empty(&sinad_bar);
@@ -874,14 +914,21 @@ static uint8_t entry_shown_in(group_t group, field_t field)
 static void draw_second_label(void)
 {
     uint8_t col = layout->second_label_col;
+    uint8_t last = (uint8_t)(col + SECOND_LABEL_LAST_COL - SECOND_LABEL_COL);
+    uint8_t marked = app.group == GROUP_SINAD;
 
-    clear_range(SECOND_READING_ROW, col, (uint8_t)(col + SECOND_LABEL_LAST_COL - SECOND_LABEL_COL));
+    clear_range(SECOND_READING_ROW, col, last);
+    if (layout == &receiver_layout)
+        clear_range(SECOND_READING_ROW - 1, col, last); /* the top edge of a marked label */
     switch (meter_mode()) {
     case MEASURE_SINAD:
-        screen_print(col, SECOND_READING_ROW, "SINAD:");
+        print_word(col, SECOND_READING_ROW, "SINAD", marked);
+        screen_print((uint8_t)(col + 5u), SECOND_READING_ROW, ":");
         break;
     case MEASURE_SN:
-        screen_print((uint8_t)(col + 2u), SECOND_READING_ROW, "S/N:");
+        /* The character set has no reverse-field slash: it stays as it is between S and N. */
+        print_word((uint8_t)(col + 2u), SECOND_READING_ROW, "S/N", marked);
+        screen_print((uint8_t)(col + 5u), SECOND_READING_ROW, ":");
         break;
     case MEASURE_DISTORTION:
         screen_print(col, SECOND_READING_ROW, "DISTN:");
@@ -904,6 +951,9 @@ static void draw_cursor(void)
     if (app.entering_inc) {
         cursor_col = INC_VALUE_COL;
         cursor_row = app.group == GROUP_RF ? (app.field == FIELD_LEVEL ? 5 : 3) : (app.field == FIELD_LEVEL ? 9 : 7);
+    } else if (app.group == GROUP_SINAD) {
+        cursor_col = VALUE_COL;
+        cursor_row = SECOND_READING_ROW + 1;
     } else if (app.field == FIELD_FREQ) {
         cursor_col = VALUE_COL;
         cursor_row = app.group == GROUP_RF ? 3 : 7;
@@ -960,6 +1010,12 @@ void app_redraw(void)
     }
     draw_inc_label(2, GROUP_RF, FIELD_FREQ);
     print_field(INC_VALUE_COL, 2, inc_entry_in(GROUP_RF, FIELD_FREQ) ? app.entry : app.rf_freq_inc_text, INC_VALUE_WIDTH);
+    /* Below the value, in the row of the entry cursor: blank while a frequency is typed. */
+    {
+        const char *band = ham_band_name((uint32_t)app.rf_freq);
+
+        print_field(VALUE_COL, 3, band && !entry_shown_in(GROUP_RF, FIELD_FREQ) ? band : "", BAND_WIDTH);
+    }
 
     if (entry_shown_in(GROUP_RF, FIELD_LEVEL)) {
         print_field(VALUE_COL, 4, app.entry, VALUE_WIDTH);
@@ -970,6 +1026,11 @@ void app_redraw(void)
         if (level_is_voltage())
             screen_print(LEVEL_TYPE_COL, 4, hal_read(PARAM_LEVEL_EMF) ? "EMF" : "PD");
     }
+    if (app.s_units_shown && !entry_shown_in(GROUP_RF, FIELD_LEVEL))
+        ham_format_s(text, app.rf_level, ham_s9((uint32_t)app.rf_freq));
+    else
+        text[0] = 0;
+    print_field(VALUE_COL, 5, text, S_UNITS_WIDTH);
     draw_inc_label(4, GROUP_RF, FIELD_LEVEL);
     if (inc_entry_in(GROUP_RF, FIELD_LEVEL)) {
         print_field(INC_VALUE_COL, 4, app.entry, INC_VALUE_WIDTH);
@@ -1015,6 +1076,8 @@ void app_redraw(void)
 
     screen_print(1, 11, "AF VOLTS:");
     draw_second_label();
+    if (app.group == GROUP_SINAD)
+        draw_readings(); /* a typed target shows at once, not with the next reading */
     draw_cursor();
     screen_print(AF_FREQ_LABEL_COL, 11, "FREQ:");
     screen_print(FILTER_LABEL_COL, 13, "FILTER:");
@@ -1026,7 +1089,9 @@ void app_redraw(void)
 
 static void entry_add(char c)
 {
-    if (app.field == FIELD_NONE || app.entry_len >= ENTRY_SIZE - 1)
+    uint8_t size = app.group == GROUP_SINAD ? SINAD_ENTRY_SIZE : ENTRY_SIZE - 1;
+
+    if (app.field == FIELD_NONE || app.entry_len >= size)
         return;
     app.entry[app.entry_len++] = c;
     app.entry[app.entry_len] = 0;
@@ -1072,6 +1137,7 @@ static void finish_rf_level(void)
     if (level_in_range(value)) {
         app.level_unit = LEVEL_UNIT_DBM;
         app.level_offset = 0;
+        app.s_units_shown = 0;
         apply_level(value);
         entry_clear();
     } else {
@@ -1092,6 +1158,7 @@ static void finish_rf_level_voltage(uint8_t unit, double volts_per_unit)
         app.level_unit = unit;
         app.level_volts = volts;
         app.level_offset = 0;
+        app.s_units_shown = 0;
         apply_level(tenths);
         entry_clear();
     } else {
@@ -1283,7 +1350,7 @@ static void select_group(group_t group)
 
 static void select_field(field_t field)
 {
-    if (app.group == GROUP_NONE)
+    if (app.group == GROUP_NONE || app.group == GROUP_SINAD)
         return;
     app.field = field;
     app.entering_inc = 0;
@@ -1558,8 +1625,22 @@ static void leave_transmit_if_active(void)
     }
 }
 
+static void apply_settings(const instrument_settings *s);
+
+/* RECALL 00: the settings at the last power-off. */
+static void recall_last_session(void)
+{
+    instrument_settings settings = {0};
+
+    if (!settings_image_plausible(last_session))
+        return; /* damaged or never stored: the settings stay as they are */
+    settings_from_image(last_session, &settings);
+    apply_settings(&settings);
+}
+
 static void apply_settings(const instrument_settings *s)
 {
+    end_sensitivity();
     /* An out-of-range value leaves that setting as it was. */
     uint8_t vertical[SCOPE_PM + 1] = {s->transmit ? 0xFFu : s->scope_rx_am, s->transmit ? s->scope_rx_am : 0xFFu,
                                       s->scope_fm, s->scope_pm};
@@ -1599,6 +1680,7 @@ static void apply_settings(const instrument_settings *s)
         int32_t tenths = s->level_unit == LEVEL_UNIT_DBM ? s->level_tenths
                                                          : tenths_from_volts(s->level_volts, s->level_offset);
 
+        app.s_units_shown = 0;
         if (level_in_range(tenths)) {
             app.rf_level = (int16_t)tenths;
             app.level_unit = s->level_unit;
@@ -1606,25 +1688,33 @@ static void apply_settings(const instrument_settings *s)
             app.level_offset = s->level_offset;
         }
     }
-    app.rf_freq_inc = s->rf_inc_10hz;
+    app.rf_freq_inc = s->rf_inc_10hz >= 0 && s->rf_inc_10hz <= RF_FREQ_MAX ? s->rf_inc_10hz : 0;
     app.rf_freq_inc_text[0] = 0;
     if (app.rf_freq_inc >= RF_INC_MHZ_FROM)
         format_rf_value(app.rf_freq_inc_text, app.rf_freq_inc);
     else if (app.rf_freq_inc)
         put_text(put_fixed(app.rf_freq_inc_text, (uint32_t)app.rf_freq_inc, 2), "kHz");
-    app.rf_level_inc = s->rf_level_inc;
-    app.mod_freq_inc = s->mod_freq_inc;
+    app.rf_level_inc = s->rf_level_inc >= 0 && s->rf_level_inc <= RF_LEVEL_INC_MAX ? s->rf_level_inc : 0;
+    app.mod_freq_inc = s->mod_freq_inc >= 0 && s->mod_freq_inc <= MOD_FREQ_MAX ? s->mod_freq_inc : 0;
     app.mod_freq_inc_text[0] = 0;
     if (app.mod_freq_inc)
         format_inc_freq(app.mod_freq_inc_text, app.mod_freq_inc);
-    app.mod_level_inc = s->mod_level_inc;
+    app.mod_level_inc = s->mod_level_inc >= 0
+                                && s->mod_level_inc <= (s->mod_level_inc_am ? AM_MAX_PERCENT : DEV_MAX_EXCLUSIVE - 1)
+                            ? s->mod_level_inc
+                            : 0;
     app.mod_level_inc_am = s->mod_level_inc_am;
     app.mod_level_inc_pm = !s->mod_level_inc_am && s->mod_kind == 3u; /* stored in the unit of the level */
     app.mod.freq = (uint32_t)(s->af_freq > 0 ? s->af_freq : 10000);
-    app.mod.deviation = s->deviation;
-    app.mod.am_percent = s->am_percent;
-    app.mod.sat_on = s->sat_on;
-    if (s->sat_on) {
+    if (s->deviation <= (uint32_t)DEV_MAX_VALUE)
+        app.mod.deviation = s->deviation;
+    if (s->am_percent <= AM_MAX_PERCENT)
+        app.mod.am_percent = s->am_percent;
+    /* A sub-audible tone with a damaged frequency or level is not sent. */
+    app.mod.sat_on = s->sat_on && s->sat_freq >= (int32_t)SAT_FREQ_MIN && s->sat_freq <= (int32_t)SAT_FREQ_MAX
+                     && s->sat_level >= 0
+                     && s->sat_level <= (s->level_is_am ? AM_MAX_PERCENT : (int32_t)SAT_LEVEL_MAX);
+    if (app.mod.sat_on) {
         app.mod.sat_freq = s->sat_freq;
         app.mod.sat_level = s->sat_level;
     }
@@ -1666,12 +1756,38 @@ static uint8_t rf_level_inc_entry_active(void)
     return app.group == GROUP_RF && app.field == FIELD_LEVEL && app.entry_len && app.entering_inc;
 }
 
+/* Without any frequency increment, the receiver test goes to the middle of the next amateur band. */
+static void step_band(int8_t direction)
+{
+    uint32_t middle = ham_band_step((uint32_t)app.rf_freq, direction, RF_FREQ_MIN, RF_FREQ_MAX);
+
+    if (middle) {
+        app.rf_freq = (int32_t)middle;
+        synth_set_frequency(app.rf_freq);
+    }
+}
+
+/* Without any level increment, the receiver test goes to the next S step, as far as the level
+ * range allows, and shows the level in S units from then on. */
+static void step_s_units(int8_t direction)
+{
+    int16_t step;
+
+    if (!ham_s_step(app.rf_level, ham_s9((uint32_t)app.rf_freq), direction, &step) || !level_in_range(step))
+        return;
+    step_rf_level((int16_t)(step - app.rf_level));
+    app.s_units_shown = 1;
+}
+
 /* The arrow keys act on whichever target the increment was set for. */
 static void step_freq_key(int8_t direction)
 {
     if (app.rf_freq_inc) {
         step_rf_freq(direction * app.rf_freq_inc);
-    } else if (app.mod_freq_inc) {
+    } else if (!app.mod_freq_inc) {
+        if (!app.duplex)
+            step_band(direction);
+    } else {
         int32_t freq = (int32_t)app.mod.freq + direction * app.mod_freq_inc;
 
         if (freq >= MOD_FREQ_MIN && freq <= MOD_FREQ_MAX) {
@@ -1686,6 +1802,9 @@ static void step_level_key(int8_t direction)
 {
     if (app.rf_level_inc) {
         step_rf_level((int16_t)(direction * app.rf_level_inc));
+    } else if (!app.mod_level_inc) {
+        if (!app.duplex)
+            step_s_units(direction);
     } else if (app.mod_level_inc && app.mod_level_inc_am == app.mod.am && app.mod_level_inc_pm == app.mod.pm) {
         int32_t step = direction * app.mod_level_inc;
 
@@ -1704,6 +1823,142 @@ static void step_level_key(int8_t direction)
         }
         modulation_apply(&app.mod);
     }
+}
+
+/*
+ * Sensitivity search (not in the original): with SINAD or S/N marked, a target typed and ended
+ * with dB. The box between the bar charts says what the search is doing; any key or knob turn
+ * ends it and closes the box.
+ */
+static char *put_level_dbm(char *out, int16_t level)
+{
+    if (level < 0)
+        *out++ = '-';
+    return put_text(put_fixed(out, (uint32_t)(level < 0 ? -level : level), 1), "dBm");
+}
+
+/* The level as a voltage, PD or EMF as the parameter says; as GEN LEVEL shows it if it was typed so. */
+static void put_level_volts(char *out)
+{
+    uint8_t emf = hal_read(PARAM_LEVEL_EMF) != 0;
+    double volts = level_is_voltage() ? app.level_volts * pow(10.0, app.level_offset / 200.0)
+                                      : VOLTS_AT_0DBM * pow(10.0, app.rf_level / 200.0) * (emf ? 2.0 : 1.0);
+
+    format_voltage(out, volts);
+    put_text(out + strlen(out), emf ? " EMF" : " PD");
+}
+
+static void draw_sens_box(void)
+{
+    char title[SENS_TEXT_WIDTH + 1];
+    char lines[SENS_LINES][SENS_TEXT_WIDTH + 1];
+    char dbm[SENS_TEXT_WIDTH + 1], volts[SENS_TEXT_WIDTH + 1];
+    uint8_t count = 0, problems = sens_problems();
+    uint8_t sn = meter_mode() == MEASURE_SN;
+
+    memset(lines, 0, sizeof lines);
+#define LINE(text) put_text(lines[count++], text)
+    put_text(put_text(put_fixed(title, (uint32_t)sens_target(), 1), "dB "), sn ? "S/N" : "SINAD");
+    switch (sens_phase_now()) {
+    case SENS_CHECKING:
+        if (!sens_checked()) {
+            LINE("CHECKING S9");
+            break;
+        }
+        /* What the user has to put right; INCR as on the increment key. */
+        if (problems & SENS_AF_LOW)
+            LINE("INCR AF LEVEL");
+        if (problems & SENS_AF_HIGH)
+            LINE("DECR AF LEVEL");
+        if (problems & SENS_AF_FREQ)
+            LINE("FREQ NOT 1kHz");
+        if (problems & SENS_NO_READING)
+            LINE("MOD IS OFF");
+        else if (problems & SENS_RATIO_LOW)
+            LINE(sn ? "S9 S/N LOW" : "S9 SINAD LOW");
+        break;
+    case SENS_SEARCHING:
+        LINE("SEARCHING");
+        break;
+    case SENS_FOUND:
+        /* First in the unit GEN LEVEL was typed in: makers quote sensitivity either way. */
+        put_level_dbm(dbm, app.rf_level);
+        put_level_volts(volts);
+        LINE("FOUND AT");
+        LINE(level_is_voltage() ? volts : dbm);
+        LINE(level_is_voltage() ? dbm : volts);
+        break;
+    case SENS_LIMIT:
+        LINE("NOT FOUND:");
+        LINE("LEVEL LIMIT");
+        break;
+    case SENS_UNSTEADY:
+        LINE("NOT FOUND:");
+        LINE("UNSTEADY");
+        break;
+    case SENS_NO_S9:
+        LINE("S9 OUTSIDE");
+        LINE("LEVEL RANGE");
+        break;
+    case SENS_OFF:
+        return;
+    }
+#undef LINE
+    if (app.scope_shown)
+        return;
+    clear_area(SENS_BOX_LEFT, SENS_BOX_RIGHT, SENS_BOX_TOP, SENS_BOX_BOTTOM);
+    screen_frame(SENS_BOX_LEFT, SENS_BOX_TOP, SENS_BOX_RIGHT, SENS_BOX_BOTTOM);
+    screen_print(SENS_TEXT_COL, SENS_TITLE_ROW, title);
+    for (uint8_t i = 0; i < SENS_LINES; i++)
+        screen_print(SENS_TEXT_COL, (uint8_t)(SENS_FIRST_LINE_ROW + 2u * i), lines[i]);
+    sens_box_shown = 1;
+}
+
+static void start_sensitivity(void)
+{
+    int32_t target;
+    int16_t level;
+
+    if (!entry_value(10, &target))
+        return;
+    if (target < SENS_TARGET_MIN || target > SENS_TARGET_MAX) {
+        /* The entry stays, as an out-of-range level does. */
+        gpib_report_entry_error(target > SENS_TARGET_MAX ? ENTRY_ERROR_LEVEL_HIGH : ENTRY_ERROR_LEVEL_LOW);
+        return;
+    }
+    entry_clear();
+    if (app.scope_shown)
+        show_bar_charts();
+    level = sens_start((int16_t)target, meter_mode() == MEASURE_SN, app.rf_level, ham_s9((uint32_t)app.rf_freq),
+                       level_min(), level_max(), hal_millis());
+    if (level != app.rf_level)
+        step_rf_level((int16_t)(level - app.rf_level));
+    draw_sens_box();
+}
+
+static void poll_sensitivity(void)
+{
+    int16_t level;
+
+    if (!sens_reading(meter_volts(), afcounter_hz(), meter_second_raw(), meter_second_valid(), hal_millis(), &level))
+        return;
+    if (level != app.rf_level) {
+        step_rf_level((int16_t)(level - app.rf_level));
+        app.settings_changed = 1;
+        app_redraw();
+    }
+    draw_sens_box();
+}
+
+/* Ends a search, or closes the box with its result. */
+static void end_sensitivity(void)
+{
+    if (sens_phase_now() == SENS_OFF)
+        return;
+    sens_stop();
+    if (sens_box_shown && !app.scope_shown)
+        clear_area(SENS_BOX_LEFT, SENS_BOX_RIGHT, SENS_BOX_TOP, SENS_BOX_BOTTOM);
+    sens_box_shown = 0;
 }
 
 static uint8_t prompt_col(void)
@@ -1813,8 +2068,7 @@ static uint8_t prompt_key(uint8_t code)
         instrument_settings settings = {0};
 
         if (slot == SLOT_LAST_SESSION) {
-            settings_from_image(last_session, &settings);
-            apply_settings(&settings);
+            recall_last_session();
         } else if (settings_recall(slot, &settings)) {
             apply_settings(&settings);
         }
@@ -1829,7 +2083,49 @@ void app_power_on(void)
     control_set(CONTROL_NOVRAM_RECALL, CONTROL_NOVRAM_RECALL);
     for (uint8_t i = 0; i < SETTINGS_IMAGE_SIZE; i++)
         last_session[i] = hal_read((uint16_t)(NOVRAM_START + i));
+    /* HOLD DISPLAY held while switching on waits for new firmware: a way in when a firmware
+     * does not answer over USB. Only after the recall, since the NOVRAM saves its RAM again
+     * when the power fails, and before the generator is set up. */
+    if (keys_read() == KEY_HOLD_DISPLAY) {
+        app_firmware_update();
+        hal_boot_loader();
+    }
     app_init();
+    /* HELP held while switching on skips RECALL 00: a way out of a stored state that does not
+     * work. Scanning the held key sets the key latch, so it is cleared, and the key does nothing
+     * else. */
+    if (param_power_on_recall()) {
+        if (keys_read() != KEY_HELP)
+            recall_last_session();
+        keys_rearm();
+    }
+}
+
+void app_firmware_update(void)
+{
+    /* Upper case and .:-/ only: the codes of ( ) ' " hold small unit letters. */
+    static const char *const notice[] = {
+        "THE PROCESSOR WAITS IN ITS USB BOOT",
+        "LOADER FOR NEW FIRMWARE.",
+        "",
+        "RF GENERATOR AT ITS LOWEST LEVEL.",
+        "MODULATION AND AF GENERATOR OFF.",
+        "KEYS AND GPIB DO NOT WORK.",
+        "",
+        "TO CANCEL: PICOTOOL REBOOT",
+        "OR UNPLUG USB AND SWITCH OFF AND ON.",
+    };
+
+    level_set_lowest();
+    modulation_silence();
+    leds_set(LEDS_MODULATION, 0);
+
+    /* Above row 15, where a scope trace could still be drawn. */
+    screen_set_output(1);
+    screen_clear();
+    screen_print_reverse(12, 2, "FIRMWARE UPDATE");
+    for (uint8_t i = 0; i < sizeof notice / sizeof notice[0]; i++)
+        screen_print(2, (uint8_t)(5 + i), notice[i]);
 }
 
 void app_restore_screen(void)
@@ -2042,12 +2338,16 @@ void app_set_settings(const instrument_settings *settings)
 
 void app_key(uint8_t code)
 {
-    if (!overload_active() && gpib_front_panel_key(code))
+    if (!overload_active() && gpib_front_panel_key(code)) {
+        front_panel_key = 1;
         app_command_key(code);
+        front_panel_key = 0;
+    }
 }
 
 void app_command_key(uint8_t code)
 {
+    end_sensitivity(); /* any key ends a search, before it changes the screen */
     if (help_active()) {
         help_key(code);
         return;
@@ -2263,7 +2563,10 @@ static void key_action(uint8_t code)
             scope_set_single_sweep(code == KEY_SCOPE_SINGLE);
         break;
     case KEY_DB:
-        if (app.entering_inc && app.field == FIELD_LEVEL && app.entry_len) {
+        if (app.group == GROUP_SINAD) {
+            if (app.entry_len)
+                start_sensitivity();
+        } else if (app.entering_inc && app.field == FIELD_LEVEL && app.entry_len) {
             int32_t value;
 
             if (!entry_value(10, &value))
@@ -2297,7 +2600,7 @@ static void key_action(uint8_t code)
         select_field(FIELD_LEVEL);
         break;
     case KEY_DELTA_INCR:
-        if (app.group != GROUP_NONE && app.field != FIELD_NONE) {
+        if (app.group != GROUP_NONE && app.group != GROUP_SINAD && app.field != FIELD_NONE) {
             app.entering_inc = 1;
             entry_clear();
         }
@@ -2368,14 +2671,26 @@ static void key_action(uint8_t code)
         meter_set_mod_off(app.mod.off);
         break;
     case KEY_SINAD_SN:
-        if (meter_mode() == MEASURE_SINAD)
+        if (front_panel_key && !app.duplex && app.group != GROUP_SINAD) {
+            /* Not in the original: the first press only marks the reading, for a target to search
+             * for. GPIB keeps the original's switching, which its SN command relies on. */
+            if (meter_mode() != MEASURE_SINAD && meter_mode() != MEASURE_SN)
+                select_measure((hal_read(PARAM_SN_DEFAULT) & 1u) ? MEASURE_SN : MEASURE_SINAD);
+            select_group(GROUP_SINAD);
+            app.field = FIELD_LEVEL;
+        } else if (meter_mode() == MEASURE_SINAD) {
             select_measure(MEASURE_SN);
-        else if (meter_mode() == MEASURE_SN)
+        } else if (meter_mode() == MEASURE_SN) {
             select_measure(MEASURE_SINAD);
-        else
+        } else {
             select_measure((hal_read(PARAM_SN_DEFAULT) & 1u) ? MEASURE_SN : MEASURE_SINAD);
+        }
+        if (app.group == GROUP_SINAD)
+            entry_clear(); /* a target typed for the other reading */
         break;
     case KEY_DISTORTION:
+        if (app.group == GROUP_SINAD)
+            select_group(GROUP_NONE);
         select_measure(meter_mode() == MEASURE_DISTORTION ? MEASURE_DBV : MEASURE_DISTORTION);
         break;
     case KEY_AC_DC:
@@ -2481,6 +2796,7 @@ void app_knob(int8_t direction)
     }
     if (app.held || overload_active() || tones_active() || !gpib_variable_enabled())
         return;
+    end_sensitivity();
     app.settings_changed = 1;
     if (app.duplex && app.group == GROUP_AF) {
         if (app.field == FIELD_LEVEL && tx_duplex_knob_af_level(direction))

@@ -38,13 +38,18 @@ Where we only inferred a meaning, the text says so.
 | `E000` | write | Synthesizer band and divider |
 | `E001` | write | Serial data to the synthesizer. Bits 6-4 strobe, bits 3-0 data. Bit 7 is one attenuator step. |
 | `E016` | write | Routing: low bits follow the RF band; AM, FM (bit 3) or PM (bit 2); transmit bit; AF generator range |
-| `E017` | write | Coarse attenuator (bits 7-5), BNC socket select (bit 4), power range (bit 3) |
+| `E017` | write | Coarse attenuator (bits 7-5), socket changeover (bit 4, see below), power range (bit 3) |
 | `E018` | write | Modulation tracking DAC |
 | `E019` | write | IF correction DAC |
 | `E01A` | write | Fine level DAC low bits (bits 7-6), output mode (low nibble) |
 | `E01B` | write | Fine level DAC high bits |
 
 Output mode in `E01A`: 4 means FM, 3 means AM, 7 means modulation off.
+
+`E017` bit 4 swaps the two RF sockets. Set: the generator drives the BNC socket, and the N
+socket feeds the measuring receiver, power meter and RF counter. Clear: the other way round.
+So the receiver test sets it for the BNC socket and the transmitter test sets it for the N
+socket. (Inferred: both firmwares do this, and the socket LEDs follow.)
 
 ## Audio generator and modulation
 

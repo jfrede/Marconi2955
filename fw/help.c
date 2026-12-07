@@ -8,6 +8,7 @@
 #include "selftest.h"
 #include "service.h"
 #include "screen.h"
+#include "tx.h"
 
 #define FIRMWARE_NAME "2955 OPEN FIRMWARE"
 
@@ -28,11 +29,11 @@
 #define PARAM_VALUE_COL 22u
 #define PARAM_VALUE_WIDTH 6u
 #define ROW_PER_KEY 4u
+#define AF_ATTEN_ROW 9u /* beside the DUPLEX key */
 #define EXT_ROW_N 13u   /* beside the TONES key */
 #define EXT_ROW_BNC 17u /* beside the BAR CHART key */
-#define EXT_HINT_ROW 21u
-#define EXT_ENTRY_MAX 5u
-#define EXT_KNOB_STEP 10 /* 1 dB, in 0.1 dB */
+#define ATTEN_ENTRY_MAX 5u
+#define ATTEN_KNOB_STEP 10 /* 1 dB, in 0.1 dB */
 #define ACCESS_KEYS 3u
 #define TITLE_LABEL_COL 1u
 #define TITLE_KEYS_COL 20u
@@ -58,11 +59,11 @@ typedef struct {
 
 static help_view view;
 static uint8_t access_position; /* 0, or the next key of the calibration menu sequence */
-static char ext_entry[EXT_ENTRY_MAX + 1u];
-static uint8_t ext_entry_len;
-static uint8_t ext_entry_row; /* 0 while no attenuator value is being typed */
-static uint8_t ext_knob_used; /* the knob has set ext_knob_value since the entry began */
-static int16_t ext_knob_value; /* 0.1 dB */
+static char atten_entry[ATTEN_ENTRY_MAX + 1u];
+static uint8_t atten_entry_len;
+static uint8_t atten_entry_row; /* 0 while no attenuator value is being typed */
+static uint8_t atten_knob_used; /* the knob has set atten_knob_value since the entry began */
+static int16_t atten_knob_value; /* 0.1 dB */
 static const text_page *pages;
 static uint8_t page_count, page_index;
 
@@ -79,10 +80,12 @@ static const text_line transmitter_lines[] = {
     {17, " AF GENERATOR         AF GEN, FREQ OR"},
     {18, "                      LEVEL, VALUE, UNIT"},
     {20, " STEP SIZE            INCR BEFORE VALUE"},
-    {23, " VARIABLE ADJUSTS THE"},
-    {24, " HIGHLIGHTED FIELD."},
-    {27, " LOW PASS SWITCHES BETWEEN"},
-    {28, " 50 kHz AND 300 Hz."},
+    {22, " AMATEUR BANDS        FREQ UP/DOWN"},
+    {23, "                      WITHOUT INCR"},
+    {25, " VARIABLE ADJUSTS THE"}, /* left of the RETURN box */
+    {26, " HIGHLIGHTED FIELD."},
+    {28, " LOW PASS SWITCHES BETWEEN"},
+    {29, " 50 kHz AND 300 Hz."},
 };
 
 static const text_line receiver_lines_1[] = {
@@ -112,6 +115,20 @@ static const text_line receiver_lines_2[] = {
     {20, " HIGHLIGHTED FIELD."},
 };
 
+/* Not in the original. Above row 20, clear of the CONTINUE and RETURN boxes. */
+static const text_line receiver_lines_3[] = {
+    {4, " SENSITIVITY          SINAD S/N, VALUE,"},
+    {5, "                      dB"},
+    {7, " THE SEARCH STARTS AT S9. TURN THE"},
+    {8, " RECEIVER TO ABOUT 1 V AF. FOR SINAD"},
+    {9, " THE TONE MUST BE 1 kHz. ANY KEY"},
+    {10, " STOPS THE SEARCH."},
+    {12, " AMATEUR BANDS        FREQ UP/DOWN"},
+    {13, "                      WITHOUT INCR"},
+    {15, " S UNITS              LEVEL UP/DOWN"},
+    {16, "                      WITHOUT INCR"},
+};
+
 static const text_line duplex_lines[] = {
     {4, " MODE                 DUPLEX"},
     {6, " ONE OR TWO PORT      SELECT"},
@@ -124,18 +141,19 @@ static const text_line duplex_lines[] = {
     {17, " TRANSMITTER FREQ     FREQ, VALUE, UNIT"},
     {19, " SINAD OR S/N         SINAD S/N"},
     {21, " DISTORTION AT 1 kHz  DISTN"},
-    {23, " AF FILTER            BAND PASS,"},
-    {24, "                      LOW PASS"},
+    {23, " AF FILTER            BAND/LOW PASS"}, /* one row: the RETURN box starts below it */
     {27, " GENERATOR STEP SIZES COME FROM"},
     {28, " THE RECEIVER TEST."},
 };
 
 #define LINES(array) (array), (uint8_t)(sizeof(array) / sizeof((array)[0]))
+#define PAGE_COUNT(array) ((uint8_t)(sizeof(array) / sizeof((array)[0])))
 
 static const text_page transmitter_pages[] = {{"TRANSMITTER TEST HELP", LINES(transmitter_lines)}};
 static const text_page receiver_pages[] = {
     {"RECEIVER TEST HELP", LINES(receiver_lines_1)},
     {"RECEIVER TEST HELP", LINES(receiver_lines_2)},
+    {"RECEIVER TEST HELP", LINES(receiver_lines_3)},
 };
 static const text_page duplex_pages[] = {{"DUPLEX TEST HELP", LINES(duplex_lines)}};
 static const text_line audio_lines[] = {
@@ -149,9 +167,9 @@ static const text_line audio_lines[] = {
     {17, " AF FILTER            BAND PASS,"},
     {18, "                      LOW PASS"},
     {20, " BACK TO THE RECEIVER RX"},
-    {23, " THE GENERATOR AND THE VOLTMETER RUN"},
-    {24, " TOGETHER: CONNECT THE UNIT BETWEEN"},
-    {25, " AF GEN OUTPUT AND AF INPUT."},
+    {27, " THE GENERATOR AND THE VOLTMETER RUN"}, /* below the RETURN box */
+    {28, " TOGETHER: CONNECT THE UNIT BETWEEN"},
+    {29, " AF GEN OUTPUT AND AF INPUT."},
 };
 
 static const text_page audio_pages[] = {{"AUDIO TEST HELP", LINES(audio_lines)}};
@@ -250,9 +268,30 @@ static void print_attenuation(uint8_t row, int16_t tenths)
     print_value(row, text);
 }
 
-static void print_ext_value(uint8_t row, uint8_t bnc)
+/* Page 2 has three attenuators, each known by the row of its value. */
+static int16_t attenuator_at(uint8_t row)
 {
-    print_attenuation(row, level_external_attenuator(bnc));
+    if (row == AF_ATTEN_ROW)
+        return tx_af_attenuator();
+    return level_external_attenuator(row == EXT_ROW_BNC);
+}
+
+static int16_t attenuator_max_at(uint8_t row)
+{
+    return row == AF_ATTEN_ROW ? TX_AF_ATTENUATOR_MAX : LEVEL_EXTERNAL_MAX;
+}
+
+static void store_attenuator_at(uint8_t row, int16_t tenths_db)
+{
+    if (row == AF_ATTEN_ROW)
+        tx_store_af_attenuator(tenths_db);
+    else
+        level_store_external_attenuator(row == EXT_ROW_BNC, tenths_db);
+}
+
+static void print_atten_value(uint8_t row)
+{
+    print_attenuation(row, attenuator_at(row));
 }
 
 static void draw_params_values(void)
@@ -260,14 +299,14 @@ static void draw_params_values(void)
     if (view == VIEW_PARAMS_1) {
         if (!param_get(PARAM_NO_EMF_CHOICE))
             print_value(5, param_get(PARAM_LEVEL_EMF) ? "EMF" : "PD");
-        print_value(9, param_get(PARAM_STORE_DISABLE) ? "OFF" : "ON");
+        print_value(9, param_get(PARAM_STORE_DISABLE) ? "OFF" : (param_power_on_recall() ? "RECALL" : "ON"));
         print_value(13, param_get(PARAM_COUNTER_FINE) ? "1Hz" : "10Hz");
         print_value(17, param_get(PARAM_SN_DEFAULT) ? "S/N" : "SINAD");
     } else {
         print_value(5, param_get(PARAM_AF_600_OHM) ? "ON" : "OFF");
-        print_value(9, param_get(PARAM_AF_ATTENUATOR) ? "ON" : "OFF");
-        print_ext_value(EXT_ROW_N, 0);
-        print_ext_value(EXT_ROW_BNC, 1);
+        print_atten_value(AF_ATTEN_ROW);
+        print_atten_value(EXT_ROW_N);
+        print_atten_value(EXT_ROW_BNC);
     }
 }
 
@@ -291,7 +330,7 @@ static void draw_params_1(void)
         page_box(POS_RX, "PD-EMF");
     }
     screen_print(PARAM_LABEL_COL, 9, "STORE FUNCTION");
-    page_box(POS_DUPLEX, "ON-OFF");
+    page_box(POS_DUPLEX, "ON-OFF-RC");
     screen_print(PARAM_LABEL_COL, 12, "RF COUNTER");
     screen_print(PARAM_LABEL_COL, 14, "RESOLUTION");
     page_box(POS_TONES, "10Hz-1Hz");
@@ -301,23 +340,24 @@ static void draw_params_1(void)
     draw_params_values();
 }
 
-/* The original has the two accessories; the external attenuators below them are our own. */
+/*
+ * The original has the two accessories, with a fixed 20 dB AF attenuator; its value and the
+ * external attenuators below are our own.
+ */
 static void draw_params_2(void)
 {
     draw_params_header(28, "PAGE 2 OF 2");
-    screen_print(0, 5, "600 OHM dBm ACCESSORY");
+    screen_print(0, 5, "AF 600" SCREEN_OHM " dBm ACCESSORY");
     page_box(POS_RX, "ON-OFF");
-    screen_print(0, 8, "20dB AF GEN ATTEN");
-    screen_print(0, 10, "ACCESSORY");
-    page_box(POS_DUPLEX, "ON-OFF");
+    screen_print(0, AF_ATTEN_ROW - 1u, "AF GEN ATTEN");
+    screen_print(0, AF_ATTEN_ROW + 1u, "ACCESSORY");
+    page_box(POS_DUPLEX, "SET");
     screen_print(0, EXT_ROW_N, "EXT ATTEN AT N");
     page_box(POS_TONES, "SET");
     screen_print(0, EXT_ROW_BNC, "EXT ATTEN AT BNC");
     page_box(POS_BAR_CHART, "SET");
-    screen_print(0, EXT_HINT_ROW, "SET, TYPE 0 TO 40");
-    screen_print(0, EXT_HINT_ROW + 2u, "AND PRESS dB. 0 IS OFF");
-    ext_entry_row = 0;
-    ext_knob_used = 0;
+    atten_entry_row = 0;
+    atten_knob_used = 0;
     view = VIEW_PARAMS_2;
     draw_params_values();
 }
@@ -334,16 +374,16 @@ static void menu_key(uint8_t code)
 {
     switch (code) {
     case KEY_TX:
-        open_pages(transmitter_pages, 1);
+        open_pages(transmitter_pages, PAGE_COUNT(transmitter_pages));
         break;
     case KEY_RX:
-        open_pages(receiver_pages, 2);
+        open_pages(receiver_pages, PAGE_COUNT(receiver_pages));
         break;
     case KEY_DUPLEX:
-        open_pages(duplex_pages, 1);
+        open_pages(duplex_pages, PAGE_COUNT(duplex_pages));
         break;
     case KEY_TONES:
-        open_pages(audio_pages, 1);
+        open_pages(audio_pages, PAGE_COUNT(audio_pages));
         break;
     case KEY_BAR_CHART:
         draw_params_1();
@@ -389,7 +429,8 @@ static void params_1_key(uint8_t code)
             params_toggle(PARAM_LEVEL_EMF);
         break;
     case KEY_DUPLEX:
-        params_toggle(PARAM_STORE_DISABLE);
+        param_next_store_state();
+        draw_params_values();
         break;
     case KEY_TONES:
         params_toggle(PARAM_COUNTER_FINE);
@@ -409,21 +450,21 @@ static void params_1_key(uint8_t code)
 }
 
 /* Tenths of a dB from the text typed; -1 if it makes no sense. */
-static int16_t ext_entry_value(void)
+static int16_t atten_entry_value(void)
 {
     uint32_t tenths = 0;
     uint8_t seen_point = 0;
     uint8_t decimals = 0;
 
-    if (!ext_entry_len)
+    if (!atten_entry_len)
         return -1;
-    for (uint8_t i = 0; i < ext_entry_len; i++) {
-        if (ext_entry[i] == '.') {
+    for (uint8_t i = 0; i < atten_entry_len; i++) {
+        if (atten_entry[i] == '.') {
             if (seen_point)
                 return -1;
             seen_point = 1;
         } else if (!decimals) {
-            tenths = tenths * 10u + (uint8_t)(ext_entry[i] - '0');
+            tenths = tenths * 10u + (uint8_t)(atten_entry[i] - '0');
             decimals = seen_point;
         }
     }
@@ -432,38 +473,38 @@ static int16_t ext_entry_value(void)
     return tenths > LEVEL_EXTERNAL_MAX ? -1 : (int16_t)tenths;
 }
 
-static void cancel_ext_entry(void);
+static void cancel_atten_entry(void);
 
-static void show_ext_entry(void)
+static void show_atten_entry(void)
 {
-    ext_entry[ext_entry_len] = 0;
-    print_value(ext_entry_row, ext_entry);
+    atten_entry[atten_entry_len] = 0;
+    print_value(atten_entry_row, atten_entry);
     for (uint8_t col = PARAM_VALUE_COL; col < PARAM_VALUE_COL + PARAM_VALUE_WIDTH; col++)
-        screen_put(col, (uint8_t)(ext_entry_row + 1u), ' ');
-    screen_put((uint8_t)(PARAM_VALUE_COL + ext_entry_len), (uint8_t)(ext_entry_row + 1u), SCREEN_CURSOR);
+        screen_put(col, (uint8_t)(atten_entry_row + 1u), ' ');
+    screen_put((uint8_t)(PARAM_VALUE_COL + atten_entry_len), (uint8_t)(atten_entry_row + 1u), SCREEN_CURSOR);
 }
 
-static void begin_ext_entry(uint8_t row)
+static void begin_atten_entry(uint8_t row)
 {
-    if (ext_entry_row)
-        cancel_ext_entry();
-    ext_entry_row = row;
-    ext_entry_len = 0;
-    ext_knob_used = 0;
-    show_ext_entry();
+    if (atten_entry_row)
+        cancel_atten_entry();
+    atten_entry_row = row;
+    atten_entry_len = 0;
+    atten_knob_used = 0;
+    show_atten_entry();
 }
 
 /* Ends the entry; what was typed or set with the knob without dB is dropped. */
-static void cancel_ext_entry(void)
+static void cancel_atten_entry(void)
 {
-    ext_knob_used = 0;
+    atten_knob_used = 0;
     for (uint8_t col = PARAM_VALUE_COL; col < PARAM_VALUE_COL + PARAM_VALUE_WIDTH; col++)
-        screen_put(col, (uint8_t)(ext_entry_row + 1u), ' ');
-    ext_entry_row = 0;
+        screen_put(col, (uint8_t)(atten_entry_row + 1u), ' ');
+    atten_entry_row = 0;
     draw_params_values();
 }
 
-static int8_t ext_entry_char(uint8_t code)
+static int8_t atten_entry_char(uint8_t code)
 {
     static const uint8_t digit_keys[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
 
@@ -474,39 +515,37 @@ static int8_t ext_entry_char(uint8_t code)
 }
 
 /* Returns non-zero if the key belonged to the entry. */
-static uint8_t ext_entry_key(uint8_t code)
+static uint8_t atten_entry_key(uint8_t code)
 {
-    int8_t c = ext_entry_char(code);
+    int8_t c = atten_entry_char(code);
 
     if (c) {
-        if (ext_entry_len < EXT_ENTRY_MAX) {
-            ext_knob_used = 0; /* typing replaces what the knob set */
-            ext_entry[ext_entry_len++] = (char)c;
-            show_ext_entry();
+        if (atten_entry_len < ATTEN_ENTRY_MAX) {
+            atten_knob_used = 0; /* typing replaces what the knob set */
+            atten_entry[atten_entry_len++] = (char)c;
+            show_atten_entry();
         }
         return 1;
     }
     if (code == KEY_DELETE) {
-        if (ext_entry_len) {
-            ext_entry_len--;
-            show_ext_entry();
+        if (atten_entry_len) {
+            atten_entry_len--;
+            show_atten_entry();
         }
         return 1;
     }
     if (code == KEY_DB || code == KEY_DBM) { /* either unit key ends the value */
-        int16_t value = ext_entry_value();
+        int16_t value = atten_entry_value();
 
-        if (!ext_entry_len && ext_knob_used) {
-            uint8_t bnc = ext_entry_row == EXT_ROW_BNC;
-
-            if (ext_knob_value != level_external_attenuator(bnc)) /* spares the EEPROM */
-                level_store_external_attenuator(bnc, ext_knob_value);
-            cancel_ext_entry();
+        if (!atten_entry_len && atten_knob_used) {
+            if (atten_knob_value != attenuator_at(atten_entry_row)) /* spares the EEPROM */
+                store_attenuator_at(atten_entry_row, atten_knob_value);
+            cancel_atten_entry();
             return 1;
         }
-        if (level_external_valid(value)) {
-            level_store_external_attenuator(ext_entry_row == EXT_ROW_BNC, value);
-            cancel_ext_entry();
+        if (value >= 0 && value <= attenuator_max_at(atten_entry_row)) {
+            store_attenuator_at(atten_entry_row, value);
+            cancel_atten_entry();
         }
         return 1;
     }
@@ -515,20 +554,20 @@ static uint8_t ext_entry_key(uint8_t code)
 
 static void params_2_key(uint8_t code)
 {
-    if (ext_entry_row && ext_entry_key(code))
+    if (atten_entry_row && atten_entry_key(code))
         return;
     switch (code) {
     case KEY_RX:
         params_toggle(PARAM_AF_600_OHM);
         break;
     case KEY_DUPLEX:
-        params_toggle(PARAM_AF_ATTENUATOR);
+        begin_atten_entry(AF_ATTEN_ROW);
         break;
     case KEY_TONES:
-        begin_ext_entry(EXT_ROW_N);
+        begin_atten_entry(EXT_ROW_N);
         break;
     case KEY_BAR_CHART:
-        begin_ext_entry(EXT_ROW_BNC);
+        begin_atten_entry(EXT_ROW_BNC);
         break;
     case KEY_SCOPE:
         draw_params_1();
@@ -542,26 +581,26 @@ static void params_2_key(uint8_t code)
 }
 
 /*
- * While an external attenuator is being set, the first step of the knob shows the value stored
- * and each further step changes it by 1 dB, within 0 (off) to 40 dB. As a typed value, it is
- * stored with dB or dBm.
+ * While an attenuator is being set, the first step of the knob shows the value stored
+ * and each further step changes it by 1 dB, within 0 (off) to 40 dB (30 dB after AF GEN). As
+ * a typed value, it is stored with dB or dBm.
  */
 void help_knob(int8_t direction)
 {
-    if (view != VIEW_PARAMS_2 || !ext_entry_row || service_active() || selftest_active())
+    if (view != VIEW_PARAMS_2 || !atten_entry_row || service_active() || selftest_active())
         return;
-    if (!ext_knob_used) {
-        ext_knob_value = level_external_attenuator(ext_entry_row == EXT_ROW_BNC);
-        ext_knob_used = 1;
+    if (!atten_knob_used) {
+        atten_knob_value = attenuator_at(atten_entry_row);
+        atten_knob_used = 1;
     } else {
-        ext_knob_value = (int16_t)(ext_knob_value + direction * EXT_KNOB_STEP);
-        if (ext_knob_value < 0)
-            ext_knob_value = 0;
-        else if (ext_knob_value > LEVEL_EXTERNAL_MAX)
-            ext_knob_value = LEVEL_EXTERNAL_MAX;
+        atten_knob_value = (int16_t)(atten_knob_value + direction * ATTEN_KNOB_STEP);
+        if (atten_knob_value < 0)
+            atten_knob_value = 0;
+        else if (atten_knob_value > attenuator_max_at(atten_entry_row))
+            atten_knob_value = attenuator_max_at(atten_entry_row);
     }
-    ext_entry_len = 0;
-    print_attenuation(ext_entry_row, ext_knob_value);
+    atten_entry_len = 0;
+    print_attenuation(atten_entry_row, atten_knob_value);
 }
 
 void help_open(void)

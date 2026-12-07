@@ -82,14 +82,13 @@ void level_store_external_attenuator(uint8_t bnc, int16_t tenths_db)
 {
     uint16_t address = bnc ? PARAM_EXT_ATTEN_BNC : PARAM_EXT_ATTEN_N;
 
-    param_set(address, (uint8_t)tenths_db);
-    param_set((uint16_t)(address + 1u), (uint8_t)((uint16_t)tenths_db >> 8));
+    param_set_word(address, (uint16_t)tenths_db);
     external_attenuator[bnc ? 1 : 0] = tenths_db;
 }
 
 static int16_t stored_external(uint16_t address)
 {
-    int16_t value = (int16_t)(param_get(address) | (uint16_t)param_get((uint16_t)(address + 1u)) << 8);
+    int16_t value = (int16_t)param_get_word(address);
 
     return level_external_valid(value) ? value : 0; /* other instruments may hold anything here */
 }
@@ -124,6 +123,11 @@ void level_set_self_test(int16_t attenuation)
 {
     one_port = 1;
     set_attenuation(attenuation, ATTEN_LOW_BITS);
+}
+
+void level_set_lowest(void)
+{
+    set_attenuation(ATTENUATION_MAX, (uint8_t)((atten_value & ATTEN_BNC_SOCKET) | ATTEN_LOW_BITS));
 }
 
 static void set_attenuation(int16_t attenuation, uint8_t socket_bits)

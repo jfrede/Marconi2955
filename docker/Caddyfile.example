@@ -1,0 +1,13 @@
+# Caddy site for the front panel. Replace the host name and the user, and make the password
+# hash with:  caddy hash-password
+marconi.example.org {
+	basic_auth {
+		tester $2a$14$replace.this.with.the.output.of.caddy.hash.password
+	}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:2955
+}

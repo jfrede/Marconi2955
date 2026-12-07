@@ -34,12 +34,49 @@ fw/build/panel --eeprom EEPROM.bin --rom ROM.bin
 ```
 
 Then open <http://localhost:2955/>. Both files are optional and are only read, never written.
+Without an EEPROM image, the instruments get the calibration data of ideal analog parts (every
+correction 1, every trim 0, no options), so readings match the applied signals.
+
+The `SUPPLY ON` switch on the panel switches the instrument off and on. Both firmwares then
+start from cleared memory, as on the real instrument; the EEPROM and the NOVRAM keep their
+contents. A key clicked while the instrument is off is held down while switching on and let go
+after a second: HELP skips `RECALL 00` of the new firmware. HOLD DISPLAY shows the notice of a
+firmware update for 30 seconds, as the RP2350 board would in its boot loader, then the new
+firmware starts as usual.
+
+Without `--state`, what the firmware stores (STORE slots, parameters, the settings at power-off
+for `RECALL 00`) is lost when the browser's instrument ends: after `--idle` seconds without a
+request, or when the panel program stops. With `--state DIR`, the EEPROM and
+the NOVRAM of each firmware are kept in that directory, in `ours-eeprom.bin`,
+`ours-novram.bin`, `original-eeprom.bin` and `original-novram.bin`. All browsers share them:
+an instrument starts with what was saved last. A file is written within a second of a change.
+Delete the directory's files to start again from the EEPROM image.
 With a ROM image (56 KB, your own copy), the original firmware runs next to the new one. Keys,
 knob and input signals go to both, so you can switch between the two screens and compare.
 
-Below the panel you can apply an RF frequency and an audio signal. Transmitter power,
-modulation, audio frequency and the scope trace are not simulated. The character shapes are our own, because
-the character PROM is not part of this project.
+Each browser gets an instrument of its own. Without `--listen`, only this computer can
+connect. To let others try the firmware on a server, see [docker/README.md](../docker/README.md).
+
+Below the panel you can apply signals. The emulator turns them into what the hardware would
+show the CPU, so both firmwares see the same thing:
+
+- **RF input:** frequency, power, and the socket it is applied to. The power meter and the RF
+  counter use the socket that is switched to the measuring receiver; `SELECT` changes it. The
+  N socket has a 20 dB pad. The BNC input disconnects itself and reports an overload above 1 W.
+- **AF input:** level, frequency and SINAD. The audio counter measures the period. The notch is
+  fixed at 1 kHz, so other frequencies give a low SINAD.
+- **Receiver under test:** instead of the fixed AF signal, a simulated receiver tuned to the
+  generator. It gives 12 dB SINAD at a set level, its SINAD rises by 1 or 3 dB per dB from
+  there up to 40 dB, and it scatters, the more the weaker the signal. Its tone follows the
+  modulation frequency, its level the volume field; without modulation only noise is left. The
+  new firmware's generator level drives it, for the original too.
+- **Alarm:** the N socket pad reports that it is too hot.
+
+Some of this is assumed, not measured: the counter's minimum signal (1 mW at the N socket,
+10 uW at BNC), the audio counter's clock choice, the notch's sharpness (second order, Q = 5),
+and that the RF counter's gate stays open while no signal arrives. Modulation of the RF
+signal, the AF filters and the scope trace are not simulated. The character shapes are our
+own, because the character PROM is not part of this project.
 
 ## Firmware modules
 
@@ -49,6 +86,8 @@ the character PROM is not part of this project.
 | `tx.c` | The transmitter test, and the transmitter half of DUPLEX |
 | `meter.c` | The AF voltmeter, SINAD, S/N, distortion, range switching |
 | `level.c` | RF output level: attenuator and fine DAC |
+| `ham.c` | Amateur radio bands (the list for the `FREQ` arrows) and S units |
+| `sensitivity.c` | The search for the generator level that gives a SINAD or S/N |
 | `synth.c` | RF generator frequency |
 | `modulation.c` | FM, AM and PM of the RF generator |
 | `rfcounter.c` | The RF frequency counter |
@@ -166,6 +205,29 @@ cmake --build build                              # build/marconi2955.uf2, build/
 
 `bustest` is a small monitor on the USB serial port: it reads, dumps and writes single bus
 addresses and repeats a pattern of bus cycles for a logic analyzer.
+
+The BOOTSEL button cannot be reached with the board in the instrument. A running firmware
+(either program) reboots into the boot loader over USB instead:
+
+```
+picotool load -f -x build/marconi2955.uf2       # reboot into the boot loader, load, start
+```
+
+Setting the board's USB serial port to 1200 baud does the same; the board then appears as a
+USB drive that takes the `.uf2` file. Pick the port by its name in `/dev/serial/by-id/`, since
+other USB serial devices may react to 1200 baud too. `picotool reboot -f` restarts the firmware.
+Holding HOLD DISPLAY while switching on the instrument also enters the boot loader, for a
+firmware that does not answer over USB (`app_power_on`, through `hal_boot_loader`).
+
+The SDK would reboot inside the USB interrupt, at any point of the main loop. `reboot.c` takes
+over its reset interface and the 1200 baud check: the interrupt only notes the request, and the
+main loop acts on it between two steps. Before the boot loader, `app_firmware_update` sets the
+RF generator to its lowest level (the instrument has no RF off switch; the socket selection
+stays, as it also routes a transmitter's power), switches the modulation and the AF generator
+off and puts a notice on the screen. Then the firmware lets the queued bus cycles finish and
+switches the level translators off. The screen keeps the notice; the GPIB board stays in reset
+and nothing reads the keys. If the main loop has not acted within 2 s, the reboot happens
+anyway, without these steps. Until the main loop runs, and in `bustest`, requests act at once.
 
 ## Where to read next
 

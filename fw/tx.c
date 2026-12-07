@@ -8,6 +8,7 @@
 #include "bargraph.h"
 #include "format.h"
 #include "gpib.h"
+#include "ham.h"
 #include "hal.h"
 #include "keys.h"
 #include "params.h"
@@ -30,6 +31,8 @@
 #define OFFSET_VALUE_COL 32
 #define OFFSET_ROW 3
 #define OFFSET_VALUE_WIDTH 8
+#define BAND_ROW 3     /* the amateur band below the TX frequency, in the row of the entry cursor */
+#define BAND_WIDTH 4
 #define FILTER_LABEL_COL 21
 #define FILTER_VALUE_COL 28
 #define FILTER_VALUE_WIDTH 10
@@ -131,7 +134,7 @@
 #define ADC_AUX 0xE803u
 #define STATUS_SETTLED 0x04u
 #define ONE_PORT_POWER_FACTOR 4.0 /* the shared socket path halves the power reading twice */
-#define ATTENUATOR_FACTOR 10
+#define AF_ATTENUATOR_ORIGINAL 200 /* 0.1 dB: the one accessory the original firmware knows */
 #define VOLTS_AT_0DBM_600_OHM 0.7746
 #define AF_ACCESSORY_COL 9u
 #define PATH_PEAK 0x00u
@@ -168,7 +171,7 @@
 #define AF_LEVEL_MAX_MV 2550L
 #define AF_FREQ_FIXED 10000L
 #define AF_TRANSMIT_NIBBLE_OFF 4u
-#define AF_LEVEL_DEFAULT_TENTH_MV 1000L
+#define AF_LEVEL_DEFAULT_TENTH_MV 100L /* 10 mV after the attenuator: safe for any microphone input */
 
 typedef enum { MOD_AM = 1, MOD_FM = 2, MOD_PM = 3 } mod_kind;
 typedef enum { STEP_PEAK_POS, STEP_PEAK_NEG, STEP_DIST, STEP_POWER, STEP_AUX } tx_step;
@@ -543,6 +546,18 @@ static void format_rf(char *out, double hz)
         put_text(put_fixed(out, value, 0), "Hz");
 }
 
+/* A counter reading in tens of hertz, one decimal fewer in MHz. DUPLEX always uses this:
+ * only 10 Hz resolution fits beside the receiver column. */
+static void format_rf_tens(char *out, double hz)
+{
+    uint32_t tens = (uint32_t)(hz / 10.0 + 0.5);
+
+    if (tens >= 100000UL)
+        put_text(put_fixed(out, tens, 5), "MHz");
+    else
+        format_rf(out, hz);
+}
+
 static const char *format_power(char *out, double mw)
 {
     if (mw < 0.3 && tx.sel == 0) {
@@ -628,22 +643,111 @@ static void format_af_freq(char *out)
         put_text(put_fixed(out, (f + 5u) / 10u, 3), "kHz");
 }
 
-static void format_af_level(char *out, int32_t tenths_mv)
+/* An AF level in 0.1 mV: below 1 mV in uV, then mV, from 1 V in V. Nothing at all stays 0.0mV. */
+static void format_af_level(char *out, double tenths_mv)
 {
-    uint32_t level = (uint32_t)tenths_mv;
+    uint32_t tenths_uv = round_scaled(tenths_mv, 1000.0);
+    uint32_t level = round_scaled(tenths_mv, 1.0);
 
-    if (level < 10000u)
+    if (tenths_uv && tenths_uv < 10000u)
+        put_text(put_fixed(out, tenths_uv, 1), "uV");
+    else if (level < 10000u)
         put_text(put_fixed(out, level, 1), "mV");
     else
-        put_text(put_fixed(out, level / 10u, 3), "V");
+        put_text(put_fixed(out, (level + 5u) / 10u, 3), "V");
 }
 
-/* The level as the operator sees it, after the optional accessories. */
+/* The generator's DAC: 10, 2.5 or 1 mV per count in ranges 0, 1 and 2, levels in 0.1 mV. */
+static const int32_t af_tenths_per_count[3] = {100L, 25L, 10L};
+
+static uint8_t af_dac_range(int32_t tenths_mv)
+{
+    return tenths_mv > 6375L ? 0u : (tenths_mv > 2550L ? 1u : 2u);
+}
+
+static uint8_t af_dac_count(int32_t tenths_mv, uint8_t range)
+{
+    int32_t step = af_tenths_per_count[range];
+
+    return (uint8_t)((2L * tenths_mv + step) / (2L * step)); /* halves round up */
+}
+
+/* What the generator really makes of a level, in 0.1 mV. */
+static int32_t af_output_level(int32_t tenths_mv)
+{
+    uint8_t range = af_dac_range(tenths_mv);
+
+    return af_dac_count(tenths_mv, range) * af_tenths_per_count[range];
+}
+
+int16_t tx_af_attenuator(void)
+{
+    int16_t value;
+
+    if (!param_get(PARAM_AF_ATTENUATOR))
+        return 0;
+    value = (int16_t)param_get_word(PARAM_AF_ATTEN_VALUE);
+    if (!value)
+        return AF_ATTENUATOR_ORIGINAL; /* the original firmware sets only the flag */
+    return value > 0 && value <= TX_AF_ATTENUATOR_MAX ? value : 0; /* other instruments may hold anything here */
+}
+
+void tx_store_af_attenuator(int16_t tenths_db)
+{
+    param_set_word(PARAM_AF_ATTEN_VALUE, (uint16_t)tenths_db);
+    param_set(PARAM_AF_ATTENUATOR, tenths_db ? 1u : 0u);
+}
+
+static double af_attenuator_factor(void)
+{
+    return pow(10.0, tx_af_attenuator() / 200.0);
+}
+
+/*
+ * The generator's own level in 0.1 mV for a level wanted after the attenuator. Negative stays
+ * negative and anything above the generator's range comes back just above it.
+ */
+static int32_t af_level_before_attenuator(double wanted)
+{
+    double level = wanted * af_attenuator_factor();
+
+    if (level < 0.0)
+        return -1;
+    if (level >= AF_LEVEL_MAX_MV * 10.0 + 0.5)
+        return AF_LEVEL_MAX_MV * 10L + 1;
+    return (int32_t)floor(level + 0.5);
+}
+
+/* The generator level to start from: 10 mV as it leaves the attenuator accessory. */
+static int32_t af_level_default(void)
+{
+    return af_level_before_attenuator(AF_LEVEL_DEFAULT_TENTH_MV);
+}
+
+/* A recalled generator level, or the start level if the stored one is damaged. */
+static int32_t af_level_recalled(int32_t tenths_mv)
+{
+    return tenths_mv >= 0 && tenths_mv <= AF_LEVEL_MAX_MV * 10L ? tenths_mv : af_level_default();
+}
+
+/* An AF level typed with the V, mV or uV key, in 0.1 mV. */
+static uint8_t af_level_entry(const char *entry, uint8_t entry_len, uint8_t unit_key, double *tenths_mv)
+{
+    double per_unit = unit_key == KEY_MHZ ? 10000.0 : (unit_key == KEY_KHZ ? 10.0 : (unit_key == KEY_HZ ? 0.01 : 0.0));
+    double value;
+
+    if (per_unit == 0.0 || !parse_entry_number(entry, entry_len, &value))
+        return 0;
+    *tenths_mv = value * per_unit;
+    return 1;
+}
+
+/* The level as it really leaves the generator and the optional accessories. */
 static void format_shown_af_level(char *out, int32_t tenths_mv)
 {
-    int32_t shown = param_get(PARAM_AF_ATTENUATOR) ? tenths_mv / ATTENUATOR_FACTOR : tenths_mv;
+    double shown = af_output_level(tenths_mv) / af_attenuator_factor();
 
-    if (param_get(PARAM_AF_600_OHM) && shown > 0) {
+    if (param_get(PARAM_AF_600_OHM) && shown > 0.0) {
         double dbm = 20.0 * log10(shown / 10000.0 / VOLTS_AT_0DBM_600_OHM);
         uint32_t tenths = round_scaled(dbm < 0.0 ? -dbm : dbm, 10.0);
 
@@ -736,13 +840,19 @@ static void draw_rf_label(void)
 static void draw_frequency(void)
 {
     char text[20];
+    double band_hz = tx.manual ? tx.tuned_hz : (tx.have_measurement ? tx.measured_hz : 0.0);
+    const char *band = band_hz > 0.0 && !rf_entry_active() ? ham_band_name((uint32_t)(band_hz / 10.0 + 0.5)) : 0;
 
+    print_field(VALUE_COL, BAND_ROW, band ? band : "", BAND_WIDTH);
     if (rf_entry_active()) {
         print_field(VALUE_COL, 2, tx.entry, VALUE_WIDTH);
     } else if (tx.manual) {
         print_field(VALUE_COL, 2, tx.manual_text, VALUE_WIDTH);
     } else if (tx.have_measurement) {
-        format_rf(text, tx.measured_hz);
+        if (rfcounter_resolution_hz() == 1)
+            format_rf(text, tx.measured_hz);
+        else
+            format_rf_tens(text, tx.measured_hz);
         print_field(VALUE_COL, 2, text, VALUE_WIDTH);
         readings_set(READING_RF_COUNTER, text);
     } else {
@@ -823,7 +933,7 @@ static void draw_af(void)
     } else {
         format_shown_af_level(text, tx.af_level);
         print_value(AF_LEVEL_ROW, text, AF_LEVEL_WIDTH, af && tx.field == FIELD_LEVEL && !tx.entering_inc);
-        if (param_get(PARAM_AF_ATTENUATOR))
+        if (tx_af_attenuator())
             screen_print_reverse(AF_ACCESSORY_COL, AF_LEVEL_ROW, "A");
         readings_set(READING_AF_GEN_LEVEL, text);
     }
@@ -843,7 +953,7 @@ static void draw_af(void)
     if (tx.entering_inc && tx.field == FIELD_LEVEL) {
         print_field(AF_INC_LEVEL_COL, AF_FREQ_ROW, tx.entry, AF_INC_LEVEL_WIDTH);
     } else if (tx.af_level_inc) {
-        format_af_level(text, tx.af_level_inc);
+        format_af_level(text, tx.af_level_inc / af_attenuator_factor());
         print_field(AF_INC_LEVEL_COL, AF_FREQ_ROW, text, AF_INC_LEVEL_WIDTH);
     } else {
         print_field(AF_INC_LEVEL_COL, AF_FREQ_ROW, "", AF_INC_LEVEL_WIDTH);
@@ -1021,19 +1131,21 @@ void tx_get_settings(instrument_settings *s)
 /* Takes effect at the next tx_enter. */
 void tx_set_settings(const instrument_settings *s)
 {
-    tx.manual = s->manual && s->rf_hz;
+    uint8_t tunable = s->rf_hz >= TUNE_MIN_HZ && s->rf_hz <= TUNE_MAX_HZ;
+
+    tx.manual = s->manual && tunable;
     tx.two_tone = s->two_tone;
-    tx.tuned_hz = (double)s->rf_hz;
+    tx.tuned_hz = tunable ? (double)s->rf_hz : 0.0;
     tx.manual_recalled = tx.manual;
     tx.af_freq = s->af_freq;
-    tx.af_level = s->af_level;
+    tx.af_level = af_level_recalled(s->af_level);
     tx.mod = s->mod_kind >= MOD_AM && s->mod_kind <= MOD_PM ? (mod_kind)s->mod_kind : MOD_FM;
     tx.sel = s->input_select & 1u;
     tx.filter = s->filter <= AF_FILTER_LOW_PASS_300 ? s->filter : AF_FILTER_BAND_PASS;
     tx.dist_on = s->distortion;
     tx.recall_scope = s->scope_shown;
-    tx.af_freq_inc = s->af_freq_inc;
-    tx.af_level_inc = s->af_level_inc;
+    tx.af_freq_inc = s->af_freq_inc >= 0 && s->af_freq_inc <= AF_FREQ_MAX ? s->af_freq_inc : 0;
+    tx.af_level_inc = s->af_level_inc >= 0 && s->af_level_inc <= AF_LEVEL_MAX_MV * 10L ? s->af_level_inc : 0;
     tx.af_freq_inc_text[0] = 0;
     if (tx.af_freq_inc) {
         char *out = tx.af_freq_inc_text;
@@ -1082,7 +1194,7 @@ void tx_init(void)
     tx.manual = 0;
     tx.retune_left = RETUNE_READINGS;
     tx.af_freq = 10000;
-    tx.af_level = AF_LEVEL_DEFAULT_TENTH_MV;
+    tx.af_level = af_level_default();
     tx.af_freq_inc = 0;
     tx.af_level_inc = 0;
     tx.af_freq_inc_text[0] = 0;
@@ -1106,10 +1218,8 @@ static void apply_af_level(void)
 {
     static const uint8_t range_nibbles[3] = {4u, 2u, 6u};
     static const uint8_t range_bits[3] = {0x10u, 0x20u, 0x30u};
-    double volts = tx.af_level / 10000.0;
-    uint8_t range = volts > 0.6375 ? 0u : (volts > 0.255 ? 1u : 2u);
-    double multiplier = range == 0 ? 100.0 : (range == 1 ? 400.0 : 1000.0);
-    uint8_t dac = (uint8_t)(volts * multiplier + 0.5);
+    uint8_t range = af_dac_range(tx.af_level);
+    uint8_t dac = af_dac_count(tx.af_level, range);
 
     /* The level goes to the fixed 1 kHz source or to the variable oscillator, or both. */
     if (tx.two_tone) {
@@ -1149,7 +1259,7 @@ void tx_format_af_level_inc(char *out)
 {
     *out = 0;
     if (tx.af_level_inc)
-        format_af_level(out, tx.af_level_inc);
+        format_af_level(out, tx.af_level_inc / af_attenuator_factor());
 }
 
 uint8_t tx_two_tone(void)
@@ -1328,11 +1438,11 @@ static void finish_af_freq(int32_t scale, const char *unit)
     apply_af_level();
 }
 
-/* Stores a level as entered: the attenuator accessory needs ten times the voltage. */
-static void store_af_level(int32_t value)
+/* Stores a level as entered, in 0.1 mV: the generator makes up for the attenuator accessory. */
+static void store_af_level(double wanted)
 {
-    if (param_get(PARAM_AF_ATTENUATOR))
-        value *= ATTENUATOR_FACTOR;
+    int32_t value = af_level_before_attenuator(wanted);
+
     if (value < 0)
         return;
     if (value > AF_LEVEL_MAX_MV * 10L) {
@@ -1349,12 +1459,12 @@ static void store_af_level(int32_t value)
     entry_clear();
 }
 
-static void finish_af_level(int32_t scale)
+static void finish_af_level(uint8_t unit_key)
 {
-    int32_t value;
+    double wanted;
 
-    if (parse_entry(tx.entry, tx.entry_len, scale, &value))
-        store_af_level(value);
+    if (af_level_entry(tx.entry, tx.entry_len, unit_key, &wanted))
+        store_af_level(wanted);
 }
 
 /* Only the 600 ohm accessory makes dBm a level unit for the AF generator. */
@@ -1367,8 +1477,22 @@ static void finish_af_level_dbm(void)
     } else if (parse_entry(tx.entry, tx.entry_len, 10, &tenths_db)) {
         double volts = VOLTS_AT_0DBM_600_OHM * pow(10.0, tenths_db / 200.0);
 
-        store_af_level((int32_t)floor(volts * 10000.0 + 0.5));
+        store_af_level(volts * 10000.0);
     }
+}
+
+/* Without an AF frequency increment, the receiver goes to the middle of the next amateur band,
+ * as if that frequency had been typed. */
+static void step_band(int8_t direction)
+{
+    uint32_t middle = ham_band_step((uint32_t)(tx.tuned_hz / 10.0 + 0.5), direction,
+                                    (uint32_t)(TUNE_MIN_HZ / 10.0), (uint32_t)(TUNE_MAX_HZ / 10.0));
+
+    if (!middle)
+        return;
+    put_text(put_fixed(tx.manual_text, middle, 5), "MHz");
+    tx.manual = 1;
+    tune_receiver(middle * 10.0);
 }
 
 static void step_af_freq(int32_t delta)
@@ -1394,12 +1518,12 @@ static void step_af_level(int32_t delta)
 /* One step of the level DAC in the present range; the result lands on a DAC step. */
 static uint8_t step_af_level_dac(int8_t direction)
 {
-    int32_t step = tx.af_level > 6375L ? 100L : (tx.af_level > 2550L ? 25L : 10L);
+    int32_t step = af_tenths_per_count[af_dac_range(tx.af_level)];
     int32_t value = tx.af_level + direction * step;
 
     if (value < 0 || value > AF_LEVEL_MAX_MV * 10L)
         return 0;
-    int32_t divisor = value > 6375L ? 100L : (value > 2550L ? 25L : 10L);
+    int32_t divisor = af_tenths_per_count[af_dac_range(value)];
 
     tx.af_level = (value + divisor / 2) / divisor * divisor;
     return 1;
@@ -1524,13 +1648,15 @@ uint8_t tx_key(uint8_t code)
         }
         break;
     case KEY_FREQ_UP:
-        if (tx.group == GROUP_AF)
-            step_af_freq(tx.af_freq_inc);
+    case KEY_FREQ_DOWN: {
+        int8_t direction = code == KEY_FREQ_UP ? 1 : -1;
+
+        if (tx.group == GROUP_AF && tx.af_freq_inc)
+            step_af_freq(direction * tx.af_freq_inc);
+        else if (!tx.audio)
+            step_band(direction);
         break;
-    case KEY_FREQ_DOWN:
-        if (tx.group == GROUP_AF)
-            step_af_freq(-tx.af_freq_inc);
-        break;
+    }
     case KEY_LEVEL_UP:
         if (tx.group == GROUP_AF)
             step_af_level(tx.af_level_inc);
@@ -1610,7 +1736,7 @@ uint8_t tx_key(uint8_t code)
         if (tx.field == FIELD_FREQ && tx.group != GROUP_AF && tx.entry_len)
             finish_rf_freq(100000L, "MHz");
         else if (tx.field == FIELD_LEVEL && tx.entry_len)
-            finish_af_level(10000L);
+            finish_af_level(KEY_MHZ);
         break;
     case KEY_KHZ:
         if (tx.field == FIELD_FREQ && tx.group != GROUP_AF && tx.entry_len)
@@ -1618,11 +1744,13 @@ uint8_t tx_key(uint8_t code)
         else if (tx.field == FIELD_FREQ && tx.entry_len)
             finish_af_freq(10000L, "kHz");
         else if (tx.field == FIELD_LEVEL && tx.entry_len)
-            finish_af_level(10L);
+            finish_af_level(KEY_KHZ);
         break;
     case KEY_HZ:
         if (tx.field == FIELD_FREQ && tx.group == GROUP_AF && tx.entry_len)
             finish_af_freq(10L, "Hz");
+        else if (tx.field == FIELD_LEVEL && tx.entry_len)
+            finish_af_level(KEY_HZ);
         break;
     case KEY_DBM:
         if (tx.field == FIELD_LEVEL && tx.group == GROUP_AF && tx.entry_len)
@@ -1746,7 +1874,7 @@ void tx_audio_draw(void)
     } else {
         format_shown_af_level(text, tx.af_level);
         print_field(AUDIO_VALUE_COL, AUDIO_LEVEL_ROW, text, AUDIO_VALUE_WIDTH);
-        if (param_get(PARAM_AF_ATTENUATOR))
+        if (tx_af_attenuator())
             screen_print_reverse(AUDIO_ACCESSORY_COL, AUDIO_LEVEL_ROW, "A");
         readings_set(READING_AF_GEN_LEVEL, text);
     }
@@ -1770,7 +1898,7 @@ void tx_audio_draw(void)
     if (tx.entering_inc && tx.field == FIELD_LEVEL) {
         print_field(AUDIO_INC_VALUE_COL, AUDIO_LEVEL_ROW, tx.entry, AUDIO_INC_WIDTH);
     } else if (tx.af_level_inc) {
-        format_af_level(text, tx.af_level_inc);
+        format_af_level(text, tx.af_level_inc / af_attenuator_factor());
         print_field(AUDIO_INC_VALUE_COL, AUDIO_LEVEL_ROW, text, AUDIO_INC_WIDTH);
     } else {
         print_field(AUDIO_INC_VALUE_COL, AUDIO_LEVEL_ROW, "", AUDIO_INC_WIDTH);
@@ -1839,17 +1967,6 @@ static uint8_t duplex_on_transmitter, duplex_passes;
 static uint8_t duplex_running, saved_manual;
 static double saved_tuned_hz;
 static char saved_manual_text[sizeof tx.manual_text];
-
-/* Only 10 Hz resolution fits beside the receiver column. */
-static void duplex_format_counter(char *out, double hz)
-{
-    uint32_t tens = (uint32_t)(hz / 10.0 + 0.5);
-
-    if (tens >= 100000UL)
-        put_text(put_fixed(out, tens, 5), "MHz");
-    else
-        format_rf(out, hz);
-}
 
 static void duplex_draw_mod_bars(void)
 {
@@ -1927,12 +2044,10 @@ void tx_duplex_set_modulation(uint8_t kind_value)
 static void duplex_apply_af(void)
 {
     static const uint8_t range_bits[3] = {0x10u, 0x20u, 0x30u};
-    double volts = tx.af_level / 10000.0;
-    uint8_t range = volts > 0.6375 ? 0u : (volts > 0.255 ? 1u : 2u);
-    double multiplier = range == 0 ? 100.0 : (range == 1 ? 400.0 : 1000.0);
+    uint8_t range = af_dac_range(tx.af_level);
 
     hal_write(REG_AF_LEVEL, 0);
-    hal_write(REG_AF_RANGE_DAC, (uint8_t)(volts * multiplier + 0.5));
+    hal_write(REG_AF_RANGE_DAC, af_dac_count(tx.af_level, range));
     synth_set_af_range(range_bits[range]);
 }
 
@@ -2078,7 +2193,7 @@ uint8_t tx_duplex_poll(uint8_t update_display)
             if (update_display) {
                 char text[20];
 
-                duplex_format_counter(text, hz);
+                format_rf_tens(text, hz);
                 print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FREQ, text, DUPLEX_VALUE_WIDTH);
                 readings_set(READING_RF_COUNTER, text);
             }
@@ -2122,7 +2237,7 @@ void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8
     } else if (tx.manual) {
         print_field(DUPLEX_FREQ_COL, DUPLEX_ROW_FREQ, tx.manual_text, DUPLEX_VALUE_WIDTH);
     } else if (tx.have_measurement) {
-        duplex_format_counter(text, tx.measured_hz);
+        format_rf_tens(text, tx.measured_hz);
         print_field(DUPLEX_FREQ_COL, DUPLEX_ROW_FREQ, "", DUPLEX_VALUE_WIDTH);
         print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FREQ, text, DUPLEX_VALUE_WIDTH);
     } else {
@@ -2200,13 +2315,12 @@ uint8_t tx_duplex_set_frequency(const char *entry, uint8_t entry_len, int32_t sc
 
 uint8_t tx_duplex_set_af_level(const char *entry, uint8_t entry_len, uint8_t unit_key)
 {
+    double wanted;
     int32_t value;
-    int32_t scale = unit_key == KEY_MHZ ? 10000L : (unit_key == KEY_KHZ ? 10L : 0L);
 
-    if (!scale || !parse_entry(entry, entry_len, scale, &value))
+    if (!af_level_entry(entry, entry_len, unit_key, &wanted))
         return 0;
-    if (param_get(PARAM_AF_ATTENUATOR))
-        value *= ATTENUATOR_FACTOR;
+    value = af_level_before_attenuator(wanted);
     if (value < 0 || value > AF_LEVEL_MAX_MV * 10L)
         return 0;
     tx.af_level = value;
@@ -2216,8 +2330,7 @@ uint8_t tx_duplex_set_af_level(const char *entry, uint8_t entry_len, uint8_t uni
 
 void tx_duplex_set_af_level_value(int32_t tenths_mv)
 {
-    if (tenths_mv >= 0 && tenths_mv <= AF_LEVEL_MAX_MV * 10L)
-        tx.af_level = tenths_mv;
+    tx.af_level = af_level_recalled(tenths_mv);
 }
 
 int32_t tx_duplex_af_level(void)

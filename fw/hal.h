@@ -25,4 +25,7 @@ void hal_delay_us(uint16_t us);
 /* Milliseconds since start; wraps around. Times the calling tones. */
 uint32_t hal_millis(void);
 
+/* Stops in a boot loader that takes new firmware. Returns on a target that has none. */
+void hal_boot_loader(void);
+
 #endif

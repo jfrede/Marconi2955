@@ -64,6 +64,9 @@ double meter_volts(void);
 double meter_second_value(void);
 uint8_t meter_second_valid(void);
 
+/* SINAD or S/N of the latest measurement alone, without the smoothing of the reading. */
+double meter_second_raw(void);
+
 /* Test support: volts ADC, volts range, notch ADC, notch range. */
 void meter_debug(uint8_t values[4]);
 

@@ -10,6 +10,7 @@ user-defined power-on default, plain-text self-test error messages).
 - `fw/`     – new firmware (C, platform-neutral with a hardware abstraction layer)
 - `tools/`  – helper scripts for building and comparing
 - `hardware/` – KiCad projects of the add-on boards
+- `docker/` – the browser front panel as a container, to let others try the firmware
 - `private/` – original ROMs, manuals, Ghidra project, disassembly. **Not in the repository.**
 
 ## Documentation

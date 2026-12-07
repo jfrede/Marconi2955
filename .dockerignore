@@ -1,0 +1,10 @@
+# Container builds see only the sources of the browser front panel.
+# Everything else stays out, above all private/ (original ROMs, EEPROM backups, manuals).
+*
+!emu/*.c
+!emu/*.h
+!fw/*.c
+!fw/*.h
+!fw/Makefile
+!fw/host/panel.c
+!fw/host/panel.html

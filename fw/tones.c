@@ -5,6 +5,7 @@
 #include "format.h"
 #include "hal.h"
 #include "keys.h"
+#include "modulation.h"
 #include "params.h"
 #include "screen.h"
 
@@ -54,9 +55,6 @@
 #define USER_DURATION_MIN_MS 10u
 #define USER_DURATION_MAX_MS 999u
 
-#define SAT_FREQ_MIN 200u
-#define SAT_FREQ_MAX 200000u
-#define SAT_LEVEL_MAX 25500u   /* 0.1 Hz of deviation, or 0.0001 rad */
 #define SAT_LABEL_PM "*M  LEVEL:" /* the character set has a phi at the position of the asterisk */
 
 /* Decoder limits, from the instrument's specification. */

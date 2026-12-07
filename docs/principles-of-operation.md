@@ -111,6 +111,42 @@ Because the notch is fixed, these readings only make sense with a 1 kHz tone.
 
 Readings are smoothed by two simple low-pass filters in a row.
 
+### Receiver sensitivity search
+
+This is not in the original. In the receiver test, `SINAD S/N` first marks the reading in
+reverse field; further presses switch between SINAD and S/N, and the mark stays. A target typed
+then appears over the reading, and `dB` starts the search for the generator level that gives
+it, from 1 to 40 dB. Any key or a turn of the knob stops the search and closes its box; the
+level stays where it is. Over GPIB the key switches at once, as in the original, because the
+`SN` command relies on that.
+
+The generator goes to S9 (-73 dBm below 30 MHz, -93 dBm from there). A box between the bar
+charts says what has to be put right before the search can start:
+
+| Message | Condition |
+|---|---|
+| `INCR AF LEVEL`, `DECR AF LEVEL` | AF VOLTS not within 1 V ± 250 mV: the receiver's volume |
+| `FREQ NOT 1kHz` | SINAD only: the tone not within 1 kHz ± 100 Hz, the notch frequency |
+| `S9 SINAD LOW`, `S9 S/N LOW` | The reading at S9 not above the target |
+| `MOD IS OFF` | No SINAD or S/N without modulation |
+
+Once all is right, the search starts by itself. It averages three readings at a time and moves
+the level by the error divided by the slope of the reading against the level (0.8 of that step,
+at most 20 dB). The slope is learnt from two such steps at least 3 dB apart, between 0.5 and 4.
+Within 3 dB of the target it averages eight readings, and the step falls with each further
+step: 0.8, 0.4, 0.27 and so on of the full step. Two steps in a row below 0.2 dB end the search.
+After each level change it waits 300 ms and two readings, for the receiver and a measurement
+that was already running.
+
+The result is shown first in the unit GEN LEVEL was typed in (a voltage, PD or EMF as the
+parameter says, or dBm), then in the other. If the level range ends before the target, or the
+reading does not come within 3 dB after 15 steps, the box says `NOT FOUND`.
+
+S/N is (signal + noise) / noise, the measure of data sheets that quote 10 dB S+N/N for AM.
+For SSB it does not work: the tone is the carrier itself, offset by 1 kHz, and switching the
+modulation off does not take it away. With an offset carrier, AM at 0 % and SINAD as the target,
+SINAD is close to S+N/N as long as distortion is small.
+
 ## Audio frequency counter
 
 The counter measures the **period** of the audio signal against a known clock:
@@ -219,6 +255,12 @@ The scale is 0.2 for FM (kHz), 1 for AM (%) and 0.1 for phase modulation (radian
 
 The audio output has three ranges, by DAC counts per volt: 100, 400 and 1000.
 It uses the fixed source for exactly 1 kHz, otherwise the variable oscillator.
+
+The level is entered with the V, mV or uV key and shown in uV below 1 mV. The DAC steps are
+10, 2.5 and 1 mV, so a few mV cannot be set finely at the output itself. With the AF GEN ATTEN
+accessory the generator works at a higher level, and the steps at the output shrink by the
+same factor: 31.6 uV behind 30 dB. The screen shows the level that really leaves, after the
+DAC step and the attenuator, not the value typed.
 
 ## DUPLEX
 
@@ -347,6 +389,23 @@ A value out of range stays on the screen and is not used.
 `INCR` before the digits sets a step size for the arrow keys. The knob changes the value by
 its smallest step and ignores the step size.
 
+### Arrow keys without a step size
+
+In the receiver test, with no frequency step size set, the `FREQ` arrows move the generator to
+the middle of the next amateur band up or down: 160 m to 70 cm, as listed in `fw/ham.c`. The
+band the generator frequency lies in is shown below it. In the transmitter test, with no AF
+frequency step size, the `FREQ` arrows tune the receiver to the middle of the next band, as a
+typed TX frequency would; the band of the TX frequency is shown below it too.
+
+In the receiver test, with no level step size set, the `LEVEL` arrows move the generator level
+to the next S step: S0 to S9 in steps of one S unit (6 dB), then S9+10 dB to S9+60 dB in steps
+of 10 dB. Steps beyond the level range of the socket, after an external attenuator, are left
+out. S9 is -73 dBm below 30 MHz and -93 dBm from 30 MHz, as IARU Region 1 recommends. After the
+first S step, the level is also shown in S units below it, such as `S9+20dB` or `S7+2.5dB`,
+until a level is typed or recalled.
+
+Neither applies in DUPLEX or the audio test.
+
 ## Store and recall
 
 There are 37 storage slots of 45 bytes in the EEPROM. See [data-formats.md](data-formats.md).
@@ -355,8 +414,18 @@ There are 37 storage slots of 45 bytes in the EEPROM. See [data-formats.md](data
 
 1. The NOVRAM's saved copy is loaded into its RAM.
 2. The firmware keeps that data for `RECALL 00`.
+   On the RP2350 board, holding HOLD DISPLAY while switching on stops here: the processor
+   waits in its USB boot loader for new firmware, as after `picotool load -f` (see
+   [architecture.md](architecture.md)). This comes after the recall, because the NOVRAM
+   saves its RAM again when the power fails.
 3. It starts with default settings: RX, 300 MHz, -100 dBm, 1 kHz FM at 1.5 kHz deviation,
-   N socket, 0.3-3.4 kHz filter.
+   N socket, 0.3-3.4 kHz filter. The AF generator starts at 1 kHz and 10 mV, as the level
+   leaves the AF GEN ATTEN accessory if one is set.
+4. If `STORE FUNCTION` is set to `RECALL`, it then does `RECALL 00`, so the instrument
+   carries on where it was switched off. A damaged or never stored NOVRAM copy is not used:
+   the instrument then stays on the default settings. A single damaged value keeps its default.
+   Holding HELP while switching on skips `RECALL 00`, as a way out of a stored state that does
+   not work. The key does nothing else then.
 
 While running, the firmware keeps the current settings in the NOVRAM. When power fails, the
 NOVRAM hardware saves them by itself.
@@ -369,17 +438,26 @@ The HELP key opens a menu on the soft keys, and measurements stop while it is op
 `CHANGE PARAMETERS` holds settings that stay in the EEPROM. See
 [data-formats.md](data-formats.md).
 
-The external attenuators are set on the second page, below the accessories, with the TONES key
-for the N socket and the BAR CHART key for BNC. The value ends with dB or dBm. After SET, the
-VARIABLE control works too: its first step shows the stored value, each further step changes it
-by 1 dB within 0 (off) to 40 dB. As a typed value, it is stored only with dB or dBm. The other
-SET key, CONTINUE or RETURN drop it. Typing replaces it. A reverse-field `EXT` next to the level or
-power reading shows that the socket in use has one.
+On the first page, `STORE FUNCTION` steps through `ON`, `OFF` and `RECALL` with the DUPLEX key.
+`OFF` blocks STORE and GPIB memory writes, as in the original. `RECALL` allows them, like `ON`,
+and also starts with `RECALL 00` after power-on, unless HELP is held while switching on.
 
-Two optional accessories can be enabled there:
+The second page has the AF accessories and the external attenuators:
 
-- **600 ohm dBm:** readings are in dBm relative to 0.7746 V. AF generator level can be entered in dBm.
-- **20 dB AF attenuator:** the displayed level is one tenth of the output. A reverse-field `A` marks this.
+- **AF 600 ohm dBm accessory** (RX key, on or off): readings are in dBm relative to 0.7746 V.
+  AF generator level can be entered in dBm.
+- **AF GEN ATTEN accessory** (DUPLEX key): an attenuator after AF GEN OUTPUT. The AF generator
+  level is shown and entered as it leaves the attenuator, and the generator makes up for it.
+  A reverse-field `A` next to the level marks this. The original only knows a fixed 20 dB.
+- **External attenuators** (TONES key for the N socket, BAR CHART key for BNC): they change the
+  RF level, its limits and the power reading. A reverse-field `EXT` next to the level or power
+  reading shows that the socket in use has one.
+
+The three attenuators are set the same way, in 0.1 dB from 0 (off) to 30 dB for AF GEN and to
+40 dB for the external ones. After SET, type the
+value and end it with dB or dBm. The VARIABLE control works too: its first step shows the
+stored value, each further step changes it by 1 dB. As with a typed value, it is stored only
+with dB or dBm. Another SET key, CONTINUE or RETURN drop it. Typing replaces it.
 
 During HOLD, the HELP key prints the page of readings, if the GPIB address switches are set
 to talk-only for a printer.

@@ -14,7 +14,15 @@ int main(void)
     printf("Marconi 2955 firmware\n");
 
     app_power_on();
+    board_defer_reboots();
     for (;;) {
+        board_reboot_kind reboot = board_reboot_requested();
+        if (reboot != BOARD_REBOOT_NONE) {
+            if (reboot == BOARD_REBOOT_BOOT_LOADER)
+                app_firmware_update();
+            board_reboot(reboot);
+        }
+
         app_poll();
 
         if (board_key_pressed()) {

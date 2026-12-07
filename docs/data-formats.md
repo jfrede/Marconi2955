@@ -81,6 +81,18 @@ After that, the packed flags are spread out, one value per byte.
 
 The GPIB `SV` command prints this image.
 
+Our firmware takes the image for `RECALL 00` (and for `STORE FUNCTION` `RECALL` at power-on)
+only if it is plausible. Every byte with a fixed range is checked:
+
+- the RF frequency is valid BCD,
+- the level unit is 1 to 5,
+- both increment kinds are 0 to 3,
+- the sign bytes of the level, AF frequency, AF level, modulation level and sub-audible level are `00` or `FF`,
+- each spread-out flag byte fits its bit field.
+
+A NOVRAM that was never stored, or lost its contents (all `00` or all `FF`), fails this check.
+Images written by the original firmware pass it.
+
 ## EEPROM map
 
 | Address | Contents |
@@ -99,10 +111,12 @@ The GPIB `SV` command prints this image.
 | `F723`, `F74A`, `F77A` | FM tracking, by frequency range |
 | `F68D`-`F68E` | External attenuator at the N socket, 0.1 dB, low byte first. Our firmware only. |
 | `F68F`-`F690` | The same for the BNC socket |
+| `F691`-`F692` | AF generator attenuator, 1 to 300 in 0.1 dB, low byte first. Our firmware only; counts only while `F7A8` is non-zero. Any other value but 0 means off. |
+| `F693` | 1: power-on recalls the last session (`STORE FUNCTION` set to `RECALL`), only while `F6BB` is 0. Our firmware only. |
 | `F6BC`-`F6BE` | Last self test failure code of each test group (1, 2, 3) |
 | `F6E0`-`F6FD` | User-defined tones, 15 words: 0.1 Hz, or bit 15 set and whole Hz from 3276.8 Hz |
 | `F6FE`-`F6FF` | User-defined tone duration, 0.1 ms |
-| `F7A8` | Non-zero: 20 dB AF attenuator fitted |
+| `F7A8` | Non-zero: AF generator attenuator fitted. The original assumes 20 dB; ours takes `F691`, or 20 dB if that is 0. |
 | `F7A9` | Non-zero: 600 ohm dBm accessory fitted |
 | `F7AA` | Power meter correction, high bands |
 

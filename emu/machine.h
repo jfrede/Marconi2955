@@ -8,6 +8,7 @@
 
 #include "cpu8085.h"
 
+#define MACHINE_CPU_HZ 5000000u /* T-states per second, as the front panel runs the instruments */
 #define ROM_SIZE 0xE000u
 #define SCREEN_COLS 40
 #define SCREEN_ROWS 32
@@ -58,13 +59,25 @@ typedef struct {
     /* Am9513: only reading hold registers is modelled, values come from the script */
     uint16_t timer_hold[6];          /* index 1-5 is the counter number */
     uint8_t timer_group;             /* counter selected by the data pointer */
+    uint8_t timer_pointer;           /* the last data pointer command */
     bool timer_high_byte;
+    uint16_t rf_gate;                /* gate length written to counter 2, 0 = not yet */
 
     /* RF counter: nine BCD digits, selected through AA15 and read from AA14 */
     uint64_t rf_hz;                  /* applied frequency */
     bool rf_present;                 /* a signal is applied, measurements complete */
     bool rf_gate_done;               /* Am9513 counter 2 output, status bit 2 */
     uint64_t rf_gate_at;             /* 0 = no measurement running */
+
+    /* Signal models for the front panel, off until set through the functions below. */
+    bool rf_model;                   /* power meter and RF counter follow the RF input */
+    double rf_input_mw;              /* power applied to one RF socket */
+    bool rf_input_bnc;               /* applied to the BNC socket, else to the N socket */
+    bool overheat;                   /* the N socket pad reports too hot */
+    bool af_counter_model;           /* counter 3 measures the period of af_hz */
+    double af_hz;                    /* frequency at AF INPUT */
+    uint64_t af_capture_at;          /* when the next period reaches the hold register, 0 = none */
+    uint32_t receiver_random;        /* random state for the scatter of the simulated receiver */
 } machine;
 
 void machine_init(machine *m);
@@ -81,6 +94,27 @@ void machine_gpib_set_lockout(machine *m, bool lockout);
 /* A serial poll: returns the status byte and withdraws the service request. */
 uint8_t machine_gpib_serial_poll(machine *m);
 void machine_set_rf(machine *m, uint64_t hz, bool present);
+/* A signal at one RF socket: power meter, RF counter and the BNC input's trip follow it. */
+void machine_set_rf_input(machine *m, uint64_t hz, double mw, bool bnc);
+/* A signal at AF INPUT: RMS volts, frequency (0 = none) and SINAD in dB. */
+void machine_set_af_input(machine *m, double volts, double hz, double sinad_db);
+/*
+ * A receiver under test, tuned to the generator, with its loudspeaker output at AF INPUT.
+ * sens_dbm is the generator level that gives 12 dB SINAD, slope the rise of the SINAD per dB of
+ * level there (1 for a linear receiver, more for FM near its threshold); the SINAD ends at 40 dB.
+ * af_volts is the tone's level, as the receiver's volume control sets it.
+ */
+typedef struct {
+    double sens_dbm, slope, af_volts;
+} receiver_model;
+
+/* The receiver's output for the generator level: with modulation the tone at tone_hz, without
+ * only the noise. Each call scatters the SINAD as a real receiver does, the more the weaker the
+ * signal. */
+void machine_set_receiver(machine *m, const receiver_model *rx, double level_dbm, double tone_hz, bool modulated);
+void machine_set_overheat(machine *m, bool hot);
+/* EEPROM of an instrument with ideal analog parts: corrections 1, trims 0, options off. */
+void machine_ideal_eeprom(machine *m);
 /* Addresses the instrument to talk until it ends a line; returns the line length. */
 size_t machine_gpib_read_line(machine *m, uint64_t max_cycles);
 void machine_print_screen(const machine *m, FILE *out);

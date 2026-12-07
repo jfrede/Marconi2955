@@ -19,6 +19,11 @@ uint32_t hal_millis(void)
     return 0; /* size measurements only: no time base on this target */
 }
 
+void hal_boot_loader(void)
+{
+    /* none: new firmware means new EPROMs */
+}
+
 void hal_delay_us(uint16_t us)
 {
     /* Rough; to be measured on real hardware. */

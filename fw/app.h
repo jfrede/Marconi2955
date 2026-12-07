@@ -12,6 +12,13 @@ void app_redraw(void);
 /* At power-on: keeps the settings of the last session for RECALL 00, then starts afresh. */
 void app_power_on(void);
 
+/*
+ * Before the processor stops for a firmware update: the RF generator to its lowest level,
+ * modulation and AF generator off, and a notice on the screen, which keeps it while no
+ * processor runs. Nothing after this may expect the instrument to carry on.
+ */
+void app_firmware_update(void);
+
 /* Restores the screen of the current mode, after HELP or the overload warning. */
 void app_restore_screen(void);
 

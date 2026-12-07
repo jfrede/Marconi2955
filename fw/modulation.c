@@ -37,6 +37,14 @@ static const struct {
 static uint8_t transmit_mode;
 static uint8_t transmit_nibble = AF_TRANSMIT_NIBBLE_DEFAULT;
 
+void modulation_silence(void)
+{
+    hal_write(REG_AF_LEVEL, 0);
+    hal_write(REG_MOD_LEVEL, 0);
+    hal_write(REG_AF_RANGE_DAC, 0);
+    level_set_output_mode(OUTPUT_OFF);
+}
+
 void modulation_set_transmit(uint8_t transmit)
 {
     transmit_mode = transmit;
@@ -90,7 +98,7 @@ void modulation_apply(const modulation_state *s)
         sat_count = (uint8_t)(counts > 255u ? 255u : counts);
     }
 
-    while (oscillator >= af_ranges[i].limit)
+    while (i + 1u < sizeof af_ranges / sizeof af_ranges[0] && oscillator >= af_ranges[i].limit)
         i++;
 
     hal_write(REG_AF_COUNT_LOW, (uint8_t)count);

@@ -42,6 +42,13 @@ void tx_knob(int8_t direction);
 /* Returns 1 if the key was used. */
 uint8_t tx_key(uint8_t code);
 
+/* The attenuator accessory after AF GEN OUTPUT, 0 (none) to TX_AF_ATTENUATOR_MAX in 0.1 dB.
+ * AF levels are shown and entered as they leave it. 30 dB already makes small levels fine
+ * enough; more would only cut the top of the range. */
+#define TX_AF_ATTENUATOR_MAX 300
+int16_t tx_af_attenuator(void);
+void tx_store_af_attenuator(int16_t tenths_db);
+
 /* Makes the AF generator settings readable over GPIB while the receiver test is shown. */
 void tx_publish_settings(void);
 
@@ -75,6 +82,7 @@ void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8
 uint8_t tx_duplex_set_frequency(const char *entry, uint8_t entry_len, int32_t scale, const char *unit);
 uint8_t tx_duplex_set_af_level(const char *entry, uint8_t entry_len, uint8_t unit_key);
 void tx_duplex_set_modulation(uint8_t mod_kind);
+/* A recalled generator level in 0.1 mV; a damaged one gives the start level of 10 mV. */
 void tx_duplex_set_af_level_value(int32_t tenths_mv);
 int32_t tx_duplex_af_level(void);
 uint8_t tx_duplex_knob_af_level(int8_t direction);

@@ -10,6 +10,9 @@ void rfcounter_init(void);
 /* Returns 1 and stores the frequency in Hz when a new measurement is complete. */
 uint8_t rfcounter_poll(double *hz);
 
+/* Hertz per count of the last reading: 1 with the long fine gate, otherwise 10. */
+uint8_t rfcounter_resolution_hz(void);
+
 /* Changes bits of REG_RF_CONTROL (E006), which other functions share. */
 void rfcounter_set_control(uint8_t mask, uint8_t value);
 

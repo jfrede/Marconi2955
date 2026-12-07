@@ -21,6 +21,11 @@
  *   watchlist      print the counts collected by watch
  *   timer N VALUE  set the hold register value of Am9513 counter N (1-5)
  *   rf HZ|off      apply a signal of HZ hertz to the RF counter, or remove it
+ *   rfin HZ MW BNC apply HZ hertz and MW milliwatts to the N (BNC 0) or BNC (1) socket;
+ *                  from then on the power meter and RF counter follow the signal model
+ *   afin V HZ DB   apply V volts at HZ hertz with DB dB SINAD to AF INPUT
+ *   overheat 0|1   the N socket pad reports too hot
+ *   ideal          load the EEPROM of an instrument with ideal analog parts
  *   remote 0|1     leave or enter the GPIB remote state
  *   gpib TEXT      send TEXT and LF to the instrument over GPIB
  *   gpibread N     read lines from the instrument until it has no more data;
@@ -125,6 +130,18 @@ static int run_script(machine *m, const char *path)
             printf("leds=%02X\n", m->leds);
         } else if (!strcmp(cmd, "timer") && sscanf(line, "%*s %d %d", &a, &b) == 2 && a >= 1 && a <= 5) {
             m->timer_hold[a] = (uint16_t)b;
+        } else if (!strcmp(cmd, "rfin")) {
+            double mw;
+            if (sscanf(line, "%*s %llu %lf %d", &n, &mw, &a) == 3)
+                machine_set_rf_input(m, n, mw, a != 0);
+        } else if (!strcmp(cmd, "afin")) {
+            double volts, hz, sinad;
+            if (sscanf(line, "%*s %lf %lf %lf", &volts, &hz, &sinad) == 3)
+                machine_set_af_input(m, volts, hz, sinad);
+        } else if (!strcmp(cmd, "overheat") && sscanf(line, "%*s %d", &a) == 1) {
+            machine_set_overheat(m, a != 0);
+        } else if (!strcmp(cmd, "ideal")) {
+            machine_ideal_eeprom(m);
         } else if (!strcmp(cmd, "rf")) {
             bool present = sscanf(line, "%*s %llu", &n) == 1;
             machine_set_rf(m, present ? n : 0, present);

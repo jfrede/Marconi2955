@@ -41,6 +41,7 @@ static struct {
     uint8_t control;
     uint8_t coarse;
     uint8_t unstable_left;
+    uint8_t resolution_hz;
     double last_hz;
 } rf;
 
@@ -107,7 +108,8 @@ uint8_t rfcounter_poll(double *hz)
 
     /* The long fine gate counts single hertz, the other gates tens of hertz. */
     uint8_t single_hertz = !rf.coarse && hal_read(PARAM_COUNTER_FINE);
-    double value = count * (single_hertz ? 1.0 : 10.0);
+    rf.resolution_hz = single_hertz ? 1u : 10u;
+    double value = count * (double)rf.resolution_hz;
 
     if (value > FINE_MAX_HZ || value < FINE_MIN_HZ) {
         /* Far out of the fine range: count faster so that the search does not stall. */
@@ -131,4 +133,9 @@ uint8_t rfcounter_poll(double *hz)
     restart();
     *hz = value;
     return 1;
+}
+
+uint8_t rfcounter_resolution_hz(void)
+{
+    return rf.resolution_hz;
 }

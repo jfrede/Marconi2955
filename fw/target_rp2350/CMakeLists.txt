@@ -27,10 +27,16 @@ add_library(bus INTERFACE)
 target_sources(bus INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/board.c
     ${CMAKE_CURRENT_LIST_DIR}/hal_rp2350.c
+    ${CMAKE_CURRENT_LIST_DIR}/reboot.c
     ${FW}/hal_common.c
     ${FW}/hal_screen.c)
 target_compile_definitions(bus INTERFACE HAL_PROTECT_EEPROM=$<BOOL:${HAL_PROTECT_EEPROM}>)
 target_link_libraries(bus INTERFACE pico_stdlib hardware_pio hardware_watchdog)
+
+# reboot.c handles the reboots over USB (picotool -f, 1200 baud) in place of the SDK.
+target_compile_definitions(bus INTERFACE
+    PICO_ENABLE_USB_RESET_VIA_BAUD_RATE=0
+    PICO_USB_RESET_INCLUDE_DEFAULT_APP_DRIVER_CB=0)
 
 function(add_program name)
     pico_generate_pio_header(${name} ${CMAKE_CURRENT_LIST_DIR}/bus.pio)
@@ -49,9 +55,9 @@ if(PICO_BOARD STREQUAL "marconi2955_cpu")
     add_executable(marconi2955
         ${CMAKE_CURRENT_LIST_DIR}/main.c
         ${FW}/afcounter.c ${FW}/app.c ${FW}/bargraph.c ${FW}/control.c ${FW}/format.c
-        ${FW}/gpib.c ${FW}/help.c ${FW}/keys.c ${FW}/leds.c ${FW}/level.c ${FW}/meter.c
+        ${FW}/gpib.c ${FW}/ham.c ${FW}/help.c ${FW}/keys.c ${FW}/leds.c ${FW}/level.c ${FW}/meter.c
         ${FW}/modulation.c ${FW}/overload.c ${FW}/params.c ${FW}/readings.c
-        ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c
+        ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c ${FW}/sensitivity.c
         ${FW}/service.c ${FW}/settings.c ${FW}/synth.c ${FW}/tones.c ${FW}/tx.c)
     target_link_libraries(marconi2955 m)
     add_program(marconi2955)

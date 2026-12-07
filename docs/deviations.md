@@ -55,7 +55,19 @@ These can change a displayed value in the last digit.
 | Calibration data menu | Own access keys. Shows the address and data in hex as well. Starts at `F000`. |
 | RF level table | Measured on one instrument instead of taken from the original firmware. It differs from the original by less than 1 dB. |
 | External attenuator | New. Set per socket on the second parameter page, with the two keys the original leaves free there, by typing or with the VARIABLE control. Changes the RF level, its limits and the power reading. |
+| AF generator attenuator | Set from 0 to 30 dB like the external attenuators instead of switched on or off at a fixed 20 dB. The level increment is shown after the attenuator too, like the level. |
+| AF generator level display | Shows the level that really leaves, after the DAC step and the attenuator, instead of the value typed. |
+| STORE FUNCTION | Has a third state, `RECALL`: storing allowed, and power-on carries on with the settings at power-off. HELP held while switching on skips this once. |
+| `RECALL 00` from a damaged NOVRAM | An image that fails the plausibility check (see data formats) is ignored and the settings stay as they are. |
+| Recalled values out of range | A recalled value outside what the keys accept (deviation, AM depth, sub-audible tone, increments, manual TX frequency) keeps its previous value, or switches the tone or increment off. This applies to `RECALL` 00 to 37 and to a settings image sent over GPIB. |
+| AF generator default level | 10 mV instead of 100 mV, which some modern microphone inputs do not take. With the AF GEN ATTEN accessory, 10 mV after it. A recalled AF level out of range gives this level too. |
+| `FREQ` arrows without a step size | New. In the receiver test they go to the middle of the next amateur band, in the transmitter test they tune the receiver there. The band is shown below the frequency. In the original they do nothing. |
+| `LEVEL` arrows without a step size | New, receiver test only. They go to the next S step, S0 to S9+60 dB, and the level is then also shown in S units below it. In the original they do nothing. |
+| `SINAD S/N` key from the front panel | The first press marks SINAD or S/N for a target, further presses switch. Over GPIB it switches at once, as in the original. |
+| Receiver sensitivity search | New, receiver test only. A target typed after `SINAD S/N` and ended with `dB` makes the firmware search for the generator level that gives that SINAD or S/N. See principles of operation. |
+| AF generator level in uV | New. The uV key (GPIB `UV`) is accepted for the AF level, and levels below 1 mV are shown in uV. |
 | Overload warning | One extra line under the large letters says which input is the likely cause. The letters and the tone are our own design. |
+| Firmware update over USB | New, RP2350 board only. Asked for over USB, or by holding HOLD DISPLAY while switching on. Before the processor waits in its boot loader, the RF generator goes to its lowest level, modulation and AF generator go off, and the screen says so. |
 
 ### Small display differences
 

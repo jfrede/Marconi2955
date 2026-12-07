@@ -25,9 +25,17 @@
   .bar + .panel { margin-bottom: 14px; }
   fieldset { border: 0; margin: 0; padding: 0; display: flex; gap: 14px; }
   label { display: inline-flex; gap: 7px; align-items: center; }
-  input[type=number] { width: 8.5em; font: inherit; color: var(--text); background: #14171a;
+  input[type=number], select { width: 8.5em; font: inherit; color: var(--text); background: #14171a;
          border: 1px solid #4a5259; border-radius: 4px; padding: 4px 6px; }
   .muted { color: var(--muted); }
+  .inputs { display: flex; flex-wrap: wrap; gap: 12px 16px; margin: 0 4px 6px; }
+  .inputs fieldset { border: 1px solid #4a5259; border-radius: 6px; padding: 6px 12px 10px;
+                     flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+  .inputs legend { padding: 0 6px; color: var(--muted); font-size: 12px; letter-spacing: .05em;
+                   text-transform: uppercase; }
+  .inputs input[type=number] { width: 7em; }
+  .inputs select { width: auto; }
+  .hint { margin: 0 4px; }
   .lost { color: #ffb070; }
   .panel { position: relative; }
   .panel svg { display: block; width: 100%; height: auto; user-select: none; }
@@ -41,6 +49,10 @@
   .key:hover rect { filter: brightness(1.08); }
   .key:focus-visible rect { stroke: #d2691e; stroke-width: 4; }
   .key:active rect, .key.down rect { filter: brightness(.8); }
+  .key.held rect { filter: brightness(.8); stroke: #d2691e; stroke-width: 4; }
+  .supply { cursor: pointer; outline: none; }
+  .supply:hover circle { filter: brightness(1.08); }
+  .supply:focus-visible circle { stroke: #d2691e; stroke-width: 4; }
   .knob { cursor: grab; touch-action: none; }
   .led { fill: #5a2a24; stroke: var(--ink); stroke-width: 2; }
   .led.on { fill: #ff4a30; }
@@ -53,7 +65,7 @@
   <div class="bar">
     <fieldset id="units">
       <label><input type="radio" name="unit" value="ours" checked> New firmware</label>
-      <label id="original-choice"><input type="radio" name="unit" value="original"> Original firmware</label>
+      <label id="original-choice" hidden><input type="radio" name="unit" value="original"> Original firmware</label>
     </fieldset>
     <span class="muted" id="status"></span>
   </div>
@@ -63,12 +75,44 @@
     <canvas id="screen" width="1600" height="1024"></canvas>
   </div>
 
-  <div class="bar">
-    <label>RF input <input type="number" id="rf" min="0" max="1000" step="any" placeholder="no signal"> MHz</label>
-    <label>AF input <input type="number" id="af" min="0" max="100" step="any" value="0"> V</label>
-    <label>SINAD of the AF signal <input type="number" id="sinad" min="0" max="60" step="any" value="20"> dB</label>
-    <span class="muted">VARIABLE: mouse wheel or drag. Digits, point, minus and Backspace work on the keyboard.</span>
+  <div class="inputs">
+    <fieldset>
+      <legend>RF input, for the transmitter test</legend>
+      <label>Frequency <input type="number" id="rf" min="0" max="2000" step="any" placeholder="no signal"> MHz</label>
+      <label>Power <input type="number" id="power" min="0" max="1000" step="any" value="5"> W</label>
+      <label><input type="radio" name="socket" value="0" checked> N socket <span class="muted">30 W max</span></label>
+      <label><input type="radio" name="socket" value="1"> BNC socket <span class="muted">0.5 W max</span></label>
+    </fieldset>
+    <fieldset>
+      <legend>AF input</legend>
+      <label>Level <input type="number" id="af" min="0" max="100000" step="any" placeholder="no signal"> mV</label>
+      <label>Frequency <input type="number" id="afhz" min="10" max="100000" step="any" value="1000"> Hz</label>
+      <label>SINAD <input type="number" id="sinad" min="0" max="60" step="any" value="20"> dB</label>
+    </fieldset>
+    <fieldset>
+      <legend>Receiver under test, for the SINAD search</legend>
+      <label><input type="checkbox" id="rx"> at AF INPUT, instead of the signal there</label>
+      <label>12 dB SINAD at <input type="number" id="rxsens" min="-160" max="0" step="any" value="-118"> dBm</label>
+      <label><select id="rxslope">
+        <option value="1">AM, SSB: 1 dB SINAD per dB</option>
+        <option value="3">FM threshold: 3 dB per dB</option>
+      </select></label>
+      <label>Volume <input type="number" id="rxmv" min="0" max="100000" step="any" value="1000"> mV</label>
+    </fieldset>
+    <fieldset>
+      <legend>Alarm</legend>
+      <label><input type="checkbox" id="overheat"> N socket pad too hot</label>
+    </fieldset>
   </div>
+  <p class="muted hint">
+    VARIABLE: mouse wheel or drag. Digits, point, minus and Backspace work on the keyboard.
+    SUPPLY ON switches the instrument off and on. A key clicked while it is off is held down
+    while switching on: HELP skips RECALL 00 of the new firmware.
+    The power meter and RF counter use the socket whose LED is lit; SELECT changes it.
+    The BNC input disconnects itself above about 1 W. The SINAD notch is fixed at 1 kHz.
+    The receiver under test follows the generator: SINAD S/N marks the reading, a target such as
+    12 and dB searches for the level that gives it.
+  </p>
 </main>
 
 <script>
@@ -279,10 +323,9 @@ function buildPanel() {
   caption(446, 668, "VERT", 13); caption(511, 668, "HORIZ", 13); caption(576, 668, "SWEEP", 13);
   captionedFrame(1274, 640, 258, 154, []);
 
+  buildSupply(150, 727);
+
   /* Controls and sockets that are only drawn. */
-  caption(150, 664, "SUPPLY"); caption(150, 683, "ON");
-  add(panel, "circle", {cx: 150, cy: 727, r: 20, class: "fixed"});
-  add(panel, "rect", {x: 143, y: 724, width: 14, height: 40, rx: 7, class: "fixed"});
   for (const [x, text] of [[256, "VOLUME"], [352, "INTENSITY"]]) {
     caption(x, 664, text);
     add(panel, "circle", {cx: x, cy: 727, r: 25, class: "fixed"});
@@ -310,7 +353,7 @@ function buildPanel() {
   for (const [x, y, row, col, label, blue] of KEYS) {
     const name = KEY_NAMES[label] || label.replace("|", " ");
     const key = add(panel, "g", {class: blue ? "key blue" : "key", tabindex: 0, role: "button",
-                                 "aria-label": name, "data-key": label});
+                                 "aria-label": name, "data-key": label, "data-row": row, "data-col": col});
     add(key, "rect", {x: x - 29, y: y - 24, width: 58, height: 48, rx: 7});
     const lines = label.split("|");
     const size = label.length === 1 ? 24 : label.length === 2 ? 20 : 12.5;
@@ -326,6 +369,34 @@ function buildPanel() {
     });
   }
   buildKnob(1242, 514);
+}
+
+/* The supply switch: lever up is on. */
+let powered = true;
+
+function buildSupply(cx, cy) {
+  caption(cx, cy - 63, "SUPPLY"); caption(cx, cy - 44, "ON");
+  const supply = add(panel, "g", {class: "supply", tabindex: 0, role: "switch", "aria-label": "Supply",
+                                  "aria-checked": "true"});
+  add(supply, "circle", {cx, cy, r: 20, class: "fixed"});
+  add(supply, "rect", {id: "lever", x: cx - 7, y: cy - 37, width: 14, height: 40, rx: 7, class: "fixed"});
+  const toggle = () => send(`/power?${powered ? 0 : 1}`).then(() => { if (!polling) refresh(); });
+  supply.addEventListener("click", toggle);
+  supply.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggle();
+    }
+  });
+}
+
+/* Shows the switch, and the key held down for switching on. */
+function showSupply(on, held) {
+  powered = on;
+  field("lever").setAttribute("y", on ? 690 : 724);
+  panel.querySelector(".supply").setAttribute("aria-checked", on);
+  for (const key of panel.querySelectorAll(".key"))
+    key.classList.toggle("held", !!held && key.dataset.row == held[0] && key.dataset.col == held[1]);
 }
 
 function buildKnob(cx, cy) {
@@ -377,38 +448,59 @@ document.addEventListener("keydown", event => {
 
 const field = id => document.getElementById(id);
 
-const NOTCH_GAIN = 10; /* the path behind the notch filter amplifies by this factor */
+/* The value of a number field, limited to its range; an empty field counts as 0. */
+function numberIn(id) {
+  const input = field(id);
+  if (input.value === "") return 0;
+  const value = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) || 0));
+  if (value !== Number(input.value)) input.value = value;
+  return value;
+}
 
 function sendSignals() {
-  const volts = Math.max(0, Number(field("af").value));
-  send(`/rf?${Math.max(0, Math.round(Number(field("rf").value) * 1e6))}`);
-  send(`/af?${volts},${NOTCH_GAIN * volts / 10 ** (Number(field("sinad").value) / 20)}`);
+  const socket = document.querySelector("input[name=socket]:checked").value;
+  send(`/rf?${Math.round(numberIn("rf") * 1e6)},${numberIn("power")},${socket}`);
+  send(`/af?${numberIn("af")},${numberIn("afhz")},${numberIn("sinad")}`);
+  send(`/receiver?${field("rx").checked ? 1 : 0},${numberIn("rxsens")},${field("rxslope").value},${numberIn("rxmv")}`);
+  send(`/overheat?${field("overheat").checked ? 1 : 0}`);
 }
-for (const id of ["rf", "af", "sinad"]) field(id).addEventListener("change", sendSignals);
+for (const input of document.querySelectorAll(".inputs input, .inputs select"))
+  input.addEventListener("change", sendSignals);
 
 /* ---- display refresh ---------------------------------------------------------------------- */
 
-const REFRESH_MS = 40, FLASH_ON_MS = 300, FLASH_PERIOD_MS = 900;
-let shown = [], shownFlash = true, connected = false;
+const REFRESH_MS = 40, RETRY_MS = 2000, FLASH_ON_MS = 300, FLASH_PERIOD_MS = 900;
+let shown = [], shownFlash = true, instrument = null, polling = false;
 
-/* unitCount is 0 while the panel program does not answer. */
-function showConnection(unitCount) {
+/* unitCount is 0 while no instrument answers; message then says why. */
+function showConnection(unitCount, message) {
   const status = field("status");
-  status.textContent = ["The panel program is not running.", "", "Keys and signals go to both."][unitCount];
+  status.textContent = unitCount ? (unitCount > 1 ? "Keys and signals go to both." : "") : message;
   status.className = unitCount ? "muted" : "lost";
   field("original-choice").hidden = unitCount < 2;
-  if (unitCount && !connected) sendSignals();
-  connected = unitCount > 0;
 }
 
+/* Polls the screen while the page is visible. */
 async function refresh() {
+  let delay = REFRESH_MS;
+  polling = true;
   try {
-    const units = await (await fetch("/state")).json();
+    const response = await fetch("/state");
+    if (!response.ok) throw new Error(await response.text());
+    const state = await response.json();
+    const units = state.units;
     const wanted = document.querySelector("input[name=unit]:checked").value;
     const unit = units.find(u => u.name === wanted) || units[0];
     const flashOn = Date.now() % FLASH_PERIOD_MS < FLASH_ON_MS;
 
     showConnection(units.length);
+    showSupply(state.power, state.held);
+    if (!state.power)
+      field("status").textContent = "Switched off. A key clicked now is held down while switching on.";
+    if (state.instrument !== instrument) {  /* a new instrument: give it the input signals */
+      instrument = state.instrument;
+      sendSignals();
+    }
     for (let i = 0; i < unit.screen.length / 2; i++) {
       const code = parseInt(unit.screen.substr(i * 2, 2), 16);
       if (code !== shown[i] || (isFlashing(code) && flashOn !== shownFlash))
@@ -418,11 +510,17 @@ async function refresh() {
     shownFlash = flashOn;
     for (const led of panel.querySelectorAll(".led"))
       led.classList.toggle("on", (unit.leds & led.dataset.bit) !== 0);
-  } catch {
-    showConnection(0);
+  } catch (error) {
+    instrument = null;
+    delay = RETRY_MS;
+    showConnection(0, (error.name === "Error" && error.message.trim()) || "The panel program is not running.");
   }
-  setTimeout(refresh, REFRESH_MS);
+  if (document.hidden) polling = false;  /* resumed when the page is shown again */
+  else setTimeout(refresh, delay);
 }
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !polling) refresh();
+});
 refresh();
 </script>
 </body>

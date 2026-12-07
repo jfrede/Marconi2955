@@ -35,8 +35,9 @@ in a few points:
 - No SWD connector (J4), no LED and no UART test pads. SWCLK and SWDIO are not brought out;
   flashing goes over USB.
 - SW1 (RUN, marked RESET) and SW2 (BOOTSEL, marked BOOT) are C&K PTS810, pressed from the top,
-  so they can only be reached with the board out of the instrument. `picotool load -f` can reboot
-  the running firmware into BOOTSEL over USB instead.
+  so they can only be reached with the board out of the instrument. `picotool load -f`, or
+  setting the USB serial port to 1200 baud, reboots the running firmware into BOOTSEL over USB
+  instead.
 - Test pads: TP1 3.3 V, TP2 /BUS_OE, TP3-TP5 on U5 1B6-1B8 (GPIO 22, 30, 31).
 - GPIO 35-37 are not connected; U5 2B6-2B8 have 10 k pull-downs and 2A6-2A8 are open.
 - Outline 55 x 64 mm, checked on the instrument. The cutout for LK1 and the test points starts
@@ -194,6 +195,9 @@ The bus must stay quiet until the firmware has set it up:
 - The firmware waits for /RESET IN to go high, like the 8085, before it starts the bus.
 - When /RESET IN falls (power failing or TP1 shorted), the firmware switches /BUS_OE off at once
   and restarts when the line is high again.
+- Before it reboots into BOOTSEL over USB, the firmware sets the RF generator to its lowest
+  level, leaves a notice on the screen, lets the queued bus cycles finish and switches /BUS_OE
+  off, so the boot loader runs with the translators off.
 
 When U2 drives /RD or /WR high at 3.3 V, about 0.4 mA flows from the 5 V pull-ups into U2's
 supply. That is harmless.

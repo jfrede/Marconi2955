@@ -73,6 +73,20 @@ static uint8_t reverse_code(char c)
 #define BOX_TIP 0x5Du
 #define BOX_BOTTOM_RIGHT 0x5Cu
 
+void screen_frame(uint8_t left, uint8_t top, uint8_t right, uint8_t bottom)
+{
+    screen_put(left, top, BOX_TOP_LEFT);
+    screen_put(left, bottom, BOX_BOTTOM_LEFT);
+    for (uint8_t col = (uint8_t)(left + 1u); col < right; col++) {
+        screen_put(col, top, BOX_HORIZONTAL);
+        screen_put(col, bottom, BOX_HORIZONTAL);
+    }
+    for (uint8_t row = (uint8_t)(top + 1u); row < bottom; row++)
+        screen_put(left, row, BOX_SIDE);
+    for (uint8_t row = top; row <= bottom; row++)
+        screen_put(right, row, BOX_SIDE);
+}
+
 void screen_print_reverse(uint8_t col, uint8_t row, const char *text)
 {
     for (; *text; text++, col++) {

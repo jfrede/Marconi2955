@@ -10,6 +10,8 @@
 #define LEVEL_UNIT_MV 2u
 #define LEVEL_UNIT_UV 3u
 #define LEVEL_UNIT_DBM 5u
+/* A stored AF level out of range: the AF generator then starts at its usual level instead. */
+#define SETTINGS_AF_LEVEL_DAMAGED (-1L)
 
 typedef struct {
     uint8_t transmit;
@@ -21,7 +23,7 @@ typedef struct {
     double level_volts;       /* the value as entered, when the unit is a voltage */
     int16_t level_offset;     /* 0.1 dB added to a voltage by the knob and the step keys */
     int32_t af_freq;          /* 0.1 Hz: modulation frequency (RX) or AF generator (TX) */
-    int32_t af_level;         /* 0.1 mV */
+    int32_t af_level;         /* 0.1 mV, or SETTINGS_AF_LEVEL_DAMAGED */
     uint32_t deviation;       /* 0.1 Hz */
     uint8_t am_percent;
     uint8_t mod_kind;         /* 1 AM, 2 FM, 3 PM */
@@ -64,5 +66,9 @@ uint8_t settings_recall(uint8_t slot, instrument_settings *settings);
 #define SETTINGS_IMAGE_SIZE 64u
 void settings_to_image(const instrument_settings *settings, uint8_t *image);
 void settings_from_image(const uint8_t *image, instrument_settings *settings);
+
+/* 0 if the image cannot have been written by a firmware: a NOVRAM that was never stored,
+ * or lost its contents. Every byte is checked that has a fixed range in the format. */
+uint8_t settings_image_plausible(const uint8_t *image);
 
 #endif

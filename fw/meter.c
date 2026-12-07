@@ -99,7 +99,7 @@ static struct {
     uint8_t scope_active, gain_index;
     uint8_t db_relative;
     double db_reference;
-    double volts, second_value;
+    double volts, second_value, second_raw;
     smoother second_filter;
 } meter;
 
@@ -200,13 +200,14 @@ static void update_results(void)
             double ratio = adc_volts(meter.notch_adc, meter.notch_range) / meter.volts;
             if (ratio > NOTCH_RATIO_MAX)
                 ratio = NOTCH_RATIO_MAX;
-            meter.second_value = smooth(&meter.second_filter, SINAD_OFFSET_DB - 20.0 * log10(ratio));
+            meter.second_raw = SINAD_OFFSET_DB - 20.0 * log10(ratio);
+            meter.second_value = smooth(&meter.second_filter, meter.second_raw);
         }
         break;
     case MEASURE_SN:
         if (!meter.mod_off && meter.volts > 0.0) {
-            meter.second_value = smooth(&meter.second_filter,
-                                        20.0 * log10(meter.volts / adc_volts(meter.noise_adc, meter.noise_range)));
+            meter.second_raw = 20.0 * log10(meter.volts / adc_volts(meter.noise_adc, meter.noise_range));
+            meter.second_value = smooth(&meter.second_filter, meter.second_raw);
         }
         break;
     case MEASURE_DISTORTION:
@@ -223,7 +224,7 @@ static void restart_measurement(void)
     if (meter.mod_gated)
         gate_modulation(1);
     meter.second_filter.primed = 0;
-    meter.second_value = 0.0;
+    meter.second_value = meter.second_raw = 0.0;
     meter.switching_done = 0;
     meter.conversion_range = meter.selected_range = meter.volts_range;
     meter.state = STATE_VOLTS_READ;
@@ -417,7 +418,7 @@ void meter_init(void)
     meter.db_relative = 0;
     meter.db_reference = DB_ABSOLUTE_REFERENCE_VOLTS;
     meter_clear_scope_limits();
-    meter.volts = meter.second_value = 0.0;
+    meter.volts = meter.second_value = meter.second_raw = 0.0;
     meter.second_filter.primed = 0;
     hal_write(REG_RANGE_E3E, meter.e3e);
     hal_write(REG_RANGE_E3D, meter.e3d);
@@ -435,6 +436,7 @@ void meter_debug(uint8_t values[4])
 
 double meter_volts(void) { return meter.volts; }
 double meter_second_value(void) { return meter.second_value; }
+double meter_second_raw(void) { return meter.second_raw; }
 uint8_t meter_second_valid(void) { return meter.mode == MEASURE_DBV || !meter.mod_off; }
 
 uint8_t meter_poll(void)
