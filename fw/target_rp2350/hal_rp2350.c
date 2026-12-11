@@ -1,4 +1,5 @@
 /* Hardware access through the PIO bus master in place of the 8085. */
+#include <stdarg.h>
 #include <stdio.h>
 
 #include "pico/stdlib.h"
@@ -22,6 +23,7 @@
 #define HAL_PROTECT_EEPROM 1
 #endif
 
+static bool debug_on = true;
 static bool eeprom_writes_allowed = !HAL_PROTECT_EEPROM;
 static bool novram_writes_allowed = !HAL_PROTECT_EEPROM;
 static uint32_t refused_writes;
@@ -57,7 +59,7 @@ void hal_poke(uint16_t addr, uint8_t value)
 {
     if (!write_allowed(addr)) {
         refused_writes++;
-        printf("refused write %04X=%02X\n", addr, value);
+        debug_printf("refused write %04X=%02X\n", addr, value);
         return;
     }
     bus_write(addr, value);
@@ -96,4 +98,21 @@ void hal_delay_us(uint16_t us)
 uint32_t hal_millis(void)
 {
     return to_ms_since_boot(get_absolute_time());
+}
+
+void hal_debug_output(uint8_t on)
+{
+    debug_on = on != 0;
+}
+
+void debug_printf(const char *format, ...)
+{
+    va_list args;
+
+    if (!debug_on)
+        return;
+    printf("# ");
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
 }

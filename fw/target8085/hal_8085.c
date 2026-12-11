@@ -24,6 +24,28 @@ void hal_boot_loader(void)
     /* none: new firmware means new EPROMs */
 }
 
+/* No serial port on the original board. */
+int16_t hal_serial_read(void)
+{
+    return -1;
+}
+
+uint16_t hal_serial_write(const uint8_t *data, uint16_t length)
+{
+    (void)data;
+    return length;
+}
+
+uint8_t hal_serial_connected(void)
+{
+    return 0;
+}
+
+void hal_debug_output(uint8_t on)
+{
+    (void)on;
+}
+
 void hal_delay_us(uint16_t us)
 {
     /* Rough; to be measured on real hardware. */

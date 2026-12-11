@@ -94,7 +94,8 @@ own, because the character PROM is not part of this project.
 | `afcounter.c` | The audio frequency counter |
 | `bargraph.c` | Bar charts made of characters |
 | `scope.c` | Scope controls and graticule |
-| `gpib.c` | GPIB interface and commands |
+| `gpib.c` | GPIB interface and commands, for the GPIB board and the serial port |
+| `ar488.c` | The serial port as an AR488 GPIB adapter, see [gpib.md](gpib.md) |
 | `readings.c` | The latest text of each reading, for GPIB |
 | `help.c` | The HELP menu and parameter pages |
 | `overload.c` | The `REMOVE RF INPUT` warning |
@@ -126,7 +127,7 @@ for (;;) {
 }
 ```
 
-`app_poll` first services GPIB. Then it runs one step of the measurement for the current
+`app_poll` first services GPIB and the serial port. Then it runs one step of the measurement for the current
 mode and updates the screen if there is a new reading.
 
 There are two ways to press a key:
@@ -144,6 +145,8 @@ The firmware only reaches the hardware through `hal.h`:
 | `hal_screen_wait()` | Wait until the screen memory can be written |
 | `hal_delay_ms(ms)`, `hal_delay_us(us)` | Wait, for example after an EEPROM write or for the warning tone |
 | `hal_millis()` | Milliseconds since start, for timing calling tones |
+| `hal_serial_read()`, `hal_serial_write()`, `hal_serial_connected()` | The serial port for the GPIB commands. Never wait. A target without one returns -1 and 0. |
+| `hal_debug_output(on)` | Debug messages on the serial port on or off (GPIB `DG`) |
 
 To move to new hardware, write these functions for it. Register addresses stay the same
 because the firmware uses the instrument's own memory map.
@@ -202,6 +205,12 @@ cd fw/target_rp2350
 cmake -B build -DPICO_BOARD=marconi2955_cpu      # or pimoroni_pico_plus2_rp2350 for a bus test
 cmake --build build                              # build/marconi2955.uf2, build/bustest.uf2
 ```
+
+The firmware's USB serial port takes the GPIB commands, as an AR488 adapter would pass them
+(see [gpib.md](gpib.md)). Debug messages are off at start, since they would come between the
+replies; `DG1` switches them on. They start with `# `. `target_rp2350/serial.c` reads and
+writes the port through the SDK's stdio without changing any byte, and writes only as much as
+the USB buffer holds, so that a program that stops reading cannot stop the instrument.
 
 `bustest` is a small monitor on the USB serial port: it reads, dumps and writes single bus
 addresses and repeats a pattern of bus cycles for a logic analyzer.

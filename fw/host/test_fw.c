@@ -41,6 +41,39 @@ void hal_delay_ms(uint16_t ms) { (void)ms; }
 void hal_delay_us(uint16_t us) { (void)us; }
 uint32_t hal_millis(void) { return (uint32_t)(m.cpu.cycles / 5000u); }
 
+/* The serial port: what the host sends waits in serial_in, what the instrument sends collects in
+ * serial_out. */
+#define SERIAL_SIZE 4096
+static struct {
+    uint8_t connected;
+    char in[SERIAL_SIZE];
+    size_t in_len, in_pos;
+    char out[SERIAL_SIZE];
+    size_t out_len;
+    uint16_t room; /* bytes the host takes per call; 0 for no limit */
+} serial;
+static uint8_t debug_output_on;
+
+int16_t hal_serial_read(void)
+{
+    return serial.in_pos < serial.in_len ? (uint8_t)serial.in[serial.in_pos++] : -1;
+}
+
+uint16_t hal_serial_write(const uint8_t *data, uint16_t length)
+{
+    if (serial.room && length > serial.room)
+        length = serial.room;
+    if (length > SERIAL_SIZE - 1 - serial.out_len)
+        length = (uint16_t)(SERIAL_SIZE - 1 - serial.out_len);
+    memcpy(serial.out + serial.out_len, data, length);
+    serial.out_len += length;
+    serial.out[serial.out_len] = 0;
+    return length;
+}
+
+uint8_t hal_serial_connected(void) { return serial.connected; }
+void hal_debug_output(uint8_t on) { debug_output_on = on; }
+
 /* No boot loader here: note the call and what the instrument showed at that moment. */
 static int boot_loader_calls;
 static uint8_t boot_loader_atten;
@@ -800,6 +833,222 @@ static void test_level_entry_errors(void)
     poll_all();
 }
 
+/* Text from the host to the serial port; then the instrument runs long enough to answer. */
+static void serial_send(const char *text, int polls)
+{
+    if (serial.in_pos == serial.in_len)
+        serial.in_pos = serial.in_len = 0;
+    memcpy(serial.in + serial.in_len, text, strlen(text));
+    serial.in_len += strlen(text);
+    for (int i = 0; i < polls; i++)
+        poll_all();
+}
+
+/* What the instrument has sent to the host since the last call. */
+static const char *serial_take(void)
+{
+    static char copy[SERIAL_SIZE];
+
+    memcpy(copy, serial.out, serial.out_len + 1);
+    serial.out_len = 0;
+    serial.out[0] = 0;
+    return copy;
+}
+
+static void check_serial(const char *text, const char *expected, const char *what)
+{
+    serial_send(text, 50);
+    check_text(serial_take(), expected, what);
+}
+
+/* The serial port acts as an AR488 adapter with the instrument on its bus. */
+static void test_serial(void)
+{
+    char line[64], expected[80];
+
+    app_init();
+    poll_all();
+    /* For comparison, before the serial port is open: then the GPIB board is ignored. */
+    gpib_send_line("RD28");
+    gpib_read_line(line, sizeof line);
+    serial.connected = 1;
+    serial_send("", 2);
+    check_serial("++ver\r", "Marconi 2955 serial GPIB, AR488 compatible, ver. 1\r\n", "++ver");
+    check_serial("++addr\r", "1\r\n", "default address, as an AR488");
+    check_serial("++read_tmo_ms\r\n", "1200\r\n", "default time-out, CR LF ends one line");
+    check_serial("++foo\r", "Unrecognized command\r\n", "unknown command");
+    check_serial("++auto 7\r", "Invalid parameter\r\n", "auto out of range");
+    check_serial("++addr 31\r", "Invalid parameter\r\n", "address out of range");
+    check_serial("++addr 0\r++addr\r", "0\r\n", "address 0: the adapter has none of its own");
+    check_serial("++spoll 0\r", "", "spoll at address 0");
+    check_serial("++addr 1\r", "", "address 1 again");
+    check_serial("++mode\r", "1\r\n", "controller mode");
+    check_serial("++savecfg\r", "EEPROM not supported.\r\n", "savecfg");
+
+    /* Nobody at address 1: the line is lost and a read ends without an answer. */
+    check_serial("RD27\r++read eoi\r", "", "no instrument at address 1");
+    check_value(gpib_variable_enabled(), 1, "still local");
+
+    /* As private scripts set up the adapter: the instrument at its address 6. */
+    check_serial("++auto 0\r++addr 6\r++eot_enable 0\r", "", "set-up");
+    check_serial("++addr\r", "6\r\n", "address 6");
+    snprintf(expected, sizeof expected, "%s\r\n", readings_get(READING_GEN_FREQ));
+    check_serial("RD27\r", "", "no answer without a read");
+    check_value(gpib_variable_enabled(), 0, "remote after the first line");
+    check_serial("++read eoi\r", expected, "RD27 read with EOI");
+    check_serial("++read eoi\r", "", "nothing more to read");
+    snprintf(expected, sizeof expected, "%s\r\n", readings_get(READING_GEN_FREQ));
+    check_serial("RD27\r++read 10\r", expected, "read up to LF");
+    snprintf(expected, sizeof expected, "%s\r\n", line);
+    check_serial("RD28\r++read\r", expected, "the same answer as over GPIB");
+
+    /* A page comes one line per read, as each LF carries EOI. */
+    check_serial("RD39\r++read eoi\r", "     RECEIVER TEST\r\n", "first line of RD39");
+    check_serial("++read eoi\r", "     -------------\r\n", "second line of RD39");
+    check_serial("PG\r", "", "PG empties the output");
+    check_serial("++read eoi\r", "", "nothing after PG");
+
+    /* ++auto 1 reads after every line; ++auto 2 only after a query ending in '?'. */
+    snprintf(expected, sizeof expected, "%s\r\n", readings_get(READING_GEN_FREQ));
+    check_serial("++auto 1\rRD27\r", expected, "auto read");
+    check_serial("RX\r", "", "auto read without an answer");
+    check_serial("++auto 2\rRD27\r", "", "auto 2 reads only after a query");
+    check_serial("++read\r", expected, "the answer is still there");
+    check_serial("++auto 0\r", "", "auto off");
+
+    /* EOT character after the byte with EOI. */
+    snprintf(expected, sizeof expected, "%s\r\n*", readings_get(READING_GEN_FREQ));
+    check_serial("++eot_enable 1\r++eot_char 42\rRD27\r++read eoi\r", expected, "EOT character");
+    check_serial("++eot_enable 0\r", "", "EOT off");
+
+    /* With ++eoi 1 only EOI ends a read, not the character asked for, as on an AR488. */
+    snprintf(expected, sizeof expected, "%s\r\n", readings_get(READING_GEN_FREQ));
+    check_serial("++eoi 1\rRD27\r++read 46\r", expected, "++eoi 1: EOI ends the read");
+    check_serial("++eoi 0\r", "", "EOI off");
+
+    /* With ETX as the end byte, ++eor 5 reads up to it. */
+    snprintf(expected, sizeof expected, "%s\r\n\003", readings_get(READING_GEN_FREQ));
+    check_serial("EX\rRD27\r++read eoi\r", expected, "EX: EOI with ETX");
+    check_serial("LF\r", "", "LF again");
+
+    /* Escaped plus signs make a data line out of what looks like a command. */
+    snprintf(expected, sizeof expected, "%s\r\n", readings_get(READING_GEN_FREQ));
+    check_serial("\033+\033+RD27\r++read eoi\r", expected, "escaped ++ is data");
+
+    /* Status byte: a syntax error, with and without a service request. */
+    check_serial("QQ\r++spoll\r", "34\r\n", "spoll after a syntax error");
+    check_serial("++spoll\r", "34\r\n", "error bits stay until a read");
+    check_serial("++srq\r", "0\r\n", "no SRQ with SQ0");
+    check_serial("SQ1\rQQ\r++srq\r", "1\r\n", "SRQ with SQ1");
+    check_serial("++spoll 6\r", "98\r\n", "spoll of address 6 withdraws the request");
+    check_serial("++srq\r", "0\r\n", "SRQ withdrawn");
+    check_serial("QQ\r++spoll all\r", "SRQ:6,98\r\n\r\n", "spoll all");
+    check_serial("++spoll 5\r", "", "no device at address 5");
+    check_serial("PG\rSQ0\r", "", "status cleared");
+    check_serial("++spoll\r", "0\r\n", "status byte 0");
+
+    /* SK: a read waits for the key, up to its time-out. */
+    check_serial("SK\r++read eoi\r", "", "waiting for a key");
+    app_key(KEY_CODE(0, 1));
+    check_serial("", "I\r\n", "the key pressed (code 2)");
+    check_serial("++read_tmo_ms 100\rSK\r++read eoi\r", "", "waiting for a key again");
+    serial_send("", 400); /* 160 ms */
+    check_serial("++ver\r", "Marconi 2955 serial GPIB, AR488 compatible, ver. 1\r\n", "the read has timed out");
+    app_key(KEY_CODE(0, 1)); /* the SK still waits */
+    check_serial("PG\r", "", "drop the key");
+    check_serial("++read_tmo_ms 1200\r", "", "time-out back");
+
+    /* Remote state: GTL, LLO and REN. */
+    check_serial("++loc\r", "", "loc");
+    check_value(gpib_variable_enabled(), 1, "local after ++loc");
+    check_serial("++llo\r", "", "llo");
+    check_value(gpib_variable_enabled(), 0, "remote after ++llo");
+    app_key(KEY_HELP);
+    poll_all();
+    check_value(gpib_variable_enabled(), 0, "HELP does nothing under local lockout");
+    check_serial("++ren 0\r", "", "REN off");
+    check_value(gpib_variable_enabled(), 1, "local without REN");
+    check_serial("RD27\r", "", "a line without REN");
+    check_value(gpib_variable_enabled(), 1, "still local without REN");
+    check_serial("++ren 1\r++read eoi\r", expected, "the line got through");
+    check_serial("RD27\r++read eoi\r", expected, "remote again");
+    app_key(KEY_HELP);
+    poll_all();
+    check_value(gpib_variable_enabled(), 1, "HELP returns to local");
+
+    /* Debug messages: the DG command. */
+    check_serial("DG1\r", "", "DG1");
+    check_value(debug_output_on, 1, "debug on");
+
+    /* One controller at a time: while the serial port is open, the GPIB board is ignored.
+     * Each port keeps its own SK. */
+    check_serial("++loc\r", "", "local before GPIB");
+    machine_gpib_set_remote(&m, true);
+    machine_gpib_send(&m, "DG0SK");
+    serial_send("", 200);
+    check_value(debug_output_on, 1, "a GPIB line waits while the serial port is open");
+    check_value(gpib_variable_enabled(), 1, "remote on GPIB does not count while the serial port is open");
+    serial.connected = 0;
+    serial_send("", 200);
+    check_value(debug_output_on, 0, "the GPIB line runs once the serial port is closed");
+    check_value(gpib_variable_enabled(), 0, "remote on GPIB counts again");
+    serial.connected = 1;
+    check_serial("++addr 6\rSK\r++read eoi\r", "", "SK over the serial port");
+    app_key(KEY_CODE(0, 1));
+    check_serial("", "I\r\n", "the key goes to the serial port");
+    serial.connected = 0;
+    poll_all();
+    app_key(KEY_CODE(0, 1));
+    poll_all();
+    gpib_read_line(line, sizeof line);
+    check_text(line, "I", "the SK from GPIB still has its key");
+    machine_gpib_set_remote(&m, false);
+    poll_all();
+    serial.connected = 1;
+    check_serial("++addr 6\r", "", "address 6 again");
+
+    /* Device clear empties the output. */
+    check_serial("RD27\r++clr\r++read eoi\r", "", "nothing after ++clr");
+
+    /* The host takes a few bytes at a time. */
+    serial.room = 3;
+    serial_send("++ver\r", 100);
+    check_text(serial_take(), "Marconi 2955 serial GPIB, AR488 compatible, ver. 1\r\n", "slow host");
+    serial.room = 0;
+
+    /* Closing the port ends the remote state; the adapter starts again with its defaults. */
+    check_serial("RD27\r", "", "remote");
+    check_value(gpib_variable_enabled(), 0, "remote before closing");
+    serial.connected = 0;
+    poll_all();
+    check_value(gpib_variable_enabled(), 1, "local after closing the port");
+    serial.connected = 1;
+    check_serial("++addr 9\r++default\r++addr\r", "1\r\n", "++default: address 1");
+    check_serial("++auto 1\r", "", "auto on before closing");
+    serial.connected = 0;
+    poll_all();
+    serial.connected = 1;
+    check_serial("++auto\r", "0\r\n", "defaults after opening the port");
+
+    /* What a closed session left unread does not run in the next one. */
+    check_serial("++addr 6\rSK\r++read\rRD27\r++addr 9\r", "", "a read waits for a key");
+    serial.connected = 0;
+    poll_all();
+    serial.connected = 1;
+    check_serial("++addr\r", "1\r\n", "the rest of the last session is dropped");
+    check_value(gpib_variable_enabled(), 1, "SK of the last session gone");
+
+    /* Verbose: echo and prompt, a new line before the answer to a ++ command as on an AR488. */
+    check_serial("++verbose\r", "Verbose: ON\r\n> ", "verbose on");
+    check_serial("++ver\r", "++ver\r\r\nMarconi 2955 serial GPIB, AR488 compatible, ver. 1\r\n> ", "verbose ++ver");
+    check_serial("++verbose\r", "++verbose\r\r\nVerbose: OFF\r\n", "verbose off");
+
+    serial.connected = 0;
+    poll_all();
+    app_init();
+    poll_all();
+}
+
 /* Both keypad parsers take the same entries; parse_entry refuses what does not fit 32 bits. */
 static void test_parse_entry(void)
 {
@@ -1265,6 +1514,7 @@ int main(int argc, char **argv)
         test_sensitivity_search();
         test_af_default();
         test_level_entry_errors();
+        test_serial();
         test_parse_entry();
         test_firmware_update();
         test_power_on_boot_loader();

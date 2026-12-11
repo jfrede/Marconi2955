@@ -149,6 +149,81 @@ These exist in the original firmware but the operating manual does not list them
 | `RV` | Steps of the VARIABLE control since the last `RV`. Negative numbers have a sign; the original answers 65535 for -1. |
 | `BDn` | Non-zero: bar charts are no longer updated. `RS` undoes it. |
 
+## New commands
+
+| Command | Meaning |
+|---|---|
+| `DGn` | Debug messages on the USB serial port: 0 off (at start), 1 on. RP2350 board only. |
+
+## Over the USB serial port
+
+On the RP2350 board, the USB serial port takes the same commands. To the computer it looks like
+an [AR488](https://github.com/Twilight-Logic/AR488) GPIB adapter in controller mode, with the
+instrument as the one device on its bus, so programs written for an AR488 or a Prologix adapter
+work unchanged. The answers are the bytes the instrument would send over the GPIB board.
+
+A line that starts with `++` is a command for the adapter; any other line goes to the
+instrument. CR or LF ends a line. Lines from a typical script:
+
+```
+++auto 0
+++addr 6
+++eot_enable 0
+RD27
+++read eoi
+```
+
+The instrument answers at the address on the GPIB board's switches; without the board it
+answers at any address. The adapter starts with address 1, as an AR488 does. With REN asserted,
+the first line puts the instrument into the remote state.
+
+| Command | Meaning |
+|---|---|
+| `++addr [n]` | Address of the device to talk to, 0-30 |
+| `++auto [0-3]` | Read after each line: 0 never, 1 always, 2 after a line ending in `?`, 3 continuously after `++read` |
+| `++read [eoi\|n]` | Read the answer: up to the `++eor` sequence (CR LF), up to EOI, or up to character n |
+| `++read_tmo_ms [ms]` | How long a read waits for a byte, up to 32000 ms. Default 1200 ms. |
+| `++eos [0-3]` | Appended to each line: 0 CR LF, 1 CR, 2 LF, 3 nothing |
+| `++eoi [0\|1]` | EOI with the last byte sent. With 1, only EOI ends a read, as with `++eor 7`: an end character or sequence is then not looked for. |
+| `++eor [0-7]` | End of a read without a parameter: 0 CR LF, 1 CR, 2 LF, 3 none, 4 LF CR, 5 ETX, 6 CR LF ETX, 7 EOI |
+| `++eot_enable [0\|1]`, `++eot_char [n]` | Append character n after a byte with EOI |
+| `++spoll [n...\|all]`, `++allspoll` | Serial poll. One address gives the status byte; a list or `all` gives `SRQ:address,status` for a device requesting service. |
+| `++srq` | 1 while the instrument requests service |
+| `++loc`, `++llo [all]` | Go To Local, Local Lockout |
+| `++ren [0\|1]` | REN. 0 returns the instrument to local and ends the lockout. |
+| `++clr`, `++dcl` | Device clear |
+| `++ifc`, `++trg`, `++unl`, `++unt` | Accepted, without effect on this instrument |
+| `++mode` | Always 1, controller mode |
+| `++default`, `++rst` | Default settings. `++rst` also releases REN for a moment. |
+| `++savecfg` | Answers `EEPROM not supported.` |
+| `++ver` | `Marconi 2955 serial GPIB, AR488 compatible, ver. 1` |
+| `++verbose` | Echo and a `> ` prompt, for typing by hand |
+
+Without a parameter, a setting answers its value. A wrong parameter answers `Invalid parameter`,
+an unknown command `Unrecognized command`. ESC before CR, LF, ESC or `+` sends that character
+as data.
+
+Differences from an AR488:
+
+- A read that can get no answer ends at once instead of after `++read_tmo_ms`. It returns
+  nothing either way. Only `SK` makes a read wait for its time-out.
+- The settings are not kept: opening or closing the port starts the adapter again with its
+  defaults. This also releases REN for a moment, so the instrument returns to local. Lines the
+  adapter had not yet taken when the port was closed are dropped.
+- `++addr` takes 0 too: the adapter has no address of its own on this bus. An AR488 refuses its
+  controller address, which is 0 by default.
+- Commands for other devices or for the adapter's own hardware are not there (`++fndl`, `++ppoll`,
+  `++send`, `++macro`, `++id`, `++help`, `++xdiag` and others), nor device mode.
+
+Only one controller is in charge at a time. While a program has the USB serial port open, the
+instrument ignores the GPIB board: lines sent over GPIB wait, and the remote state, `SK` and
+service request of the GPIB board do not count. A printer in talk-only mode still gets its page.
+When the port is closed, the GPIB board is in charge again. Each port has its own output, status
+byte and remote state. HELP returns to local, unless the controller has sent Local Lockout.
+
+Debug messages (`DG1`) start with `# `. They come between the replies, so leave them off while
+a program uses the port.
+
 ## Not done yet
 
 `DR`, `BE` and `UR` are accepted but have no effect. They are also not in the manual. `DR` hides single

@@ -128,6 +128,12 @@ void hal_delay_us(uint16_t us) { ours.cpu.cycles += us * (CPU_HZ / 1000000u); }
 void hal_delay_ms(uint16_t ms) { ours.cpu.cycles += ms * (CPU_HZ / 1000u); }
 uint32_t hal_millis(void) { return (uint32_t)(ours.cpu.cycles / (CPU_HZ / 1000u)); }
 
+/* The page has no serial port. */
+int16_t hal_serial_read(void) { return -1; }
+uint16_t hal_serial_write(const uint8_t *data, uint16_t length) { (void)data; return length; }
+uint8_t hal_serial_connected(void) { return 0; }
+void hal_debug_output(uint8_t on) { (void)on; }
+
 /* While set, our firmware stands still as in the boot loader of the RP2350 board. */
 static bool in_boot_loader;
 

@@ -1,5 +1,6 @@
 #include "gpib.h"
 
+#include "ar488.h"
 #include "app.h"
 #include "bargraph.h"
 #include "meter.h"
@@ -111,31 +112,68 @@
 #define SRQ_ERRORS_ONLY 1u
 #define SRQ_ALWAYS 2u
 
+/*
+ * Commands come in through two ports: the GPIB board and the serial port, which ar488.c
+ * presents as a bus of its own. Each port has its own buffers, remote state and status byte;
+ * the instrument and its settings are shared. Only one controller is in charge at a time:
+ * while a program has the serial port open, the GPIB board is ignored, except that a printer
+ * in talk-only mode still gets its page.
+ */
+#define PORT_BUS 0u    /* the GPIB board's uPD7210 */
+#define PORT_SERIAL 1u /* the serial port */
+#define PORT_COUNT 2u
+
+typedef struct {
+    uint8_t input[INPUT_SIZE];
+    uint8_t input_len;
+    uint8_t line_ready;
+    uint8_t output[OUTPUT_SIZE];
+    uint16_t output_head, output_tail;
+    uint8_t output_added;
+    uint8_t remote, lockout;
+    uint8_t key_wanted; /* SK waits for a key */
+} gpib_port;
+
 static struct {
     uint8_t present;
     uint8_t upper_case;
     uint8_t data_out_ready;
     uint8_t end_byte;  /* EOS_LF, or EOS_ETX after the EX command */
     int16_t knob_count;
-    uint8_t remote, addressed;
-    uint8_t input[INPUT_SIZE];
-    uint8_t input_len;
-    uint8_t output[OUTPUT_SIZE];
-    uint16_t output_head, output_tail;
-    uint8_t line_ready;
-    uint8_t key_wanted;
+    uint8_t address;   /* from the switches on the GPIB board */
+    uint8_t addressed; /* by the controller on the bus */
+    gpib_port ports[PORT_COUNT];
+    uint8_t current;     /* the port of the line being run, and of its replies */
+    uint8_t serial_open; /* a program has the serial port open, so the serial port is in charge */
+    uint8_t serial_status; /* the status byte of the serial port; the bus's is in the chip */
     uint8_t talk_only;
     uint8_t indicators_shown;
-    uint8_t lockout;
     uint8_t request_shown;
     uint8_t request_level;
     uint8_t suppress_indicators;
     uint8_t variable_enabled;
     uint8_t last_error;
-    uint8_t output_added;
     uint8_t settings_image[SETTINGS_IMAGE_SIZE];
     uint8_t settings_received;
 } gpib;
+
+#define BUS (gpib.ports[PORT_BUS])
+#define SERIAL (gpib.ports[PORT_SERIAL])
+
+static gpib_port *port(void) { return &gpib.ports[gpib.current]; }
+
+/* The port in charge, whose remote state, SK and service request count. */
+static uint8_t active_port(void) { return gpib.serial_open ? PORT_SERIAL : PORT_BUS; }
+
+static uint8_t in_remote(void) { return gpib.ports[active_port()].remote; }
+
+/* HELP returns to local unless the controller has sent Local Lockout. */
+static uint8_t local_possible(void)
+{
+    gpib_port *q = &gpib.ports[active_port()];
+
+    return q->remote && !q->lockout;
+}
 
 typedef struct {
     char first, second;
@@ -164,9 +202,22 @@ static const char *line_end;
 
 /* ---- status byte --------------------------------------------------------------------- */
 
+static uint8_t read_status(uint8_t p)
+{
+    return p == PORT_BUS ? hal_read(REG_SERIAL_POLL) : gpib.serial_status;
+}
+
+static void write_status(uint8_t p, uint8_t status)
+{
+    if (p == PORT_BUS)
+        hal_write(REG_SERIAL_POLL, status);
+    else
+        gpib.serial_status = status;
+}
+
 static void set_status(uint8_t bits, uint8_t request_service)
 {
-    uint8_t status = (uint8_t)(hal_read(REG_SERIAL_POLL) | bits);
+    uint8_t status = (uint8_t)(read_status(gpib.current) | bits);
 
     if (request_service) {
         status |= STATUS_SERVICE_REQUEST;
@@ -175,7 +226,7 @@ static void set_status(uint8_t bits, uint8_t request_service)
             gpib_redraw_indicators();
         }
     }
-    hal_write(REG_SERIAL_POLL, status);
+    write_status(gpib.current, status);
 }
 
 static void report_error(uint8_t error_bits)
@@ -185,31 +236,32 @@ static void report_error(uint8_t error_bits)
 
 static void report_data_ready(void)
 {
-    if (!gpib.talk_only)
+    if (gpib.current != PORT_BUS || !gpib.talk_only)
         set_status(STATUS_DATA_READY, gpib.request_level == SRQ_ALWAYS);
 }
 
 /* Data ready and the error bits last until the controller has read from the instrument. */
-static void clear_read_status(void)
+static void clear_read_status(uint8_t p)
 {
-    hal_write(REG_SERIAL_POLL, hal_read(REG_SERIAL_POLL) & STATUS_SERVICE_REQUEST);
+    write_status(p, read_status(p) & STATUS_SERVICE_REQUEST);
 }
 
 /* ---- output -------------------------------------------------------------------------- */
 
 static void put_char(char c)
 {
-    uint16_t next = (uint16_t)((gpib.output_head + 1u) % OUTPUT_SIZE);
+    gpib_port *q = port();
+    uint16_t next = (uint16_t)((q->output_head + 1u) % OUTPUT_SIZE);
 
-    if (next == gpib.output_tail) {
+    if (next == q->output_tail) {
         report_error(ERROR_OVERFLOW);
         return;
     }
-    gpib.output_added = 1;
+    q->output_added = 1;
     if (gpib.upper_case && c >= 'a' && c <= 'z')
         c = (char)(c - 'a' + 'A');
-    gpib.output[gpib.output_head] = (uint8_t)c;
-    gpib.output_head = next;
+    q->output[q->output_head] = (uint8_t)c;
+    q->output_head = next;
 }
 
 static void put_string(const char *text);
@@ -676,7 +728,7 @@ static void run_command(char first, char second)
         put_settings();
         break;
     case ('S' << 8) | 'K':
-        gpib.key_wanted = 1;
+        port()->key_wanted = 1;
         break;
     case ('P' << 8) | 'E':
         read_memory();
@@ -694,8 +746,8 @@ static void run_command(char first, char second)
         write_poke_flag(1);
         break;
     case ('P' << 8) | 'G':
-        gpib.output_head = gpib.output_tail;
-        clear_read_status();
+        port()->output_head = port()->output_tail;
+        clear_read_status(gpib.current);
         break;
     case ('U' << 8) | 'C':
         gpib.upper_case = 1;
@@ -755,6 +807,11 @@ static void run_command(char first, char second)
     case ('R' << 8) | 'V':
         put_knob_count();
         break;
+    case ('D' << 8) | 'G':
+        /* Not in the original: debug messages on the serial port off (0) or on (1). */
+        if (read_single_digit(2, &digit))
+            hal_debug_output(digit);
+        break;
     default:
         if (first == 'X' && second >= 'A' && second <= 'G')
             press(soft_keys[second - 'A']);
@@ -766,11 +823,15 @@ static void run_command(char first, char second)
     }
 }
 
-static void run_line(void)
+/* Runs the line a port has received; replies go back to that port. */
+static void run_line(uint8_t p)
 {
-    gpib.output_added = 0;
-    line_pos = (const char *)gpib.input;
-    line_end = line_pos + gpib.input_len;
+    gpib_port *q = &gpib.ports[p];
+
+    gpib.current = p;
+    q->output_added = 0;
+    line_pos = (const char *)q->input;
+    line_end = line_pos + q->input_len;
 
     while (has_more()) {
         char first = *line_pos++;
@@ -789,10 +850,12 @@ static void run_line(void)
         }
         run_command(first, *line_pos++);
     }
-    if (gpib.output_added && gpib.end_byte == EOS_ETX)
+    if (q->output_added && gpib.end_byte == EOS_ETX)
         put_char((char)EOS_ETX);
-    if (gpib.output_added && gpib.output_head != gpib.output_tail)
+    if (q->output_added && q->output_head != q->output_tail)
         report_data_ready();
+    q->input_len = 0;
+    q->line_ready = 0;
 }
 
 /* ---- hardware ------------------------------------------------------------------------ */
@@ -814,15 +877,28 @@ static const char key_chars[] = "\0AIQ19%\0\0FN\00020*$\0HPW3\x7F=,>DLT4\0/(?EMU
 
 uint8_t gpib_front_panel_key(uint8_t code)
 {
-    if (!gpib.remote)
+    uint8_t p = active_port();
+    gpib_port *q = &gpib.ports[p];
+
+    if (!q->remote)
         return 1;
-    if (code == KEY_HELP && !gpib.lockout)
-        hal_write(REG_AUX, AUX_RETURN_TO_LOCAL);
-    if (gpib.key_wanted && code < sizeof key_chars && key_chars[code]) {
-        gpib.key_wanted = 0;
+    if (code == KEY_HELP && !q->lockout) {
+        if (p == PORT_BUS) {
+            hal_write(REG_AUX, AUX_RETURN_TO_LOCAL);
+        } else {
+            q->remote = 0;
+            gpib_redraw_indicators();
+        }
+    }
+    if (q->key_wanted && code < sizeof key_chars && key_chars[code]) {
+        uint8_t current = gpib.current;
+
+        gpib.current = p;
+        q->key_wanted = 0;
         put_char(key_chars[code]);
         put_line_end();
         report_data_ready();
+        gpib.current = current;
     }
     return 0;
 }
@@ -834,13 +910,18 @@ uint8_t gpib_talk_only(void)
 
 void gpib_print_page(void)
 {
-    if (gpib.talk_only)
+    if (gpib.talk_only) {
+        uint8_t current = gpib.current;
+
+        gpib.current = PORT_BUS;
         put_page();
+        gpib.current = current;
+    }
 }
 
 void gpib_report_entry_error(uint8_t code)
 {
-    if (gpib.remote) {
+    if (port()->remote) {
         gpib.last_error = code;
         report_error(ERROR_NUMERIC_ENTRY);
     }
@@ -848,7 +929,7 @@ void gpib_report_entry_error(uint8_t code)
 
 uint8_t gpib_variable_enabled(void)
 {
-    return !gpib.remote || gpib.variable_enabled;
+    return !in_remote() || gpib.variable_enabled;
 }
 
 static void draw_local_box(uint8_t show)
@@ -866,36 +947,71 @@ static void draw_local_box(uint8_t show)
 
 void gpib_redraw_indicators(void)
 {
-    uint8_t active = gpib.remote || gpib.addressed || gpib.request_shown;
+    uint8_t addressed = gpib.addressed && !gpib.serial_open; /* by the controller on the bus */
+    uint8_t active = in_remote() || addressed || gpib.request_shown;
 
     if (gpib.suppress_indicators || (!active && !gpib.indicators_shown))
         return;
     gpib.indicators_shown = active;
-    draw_indicator(INDICATOR_REM_ROW, "REM", active && gpib.remote);
-    draw_indicator(INDICATOR_ADR_ROW, "ADR", active && gpib.addressed);
+    draw_indicator(INDICATOR_REM_ROW, "REM", active && in_remote());
+    draw_indicator(INDICATOR_ADR_ROW, "ADR", active && addressed);
     draw_indicator(INDICATOR_SRQ_ROW, "SRQ", active && gpib.request_shown);
-    draw_local_box(active && gpib.remote && !gpib.lockout);
+    draw_local_box(active && local_possible());
 }
 
+static uint8_t requesting(uint8_t p)
+{
+    if (p == PORT_BUS && !gpib.present)
+        return 0;
+    return (read_status(p) & STATUS_SERVICE_REQUEST) != 0;
+}
+
+/* SRQ stays on the screen until the controller in charge has polled. */
+static void update_request_shown(void)
+{
+    if (!gpib.request_shown || requesting(active_port()))
+        return;
+    gpib.request_shown = 0;
+    gpib_redraw_indicators();
+}
+
+static void reset_port(uint8_t p)
+{
+    gpib_port *q = &gpib.ports[p];
+
+    q->input_len = 0;
+    q->line_ready = 0;
+    q->output_head = q->output_tail = 0;
+    q->output_added = 0;
+    q->remote = q->lockout = 0;
+    q->key_wanted = 0;
+    if (p == PORT_SERIAL)
+        gpib.serial_status = 0;
+}
+
+/* gpib.serial_open follows the serial port and is left alone here. */
 void gpib_init(void)
 {
+    for (uint8_t p = 0; p < PORT_COUNT; p++)
+        reset_port(p);
     gpib.present = 0;
+    gpib.address = 0;
     gpib.upper_case = 0;
     gpib.data_out_ready = 0;
-    gpib.remote = gpib.addressed = 0;
-    gpib.input_len = 0;
-    gpib.output_head = gpib.output_tail = 0;
-    gpib.line_ready = 0;
-    gpib.key_wanted = 0;
+    gpib.addressed = 0;
+    gpib.current = PORT_BUS;
     gpib.talk_only = 0;
     gpib.indicators_shown = 0;
-    gpib.lockout = 0;
     gpib.request_shown = 0;
     gpib.request_level = 0;
     gpib.suppress_indicators = 0;
     gpib.variable_enabled = 0;
     gpib.last_error = 0;
     gpib.settings_received = 0;
+    gpib.end_byte = EOS_LF;
+    gpib.knob_count = 0;
+    screen_set_output(1);
+    bargraph_set_hidden(0);
 
     hal_write(REG_AUX, AUX_RESET);
     hal_write(REG_ADDR_MODE, ADDR_MODE_NORMAL);
@@ -911,6 +1027,7 @@ void gpib_init(void)
 
     uint8_t switches = (uint8_t)~hal_read(REG_SWITCHES);
 
+    gpib.address = switches & SWITCH_ADDRESS_MASK;
     hal_write(REG_ADDR_MODE, ADDR_MODE_NORMAL);
     hal_write(REG_ADDR, switches & SWITCH_ADDRESS_MASK);
     hal_write(REG_ADDR, ADDR_DISABLE_SECOND);
@@ -924,73 +1041,167 @@ void gpib_init(void)
     hal_write(REG_AUX, AUX_REGISTER_B_SETUP);
     hal_write(REG_AUX, AUX_EOS_MODE);
     hal_write(REG_AUX, AUX_REGISTER_E_SETUP);
-    gpib.end_byte = EOS_LF;
-    gpib.knob_count = 0;
-    screen_set_output(1);
-    bargraph_set_hidden(0);
     hal_write(REG_EOS, EOS_LF);
     hal_write(REG_AUX, AUX_CLEAR);
 }
 
-static void receive_byte(uint8_t byte)
+static void receive_byte(uint8_t p, uint8_t byte)
 {
+    gpib_port *q = &gpib.ports[p];
+
     if (byte == TERM_LF || byte == TERM_ETX || byte == TERM_ETB) {
-        gpib.line_ready = 1;
+        q->line_ready = 1;
         return;
     }
-    if (gpib.input_len < INPUT_SIZE)
-        gpib.input[gpib.input_len++] = byte;
-    else
+    if (q->input_len < INPUT_SIZE) {
+        q->input[q->input_len++] = byte;
+    } else {
+        gpib.current = p;
         report_error(ERROR_OVERFLOW);
+    }
 }
 
-void gpib_poll(void)
+static void poll_bus(void)
 {
-    if (!gpib.present)
-        return;
-
     uint8_t isr1 = hal_read(REG_ISR1);
     uint8_t isr2 = hal_read(REG_ISR2);
 
     if (isr1 & ISR1_DATA_IN)
-        receive_byte(hal_read(REG_DATA));
+        receive_byte(PORT_BUS, hal_read(REG_DATA));
     if (isr1 & ISR1_END)
-        gpib.line_ready = 1;
+        BUS.line_ready = 1;
     if (isr1 & ISR1_DATA_OUT)
         gpib.data_out_ready = 1;
     if (isr1 & ISR1_DEVICE_CLEAR) {
-        gpib.input_len = 0;
-        gpib.output_head = gpib.output_tail;
+        BUS.input_len = 0;
+        BUS.output_head = BUS.output_tail;
         app_init();
         return;
     }
 
     if (isr2 & (ISR2_ADDRESS_CHANGE | ISR2_REMOTE_CHANGE | ISR2_LOCKOUT_CHANGE)) {
         gpib.addressed = (hal_read(REG_ADDR_MODE) & ADDR_TALK_OR_LISTEN) != 0;
-        gpib.remote = (isr2 & ISR2_REMOTE) != 0;
-        gpib.lockout = (isr2 & ISR2_LOCKOUT) != 0;
+        BUS.remote = (isr2 & ISR2_REMOTE) != 0;
+        BUS.lockout = (isr2 & ISR2_LOCKOUT) != 0;
         gpib_redraw_indicators();
     }
 
     /* A serial poll withdraws the request in the chip. */
-    if (gpib.request_shown && !(hal_read(REG_SERIAL_POLL) & STATUS_SERVICE_REQUEST)) {
-        gpib.request_shown = 0;
-        gpib_redraw_indicators();
-    }
+    update_request_shown();
 
-    if (gpib.line_ready) {
-        run_line();
-        gpib.input_len = 0;
-        gpib.line_ready = 0;
-    }
+    if (BUS.line_ready)
+        run_line(PORT_BUS);
 
     /* Only an addressed talker may send, otherwise the byte would wait in the chip. */
-    if (gpib.data_out_ready && gpib.output_tail != gpib.output_head
+    if (gpib.data_out_ready && BUS.output_tail != BUS.output_head
         && (gpib.talk_only || (hal_read(REG_ADDR_MODE) & ADDR_TALKER))) {
         gpib.data_out_ready = 0;
-        hal_write(REG_DATA, gpib.output[gpib.output_tail]);
-        gpib.output_tail = (uint16_t)((gpib.output_tail + 1u) % OUTPUT_SIZE);
-        if (gpib.output_tail == gpib.output_head)
-            clear_read_status();
+        hal_write(REG_DATA, BUS.output[BUS.output_tail]);
+        BUS.output_tail = (uint16_t)((BUS.output_tail + 1u) % OUTPUT_SIZE);
+        if (BUS.output_tail == BUS.output_head)
+            clear_read_status(PORT_BUS);
     }
+}
+
+/* A program has opened or closed the serial port. The serial side starts afresh either way,
+ * and the screen now shows the state of the port in charge. */
+static void serial_opened(uint8_t open)
+{
+    gpib.serial_open = open;
+    reset_port(PORT_SERIAL);
+    gpib.request_shown = requesting(active_port());
+    gpib_redraw_indicators();
+}
+
+void gpib_poll(void)
+{
+    uint8_t open = hal_serial_connected() != 0;
+
+    if (open != gpib.serial_open)
+        serial_opened(open);
+    if (gpib.present && (!open || gpib.talk_only))
+        poll_bus();
+    ar488_poll();
+}
+
+/* ---- the serial port ----------------------------------------------------------------- */
+
+void gpib_serial_signal(gpib_serial_event event)
+{
+    switch (event) {
+    case GPIB_SERIAL_LISTEN:
+        if (SERIAL.remote)
+            return;
+        SERIAL.remote = 1;
+        break;
+    case GPIB_SERIAL_LOCAL:
+        if (!SERIAL.remote)
+            return;
+        SERIAL.remote = 0;
+        break;
+    case GPIB_SERIAL_LOCKOUT:
+        if (SERIAL.lockout)
+            return;
+        SERIAL.lockout = 1;
+        break;
+    case GPIB_SERIAL_REN_OFF:
+        if (!SERIAL.remote && !SERIAL.lockout)
+            return;
+        SERIAL.remote = SERIAL.lockout = 0;
+        break;
+    case GPIB_SERIAL_CLEAR:
+        /* As on the bus: the instrument starts again, and is local until addressed again.
+         * The GPIB board starts again too, which does not matter while it is ignored. */
+        app_init();
+        return;
+    }
+    gpib_redraw_indicators();
+}
+
+void gpib_serial_receive(uint8_t byte, uint8_t eoi)
+{
+    receive_byte(PORT_SERIAL, byte);
+    if (eoi)
+        SERIAL.line_ready = 1;
+    if (SERIAL.line_ready)
+        run_line(PORT_SERIAL);
+}
+
+int16_t gpib_serial_send(uint8_t *eoi)
+{
+    uint8_t byte;
+
+    if (SERIAL.output_tail == SERIAL.output_head)
+        return -1;
+    byte = SERIAL.output[SERIAL.output_tail];
+    SERIAL.output_tail = (uint16_t)((SERIAL.output_tail + 1u) % OUTPUT_SIZE);
+    if (SERIAL.output_tail == SERIAL.output_head)
+        clear_read_status(PORT_SERIAL);
+    /* The uPD7210 sends EOI with the EOS byte, comparing 7 bits. */
+    *eoi = ((byte ^ gpib.end_byte) & 0x7Fu) == 0;
+    return byte;
+}
+
+uint8_t gpib_serial_answer_pending(void)
+{
+    return SERIAL.key_wanted;
+}
+
+uint8_t gpib_serial_poll(void)
+{
+    uint8_t status = gpib.serial_status;
+
+    gpib.serial_status &= (uint8_t)~STATUS_SERVICE_REQUEST;
+    update_request_shown();
+    return status;
+}
+
+uint8_t gpib_serial_requesting(void)
+{
+    return (gpib.serial_status & STATUS_SERVICE_REQUEST) != 0;
+}
+
+uint8_t gpib_serial_address(void)
+{
+    return gpib.present ? gpib.address : GPIB_SERIAL_ANY_ADDRESS;
 }

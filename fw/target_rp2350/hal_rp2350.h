@@ -20,4 +20,11 @@ bool hal_eeprom_writable(void);
 bool hal_novram_writable(void);
 uint32_t hal_refused_writes(void);
 
+/*
+ * A debug message on the USB serial port, after "# " so that a program can tell it from the
+ * instrument's replies. On by default; the firmware switches it off at start, since the port
+ * carries the GPIB commands, and the GPIB command DG1 switches it on (hal_debug_output).
+ */
+void debug_printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
 #endif

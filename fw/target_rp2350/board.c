@@ -91,7 +91,7 @@ void board_start(void)
     /* Repeat the message: a USB terminal may only be opened later. */
     for (uint32_t i = 0; !gpio_get(PIN_RESET_IN); i++) {
         if (i % WAIT_MESSAGE_MS == 0)
-            printf("waiting for the instrument's reset line\n");
+            printf("# waiting for the instrument's reset line\n"); /* always, as nothing runs yet */
         sleep_ms(1);
     }
 #endif

@@ -1,17 +1,16 @@
 /* The instrument firmware on the RP2350 that replaces the 8085. */
-#include <stdio.h>
-
 #include "pico/stdlib.h"
 
 #include "../app.h"
+#include "../hal.h"
 #include "../keys.h"
 #include "board.h"
 
 int main(void)
 {
+    hal_debug_output(0); /* the serial port carries GPIB commands; DG1 switches it on */
     stdio_init_all();
     board_start();
-    printf("Marconi 2955 firmware\n");
 
     app_power_on();
     board_defer_reboots();

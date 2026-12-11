@@ -67,6 +67,8 @@ These can change a displayed value in the last digit.
 | Receiver sensitivity search | New, receiver test only. A target typed after `SINAD S/N` and ended with `dB` makes the firmware search for the generator level that gives that SINAD or S/N. See principles of operation. |
 | AF generator level in uV | New. The uV key (GPIB `UV`) is accepted for the AF level, and levels below 1 mV are shown in uV. |
 | Overload warning | One extra line under the large letters says which input is the likely cause. The letters and the tone are our own design. |
+| GPIB commands over USB | New, RP2350 board only. The USB serial port acts as an AR488 GPIB adapter with the instrument on its bus. See [gpib.md](gpib.md). |
+| `DGn` | New GPIB command: debug messages on the USB serial port off (0) or on (1). The original answers it with a syntax error. |
 | Firmware update over USB | New, RP2350 board only. Asked for over USB, or by holding HOLD DISPLAY while switching on. Before the processor waits in its boot loader, the RF generator goes to its lowest level, modulation and AF generator go off, and the screen says so. |
 
 ### Small display differences
