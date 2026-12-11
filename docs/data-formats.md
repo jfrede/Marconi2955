@@ -55,7 +55,8 @@ Increment kinds:
 
 | Byte | Bits | Contents |
 |---|---|---|
-| 35 | 6 | AC coupling |
+| 35 | 7 | LSB, together with bit 7 of byte 39. Not in the original. |
+| | 6 | AC coupling |
 | | 5 | Scope shown |
 | | 4 | Distortion on |
 | | 3-2 | Socket. RX/TX: 0 BNC, 1 N. DUPLEX: 1 two port, 2 one port. |
@@ -67,7 +68,8 @@ Increment kinds:
 | 38 | 7-6 | Group: 0 none, 1 modulation, 2 RF, 3 AF |
 | | 5-3 | Field: 0 none, 2 level, 4 frequency |
 | | 2 | Modulation off |
-| 39 | 6-5 | Mode: 0 TX, 1 RX, 2 audio test, 3 DUPLEX |
+| 39 | 7 | SSB test: USB, or LSB with bit 7 of byte 35. Not in the original. |
+| | 6-5 | Mode: 0 TX, 1 RX, 2 audio test, 3 DUPLEX |
 | | 4-3, 2-1 | Modulation kind: 1 AM, 2 FM, 3 PM |
 | 40 | 6 | Manual tuning |
 | | 5 | Sub-audible tone on |
@@ -80,6 +82,10 @@ The 64 bytes at `EC00`-`EC3F` are the working copy. The first 35 bytes are the s
 After that, the packed flags are spread out, one value per byte.
 
 The GPIB `SV` command prints this image.
+
+Byte `EC34` holds the sideband of an SSB test: 0 none, 1 USB, 2 LSB. In the original it is a
+reserved byte, set to 0 at power-on and never read. In the same way its `RECALL` never reads bit 7
+of slot bytes 35 and 39, so slots and images with a sideband are safe in an original.
 
 Our firmware takes the image for `RECALL 00` (and for `STORE FUNCTION` `RECALL` at power-on)
 only if it is plausible. Every byte with a fixed range is checked:

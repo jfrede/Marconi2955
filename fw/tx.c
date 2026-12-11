@@ -33,6 +33,7 @@
 #define OFFSET_VALUE_WIDTH 8
 #define BAND_ROW 3     /* the amateur band below the TX frequency, in the row of the entry cursor */
 #define BAND_WIDTH 4
+#define SIDEBAND_OFFSET 5 /* USB or LSB from VALUE_COL: three spaces after 0 %, one after 100 % */
 #define FILTER_LABEL_COL 21
 #define FILTER_VALUE_COL 28
 #define FILTER_VALUE_WIDTH 10
@@ -51,7 +52,6 @@
 /* Bar charts. */
 #define POWER_BAR_COL 4
 #define POWER_SCALE_COL 1
-#define AUDIO_RF_PARKED (-1200) /* the generator is kept low while the audio path is in use */
 #define AUDIO_FREQ_ROW 3u
 #define AUDIO_LEVEL_ROW 5u
 #define AUDIO_FREQ_LABEL_COL 7u
@@ -192,6 +192,7 @@ static struct {
     double power_mw;
     double mod_level, mod_peak_pos, mod_peak_neg;
     smoother mod_filter;
+    uint8_t mod_outdated; /* mod_level and the peaks are from before the demodulator changed */
     uint8_t new_readings;
 
     mod_kind mod;
@@ -205,9 +206,9 @@ static struct {
     char manual_text[ENTRY_SIZE + UNIT_SIZE];
     double measured_hz;
     uint8_t have_measurement;
+    uint8_t sideband;     /* SIDEBAND_*: with AM, the carrier is shown instead of the frequency counted */
 
     uint8_t scope_shown;
-    int16_t rf_level;
     uint8_t manual_recalled, recall_scope;
     uint8_t duplex_one_port;
     tx_group recall_group;
@@ -407,6 +408,7 @@ static void update_modulation(void)
     tx.mod_level = smooth(&tx.mod_filter, average * factor * scale);
     tx.mod_peak_pos = tx.peak_pos * factor * scale;
     tx.mod_peak_neg = tx.peak_neg * factor * scale;
+    tx.mod_outdated = 0;
 }
 
 static void update_power(void)
@@ -797,6 +799,29 @@ static void format_offset(char *out, double hz)
         put_text(put_fixed(out, round_scaled(hz, 0.000001), 0), "MHz");
 }
 
+/*
+ * Not in the original: in an SSB test the transmitter is modulated with the AF generator's tone,
+ * and what the counter sees is the carrier plus (USB) or minus (LSB) that tone. The frequency
+ * shown, and the offset from a typed frequency, are those of the carrier.
+ */
+static uint8_t shown_sideband(void)
+{
+    return tx.mod == MOD_AM ? tx.sideband : SIDEBAND_NONE;
+}
+
+static double carrier_hz(void)
+{
+    double tone_hz = tx.af_freq / 10.0;
+
+    if (tx.measured_hz < TUNE_MIN_HZ)
+        return tx.measured_hz; /* no transmitter there */
+    if (shown_sideband() == SIDEBAND_USB)
+        return tx.measured_hz - tone_hz;
+    if (shown_sideband() == SIDEBAND_LSB)
+        return tx.measured_hz + tone_hz;
+    return tx.measured_hz;
+}
+
 static void draw_offset(void)
 {
     char text[16];
@@ -811,7 +836,7 @@ static void draw_offset(void)
         print_field(OFFSET_VALUE_COL, OFFSET_ROW, "", OFFSET_VALUE_WIDTH);
         return;
     }
-    double offset = tx.measured_hz - tx.tuned_hz;
+    double offset = carrier_hz() - tx.tuned_hz;
     double magnitude = offset < 0.0 ? -offset : offset;
 
     *out++ = offset < 0.0 ? '-' : '+';
@@ -840,7 +865,7 @@ static void draw_rf_label(void)
 static void draw_frequency(void)
 {
     char text[20];
-    double band_hz = tx.manual ? tx.tuned_hz : (tx.have_measurement ? tx.measured_hz : 0.0);
+    double band_hz = tx.manual ? tx.tuned_hz : (tx.have_measurement ? carrier_hz() : 0.0);
     const char *band = band_hz > 0.0 && !rf_entry_active() ? ham_band_name((uint32_t)(band_hz / 10.0 + 0.5)) : 0;
 
     print_field(VALUE_COL, BAND_ROW, band ? band : "", BAND_WIDTH);
@@ -850,9 +875,9 @@ static void draw_frequency(void)
         print_field(VALUE_COL, 2, tx.manual_text, VALUE_WIDTH);
     } else if (tx.have_measurement) {
         if (rfcounter_resolution_hz() == 1)
-            format_rf(text, tx.measured_hz);
+            format_rf(text, carrier_hz());
         else
-            format_rf_tens(text, tx.measured_hz);
+            format_rf_tens(text, carrier_hz());
         print_field(VALUE_COL, 2, text, VALUE_WIDTH);
         readings_set(READING_RF_COUNTER, text);
     } else {
@@ -1065,6 +1090,28 @@ static void draw_all(void)
     draw_cursor();
 }
 
+/* The modulation reading; in the SSB test USB or LSB follows it on the screen, not over GPIB, in
+ * the same column whatever the number of digits, and at least one space after a longer reading.
+ * After a change of demodulator the place stays empty until the first reading in the new unit. */
+static void draw_mod_level(void)
+{
+    char text[20] = "";
+    char *end;
+
+    if (!tx.mod_outdated) {
+        format_mod_level(text);
+        readings_set(READING_MOD_LEVEL, text);
+    }
+    end = text + strlen(text);
+    if (shown_sideband() != SIDEBAND_NONE) {
+        do
+            *end++ = ' ';
+        while (end < text + SIDEBAND_OFFSET);
+        put_text(end, shown_sideband() == SIDEBAND_USB ? "USB" : "LSB");
+    }
+    print_field(VALUE_COL, 8, text, VALUE_WIDTH);
+}
+
 static void draw_readings(void)
 {
     char text[20];
@@ -1072,13 +1119,13 @@ static void draw_readings(void)
 
     print_field(VALUE_COL, 4, text, VALUE_WIDTH);
     readings_set(READING_POWER, text);
-    format_mod_level(text);
-    print_field(VALUE_COL, 8, text, VALUE_WIDTH);
-    readings_set(READING_MOD_LEVEL, text);
-    put_text(format_mod_value(text, tx.mod_peak_pos), mod_unit());
-    readings_set(READING_PEAK_POS, text);
-    put_text(format_mod_value(text, tx.mod_peak_neg), mod_unit());
-    readings_set(READING_PEAK_NEG, text);
+    draw_mod_level();
+    if (!tx.mod_outdated) {
+        put_text(format_mod_value(text, tx.mod_peak_pos), mod_unit());
+        readings_set(READING_PEAK_POS, text);
+        put_text(format_mod_value(text, tx.mod_peak_neg), mod_unit());
+        readings_set(READING_PEAK_NEG, text);
+    }
     if (tx.dist_on) {
         put_text(put_fixed(text, round_scaled(tx.dist_percent, 10.0), 1), "%");
         print_field(VALUE_COL, DIST_LABEL_ROW, text, DIST_VALUE_WIDTH);
@@ -1088,9 +1135,11 @@ static void draw_readings(void)
         return;
 
     bargraph_update(&power_bar, tx.power_mw, unit);
-    bargraph_update(&mod_bar, tx.mod_peak_pos, tx.mod == MOD_FM ? "kHz" : (tx.mod == MOD_AM ? "%  " : "RAD"));
-    bargraph_update_mirrored(&mod_neg_bar, &mod_bar, tx.mod_peak_neg);
-    draw_peak_values();
+    if (!tx.mod_outdated) {
+        bargraph_update(&mod_bar, tx.mod_peak_pos, tx.mod == MOD_FM ? "kHz" : (tx.mod == MOD_AM ? "%  " : "RAD"));
+        bargraph_update_mirrored(&mod_neg_bar, &mod_bar, tx.mod_peak_neg);
+        draw_peak_values();
+    }
     if (tx.dist_on)
         bargraph_update(&dist_bar, tx.dist_percent, "%  ");
 }
@@ -1118,6 +1167,7 @@ void tx_get_settings(instrument_settings *s)
     s->af_freq = tx.af_freq;
     s->af_level = tx.af_level;
     s->mod_kind = (uint8_t)tx.mod;
+    s->sideband = shown_sideband();
     s->input_select = tx.sel;
     s->filter = tx.filter;
     s->distortion = tx.dist_on;
@@ -1140,6 +1190,7 @@ void tx_set_settings(const instrument_settings *s)
     tx.af_freq = s->af_freq;
     tx.af_level = af_level_recalled(s->af_level);
     tx.mod = s->mod_kind >= MOD_AM && s->mod_kind <= MOD_PM ? (mod_kind)s->mod_kind : MOD_FM;
+    tx.sideband = tx.mod == MOD_AM && s->sideband <= SIDEBAND_LSB ? s->sideband : SIDEBAND_NONE;
     tx.sel = s->input_select & 1u;
     tx.filter = s->filter <= AF_FILTER_LOW_PASS_300 ? s->filter : AF_FILTER_BAND_PASS;
     tx.dist_on = s->distortion;
@@ -1189,6 +1240,7 @@ static const uint8_t tuner_setup[] = {0x4E, 0x52, 0x69};
 void tx_init(void)
 {
     tx.mod = MOD_FM;
+    tx.sideband = SIDEBAND_NONE;
     tx.sel = 1;
     tx.filter = AF_FILTER_BAND_PASS;
     tx.manual = 0;
@@ -1278,7 +1330,7 @@ void tx_resume(void)
     tx.recall_group = tx.group;
     tx.recall_field = tx.field;
     tx.recall_scope = tx.scope_shown;
-    tx_enter(tx.rf_level);
+    tx_enter();
 }
 
 void tx_draw_held_readings(void)
@@ -1287,7 +1339,7 @@ void tx_draw_held_readings(void)
     draw_af_counter();
 }
 
-void tx_enter(int16_t rf_level)
+void tx_enter(void)
 {
     tx.step = STEP_PEAK_POS;
     tx.switching_done = 0;
@@ -1305,7 +1357,6 @@ void tx_enter(int16_t rf_level)
     tx.entering_inc = 0;
     tx.cursor_shown = 0;
     tx.scope_shown = 0;
-    tx.rf_level = rf_level;
     tx.dist_passes = 0;
     tx.dist_volts_range = tx.dist_pending_volts = MOD_RANGE_TOP;
     tx.dist_notch_range = tx.dist_pending_notch = MOD_RANGE_TOP;
@@ -1313,7 +1364,7 @@ void tx_enter(int16_t rf_level)
 
     modulation_set_transmit(1);
     synth_set_transmit(1);
-    level_set_without_external(rf_level, tx.sel);
+    level_set_parked(tx.sel); /* whatever level the receiver test had */
     meter_prepare_transmit(1);
     meter_select_range(MOD_RANGE_TOP);
     meter_set_filter_extra(0x03u, 0x02u);
@@ -1597,6 +1648,8 @@ static void apply_scope_gain(void)
 
 static void select_mod(mod_kind mod)
 {
+    if (mod != tx.mod)
+        tx.mod_outdated = 1;
     tx.mod = mod;
     if (!tx.scope_shown)
         apply_scope_gain();
@@ -1613,6 +1666,21 @@ static void select_mod(mod_kind mod)
             if (col != BAR_PLUS_COL && col != BAR_MINUS_COL)
                 screen_put(col, row, ' ');
     draw_mod_bars();
+}
+
+/* Not in the original: AM pressed again from the front panel goes on to USB, LSB and back to AM.
+ * The demodulator stays AM throughout. */
+void tx_am_key_again(void)
+{
+    if (tx.mod != MOD_AM) {
+        tx.sideband = SIDEBAND_NONE;
+        select_mod(MOD_AM);
+    } else {
+        tx.sideband = tx.sideband == SIDEBAND_NONE ? SIDEBAND_USB
+                                                   : (tx.sideband == SIDEBAND_USB ? SIDEBAND_LSB : SIDEBAND_NONE);
+        draw_mod_level(); /* the demodulator stays, so no need to wait for the next reading */
+    }
+    refresh_af_screen();
 }
 
 uint8_t tx_key(uint8_t code)
@@ -1670,7 +1738,7 @@ uint8_t tx_key(uint8_t code)
         break;
     case KEY_SELECT:
         tx.sel = !tx.sel;
-        level_set_without_external(tx.rf_level, tx.sel);
+        level_set_parked(tx.sel);
         draw_external_attenuator();
         tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
         if (!tx.scope_shown) {
@@ -1757,12 +1825,15 @@ uint8_t tx_key(uint8_t code)
             finish_af_level_dbm();
         break;
     case KEY_FM:
+        tx.sideband = SIDEBAND_NONE;
         select_mod(MOD_FM);
         break;
     case KEY_AM_PERCENT:
+        tx.sideband = SIDEBAND_NONE;
         select_mod(MOD_AM);
         break;
     case KEY_PM:
+        tx.sideband = SIDEBAND_NONE;
         select_mod(MOD_PM);
         break;
     case KEY_AF_BAND_PASS:
@@ -1794,7 +1865,7 @@ void tx_audio_begin(void)
     entry_clear();
     modulation_set_transmit(1);
     synth_set_transmit(1);
-    level_set_without_external(AUDIO_RF_PARKED, 0);
+    level_set_parked(0);
     apply_af_level();
 }
 
@@ -2077,6 +2148,7 @@ void tx_duplex_begin(uint8_t mod_kind_value)
         tx.manual = 0;
     }
     tx.mod = duplex_kind(mod_kind_value);
+    tx.sideband = SIDEBAND_NONE;
     tx.dist_on = 0;
     tx.scope_shown = 0;
     tx.sel = 1;
@@ -2116,6 +2188,7 @@ void tx_selftest_demod(uint8_t kind)
     static const uint8_t filters[] = {0x02u, 0x00u, 0x01u};
 
     tx.mod = kinds[kind];
+    tx.sideband = SIDEBAND_NONE;
     tx.mod_filter.primed = 0;
     meter_set_filter_extra(0x03u, filters[kind]);
 }

@@ -14,6 +14,36 @@
 
 static char rx[RX_CHUNK];
 static int rx_length, rx_next;
+static uint16_t rx_session; /* the opening of the port the bytes in rx belong to */
+
+/* The host opens the port by setting DTR. These callbacks run in the USB task, in an interrupt on
+ * this core. */
+static volatile uint16_t openings; /* never 0 once the port has been opened */
+static bool dtr_set;
+
+/* The host has set up the device, after plugging in or a bus reset: the port starts closed. */
+void tud_mount_cb(void)
+{
+    dtr_set = false;
+}
+
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
+{
+    (void)itf;
+    (void)rts;
+    if (dtr && !dtr_set) {
+        openings = openings == UINT16_MAX ? 1u : (uint16_t)(openings + 1u);
+        /* Neither what the last program sent nor answers it did not fetch are for this one. */
+        tud_cdc_read_flush();
+        tud_cdc_write_clear();
+    }
+    dtr_set = dtr;
+}
+
+uint16_t hal_serial_session(void)
+{
+    return stdio_usb_connected() ? openings : 0u;
+}
 
 /* While the port is closed, nothing is read, and what came in is dropped (see ar488_poll). */
 int16_t hal_serial_read(void)
@@ -28,13 +58,16 @@ int16_t hal_serial_read(void)
         rx_next = rx_length = 0;
         return -1;
     }
+    if (rx_session != openings)
+        rx_next = rx_length = 0;
     if (rx_next == rx_length) {
+        rx_session = openings;
         int count = stdio_get_until(rx, sizeof rx, get_absolute_time()); /* does not wait */
 
-        if (count <= 0)
+        rx_next = rx_length = 0;
+        if (count <= 0 || rx_session != openings)
             return -1;
         rx_length = count;
-        rx_next = 0;
     }
     return (uint8_t)rx[rx_next++];
 }
@@ -53,9 +86,4 @@ uint16_t hal_serial_write(const uint8_t *data, uint16_t length)
     if (length)
         stdio_put_string((const char *)data, length, false, false);
     return length;
-}
-
-uint8_t hal_serial_connected(void)
-{
-    return stdio_usb_connected();
 }

@@ -15,12 +15,14 @@
 #include "../hal.h"
 #include "../keys.h"
 #include "../level.h"
+#include "../level_table.h"
 #include "../meter.h"
 #include "../readings.h"
 #include "../regs.h"
 #include "../sensitivity.h"
 #include "../settings.h"
 #include "../synth.h"
+#include "../params.h"
 #include "../tx.h"
 
 #define LINE_SIZE 64
@@ -30,32 +32,132 @@ static int failures;
 
 uint8_t hal_read(uint16_t addr) { return m.cpu.read(&m, addr); }
 static int log_synth;
+/* Synthesizer writes collected while capture_synth is set. */
+static char synth_writes[2048];
+static size_t synth_writes_len;
+static int capture_synth;
+/* With LEVEL_TRACE set, script mode prints what the level setting writes and waits, one per line,
+ * to compare with the original's trace. */
+static int level_trace;
+static int last_aux = -1;
+static void trace_level_write(uint16_t addr, uint8_t value)
+{
+    if (addr == REG_ATTEN || addr == REG_LEVEL_DAC_LOW || addr == REG_LEVEL_DAC_HIGH) {
+        printf("%04X=%02X\n", addr, value);
+    } else if (addr == REG_SYNTH_DATA && (value >> 7) != last_aux) {
+        last_aux = value >> 7;
+        printf("E001.7=%d\n", last_aux);
+    }
+}
+/* Attenuator changes collected while capture_level is set: pads and socket (REG_ATTEN bits 7-4),
+ * the 10 dB pad, DAC writes and waits. */
+static char level_steps[512];
+static size_t level_steps_len;
+static int capture_level;
+static uint8_t captured_atten, captured_aux;
+static void add_level_step(const char *text)
+{
+    if (level_steps_len + strlen(text) + 2 < sizeof level_steps)
+        level_steps_len += (size_t)snprintf(level_steps + level_steps_len, sizeof level_steps - level_steps_len,
+                                            "%s%s", level_steps_len ? " " : "", text);
+}
+static void capture_level_write(uint16_t addr, uint8_t value)
+{
+    char text[16];
+
+    if (addr == REG_ATTEN && (value & 0xF0u) != captured_atten) {
+        captured_atten = value & 0xF0u;
+        snprintf(text, sizeof text, "E017=%02X", captured_atten);
+        add_level_step(text);
+    } else if (addr == REG_SYNTH_DATA && (value >> 7) != captured_aux) {
+        captured_aux = value >> 7;
+        add_level_step(captured_aux ? "10dB-out" : "10dB-in");
+    } else if (addr == REG_LEVEL_DAC_HIGH) {
+        add_level_step("DAC");
+    }
+}
+/* The generator's level at each socket after every write, while watch_peaks is set: 0.1 dB below
+ * the top of the DAC, without the socket pads. Needs calibration data of zero. */
+#define SOCKET_OFF (-10000)
+static int watch_peaks;
+static int socket_peak[2];
+static int socket_level(int bnc)
+{
+    uint8_t atten = m.io[REG_ATTEN - IO_BASE], dac = m.io[REG_LEVEL_DAC_HIGH - IO_BASE];
+    int fine = 0;
+
+    if (((atten >> 4) & 1) != bnc)
+        return SOCKET_OFF;
+    while (fine < (int)LEVEL_TABLE_SIZE - 1 && level_table[fine] > dac)
+        fine++;
+    return -(fine + (atten & 0x80 ? 400 : 0) + (atten & 0x40 ? 400 : 0) + (atten & 0x20 ? 200 : 0)
+             + (m.io[REG_SYNTH_DATA - IO_BASE] & 0x80 ? 0 : 100));
+}
+static void note_peaks(void)
+{
+    for (int bnc = 0; bnc < 2; bnc++)
+        if (socket_level(bnc) > socket_peak[bnc])
+            socket_peak[bnc] = socket_level(bnc);
+}
 void hal_poke(uint16_t addr, uint8_t value)
 {
+    if (level_trace)
+        trace_level_write(addr, value);
+    if (capture_level)
+        capture_level_write(addr, value);
     if (log_synth && (addr == REG_SYNTH_BAND || addr == REG_SYNTH_DATA))
         printf("%04X=%02X ", addr, value);
+    if (capture_synth && (addr == REG_SYNTH_BAND || addr == REG_SYNTH_DATA) && synth_writes_len + 9 < sizeof synth_writes)
+        synth_writes_len += (size_t)snprintf(synth_writes + synth_writes_len, sizeof synth_writes - synth_writes_len,
+                                             "%04X=%02X ", addr, value);
     m.cpu.write(&m, addr, value);
+    if (watch_peaks)
+        note_peaks();
 }
 void hal_screen_wait(void) {}
-void hal_delay_ms(uint16_t ms) { (void)ms; }
-void hal_delay_us(uint16_t us) { (void)us; }
+void hal_delay_ms(uint16_t ms)
+{
+    char text[16];
+
+    if (level_trace)
+        printf("wait %u ms\n", ms);
+    snprintf(text, sizeof text, "%ums", ms);
+    if (capture_level)
+        add_level_step(text);
+}
+void hal_delay_us(uint16_t us)
+{
+    char text[16];
+
+    if (level_trace)
+        printf("wait %u us\n", us);
+    snprintf(text, sizeof text, "%uus", us);
+    if (capture_level)
+        add_level_step(text);
+}
 uint32_t hal_millis(void) { return (uint32_t)(m.cpu.cycles / 5000u); }
 
 /* The serial port: what the host sends waits in serial_in, what the instrument sends collects in
  * serial_out. */
 #define SERIAL_SIZE 4096
 static struct {
-    uint8_t connected;
+    uint16_t session, openings;
     char in[SERIAL_SIZE];
     size_t in_len, in_pos;
     char out[SERIAL_SIZE];
     size_t out_len;
     uint16_t room; /* bytes the host takes per call; 0 for no limit */
+    const char *stream; /* sent over and over without a pause, 0.1 ms per byte */
+    size_t streamed, stream_limit;
 } serial;
 static uint8_t debug_output_on;
 
 int16_t hal_serial_read(void)
 {
+    if (serial.stream && serial.streamed < serial.stream_limit) {
+        m.cpu.cycles += 500;
+        return (uint8_t)serial.stream[serial.streamed++ % strlen(serial.stream)];
+    }
     return serial.in_pos < serial.in_len ? (uint8_t)serial.in[serial.in_pos++] : -1;
 }
 
@@ -71,7 +173,14 @@ uint16_t hal_serial_write(const uint8_t *data, uint16_t length)
     return length;
 }
 
-uint8_t hal_serial_connected(void) { return serial.connected; }
+uint16_t hal_serial_session(void) { return serial.session; }
+/* As the RP2350 board does, what the last program sent is dropped when the next one opens the port. */
+static void serial_open(void)
+{
+    serial.session = ++serial.openings;
+    serial.in_len = serial.in_pos = 0;
+}
+static void serial_close(void) { serial.session = 0; }
 void hal_debug_output(uint8_t on) { debug_output_on = on; }
 
 /* No boot loader here: note the call and what the instrument showed at that moment. */
@@ -454,6 +563,491 @@ static void test_band_and_s_steps(void)
     poll_all();
     check_row(2, "10.12500MHz", "TX FREQ down twice");
     PRESS(KEY_RX);
+    app_init();
+    poll_all();
+}
+
+static void gpib_send_line(const char *text);
+
+static bool screen_has(const char *text)
+{
+    for (int row = 0; row < SCREEN_ROWS; row++)
+        if (row_has(row, text))
+            return true;
+    return false;
+}
+
+#define CAPTURE_SYNTH(...)                                                                         \
+    do {                                                                                           \
+        synth_writes_len = 0;                                                                      \
+        synth_writes[0] = 0;                                                                       \
+        capture_synth = 1;                                                                         \
+        __VA_ARGS__;                                                                               \
+        capture_synth = 0;                                                                         \
+    } while (0)
+
+/* Checks that the synthesizer was last loaded with freq (10 Hz units): the writes captured end
+ * with what loading that frequency writes. Leaves the synthesizer at freq. */
+static void check_generator(int32_t freq, const char *what)
+{
+    char got[sizeof synth_writes];
+
+    snprintf(got, sizeof got, "%s", synth_writes);
+    CAPTURE_SYNTH(synth_set_frequency(freq));
+    size_t got_len = strlen(got);
+    if (!synth_writes_len || got_len < synth_writes_len || strcmp(got + got_len - synth_writes_len, synth_writes)) {
+        printf("FAIL: %s: the generator was not loaded with %ld0 Hz\n", what, (long)freq);
+        failures++;
+    }
+}
+
+static int worst_peak, level_moves;
+static char worst_action[24];
+static void press_watched(const char *action, uint8_t code, int8_t knob)
+{
+    int before[2];
+
+    for (int bnc = 0; bnc < 2; bnc++)
+        before[bnc] = socket_peak[bnc] = socket_level(bnc);
+    watch_peaks = 1;
+    if (knob)
+        app_knob(knob);
+    else if (code)
+        app_key(code);
+    else
+        app_init(); /* a device clear */
+    watch_peaks = 0;
+    for (int bnc = 0; bnc < 2; bnc++) {
+        int after = socket_level(bnc);
+        int over = socket_peak[bnc] - (after > before[bnc] ? after : before[bnc]);
+
+        level_moves += after != before[bnc];
+        if (over > worst_peak) {
+            worst_peak = over;
+            snprintf(worst_action, sizeof worst_action, "%s", action);
+        }
+    }
+}
+
+/* Whatever changes the level, no socket may get more on the way than the higher of the levels
+ * before and after. */
+static void test_no_level_peaks(void)
+{
+    static const uint8_t digits[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
+    uint8_t calibration[0x17];
+    uint32_t random = 2955;
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration);
+    app_init();
+    worst_peak = level_moves = 0;
+    for (int i = 0; i < 20000; i++) {
+        random = random * 1103515245u + 12345u;
+        int kind = (int)(random >> 16) % 14, level = (int)(random >> 8) % 1400;
+
+        PRESS(KEY_RF_GEN, KEY_LEVEL);
+        switch (kind) {
+        case 0: case 1: case 2:
+            PRESS(KEY_MINUS, digits[level / 1000], digits[level / 100 % 10], digits[level / 10 % 10],
+                  KEY_POINT, digits[level % 10]);
+            press_watched("typed level", KEY_DBM, 0);
+            for (int n = 0; n < 8; n++)
+                PRESS(KEY_DELETE); /* a level out of range stays on the screen */
+            break;
+        case 3: case 4: press_watched("knob up", 0, 1); break;
+        case 5: case 6: press_watched("knob down", 0, -1); break;
+        case 7: press_watched("S step up", KEY_LEVEL_UP, 0); break;
+        case 8: press_watched("S step down", KEY_LEVEL_DOWN, 0); break;
+        case 9: press_watched("SELECT", KEY_SELECT, 0); break;
+        case 13: press_watched("device clear", 0, 0); break;
+        default:
+            press_watched("other mode", kind == 10 ? KEY_TX : (kind == 11 ? KEY_AF_GEN : KEY_DUPLEX), 0);
+            if (level & 1)
+                press_watched("SELECT in other mode", KEY_SELECT, 0);
+            press_watched("back to RX", KEY_RX, 0);
+            break;
+        }
+    }
+    if (worst_peak || level_moves < 10000) {
+        printf("FAIL: level peak of %d.%d dB, %s, %d level changes\n", worst_peak / 10, worst_peak % 10,
+               worst_action, level_moves);
+        failures++;
+    }
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+}
+
+#define CAPTURE_LEVEL(...)                                                                         \
+    do {                                                                                           \
+        level_steps_len = 0;                                                                       \
+        level_steps[0] = 0;                                                                        \
+        captured_atten = m.io[REG_ATTEN - IO_BASE] & 0xF0u;                                        \
+        captured_aux = m.io[REG_SYNTH_DATA - IO_BASE] >> 7;                                        \
+        capture_level = 1;                                                                         \
+        __VA_ARGS__;                                                                               \
+        capture_level = 0;                                                                         \
+    } while (0)
+
+static void check_level_steps(const char *expected, const char *what)
+{
+    check_text(level_steps, expected, what);
+}
+
+/* The attenuator switches with the waits of the original, but always lowers the level before it
+ * moves the socket switch and raises the level after that. The pads are 40, 40 and 20 dB in
+ * REG_ATTEN bits 7-5 and 10 dB on the synthesizer register; bit 4 is the socket switch. */
+static void test_attenuator_order(void)
+{
+    uint8_t calibration[0x17];
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration); /* no offsets or trims: the table index is the position */
+    m.key_row = m.key_col = -1;
+    m.eeprom[PARAM_POWER_ON_RECALL & 0x7FFu] = 0;
+    CAPTURE_LEVEL(app_power_on());
+    check_level_steps("DAC 10dB-in 1400us E017=00 20ms E017=E0 1400us E017=C0 1400us 10dB-out 1400us DAC 35ms",
+                      "power-on: DAC at zero, pads out, all in, then -100 dBm");
+
+    /* A device clear goes straight there: the pads do not all go out. */
+    PRESS(KEY_SELECT, KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_3, KEY_0, KEY_DBM);
+    CAPTURE_LEVEL(app_init());
+    check_level_steps("E017=B0 1400us E017=F0 1400us DAC E017=E0 1400us E017=C0 1400us 10dB-out 1400us 35ms",
+                      "device clear from -30 dBm on the BNC socket");
+    PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_9, KEY_9, KEY_DBM);
+    app_init();
+    check_value(m.io[REG_ATTEN - IO_BASE] & 0xF0u, 0xC0, "device clear from -99 dBm: no hysteresis");
+
+    /* A typed value lowers the level first: pads in and the DAC down, then pads out. */
+    PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_5, KEY_9);
+    CAPTURE_LEVEL(PRESS(KEY_DBM));
+    check_level_steps("E017=E0 1400us 10dB-in 1400us DAC E017=60 1400us E017=20 1400us 35ms",
+                      "typed -59 dBm: lower first");
+
+    /* Hysteresis: from 30 dB, the knob keeps the step up to 40.9 dB. */
+    for (int i = 0; i < 10; i++)
+        app_knob(-1);
+    CAPTURE_LEVEL(app_knob(-1));
+    check_level_steps("DAC", "knob to -60.1 dBm: same step, only the DAC");
+    for (int i = 0; i < 8; i++)
+        app_knob(-1);
+    /* Stepped down: lower first too, where the original raises first. */
+    CAPTURE_LEVEL(app_knob(-1));
+    check_level_steps("E017=60 1400us E017=40 1400us 10dB-out 1400us DAC 35ms",
+                      "knob down to -61 dBm: lower first");
+    CAPTURE_LEVEL(app_knob(1));
+    check_level_steps("DAC", "knob up to -60.9 dBm: the new step stays");
+
+    /* A typed value has no hysteresis. */
+    PRESS(KEY_MINUS, KEY_5, KEY_9, KEY_POINT, KEY_5, KEY_DBM, KEY_MINUS, KEY_6, KEY_0, KEY_POINT, KEY_5);
+    CAPTURE_LEVEL(PRESS(KEY_DBM));
+    check_level_steps("E017=60 1400us E017=40 1400us 10dB-out 1400us DAC 35ms", "typed -60.5 dBm: the next step");
+
+    /* Lower, then the socket, then raise: never above -45.5 dBm on either socket. */
+    PRESS(KEY_MINUS, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_DBM);
+    CAPTURE_LEVEL(PRESS(KEY_SELECT));
+    check_level_steps("E017=60 1400us DAC E017=70 1400us E017=50 1400us 35ms", "BNC socket: lower first");
+
+    /* The transmitter test parks the generator at 100 dB whatever the receiver test had; the
+     * socket switch alone changes with SELECT. */
+    CAPTURE_LEVEL(PRESS(KEY_TX));
+    check_level_steps("E017=D0 1400us E017=F0 1400us DAC 35ms", "TX: 100 dB, lower first");
+    CAPTURE_LEVEL(PRESS(KEY_SELECT));
+    check_level_steps("DAC E017=E0 1400us", "TX SELECT: only the socket, and the DAC as before");
+    PRESS(KEY_SELECT);
+    CAPTURE_LEVEL(PRESS(KEY_RX));
+    check_level_steps("DAC E017=70 1400us E017=50 1400us 35ms", "back to RX: lower first");
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+}
+
+static uint16_t level_dac(void)
+{
+    return (uint16_t)((m.io[REG_LEVEL_DAC_HIGH - IO_BASE] << 8) | (m.io[REG_LEVEL_DAC_LOW - IO_BASE] & 0xC0u));
+}
+
+static void check_level_registers(uint8_t atten, uint8_t pad_10db_out, uint16_t dac, const char *what)
+{
+    char name[96];
+
+    snprintf(name, sizeof name, "%s: E017", what);
+    check_value(m.io[REG_ATTEN - IO_BASE], atten, name);
+    snprintf(name, sizeof name, "%s: 10 dB pad", what);
+    check_value(m.io[REG_SYNTH_DATA - IO_BASE] >> 7, pad_10db_out, name);
+    snprintf(name, sizeof name, "%s: DAC", what);
+    check_value(level_dac(), dac, name);
+}
+
+/* The register menu, the calibration data menu and PO write the level registers past level.c.
+ * The next level set must still be the one shown. */
+static void test_level_after_direct_writes(void)
+{
+    uint8_t atten, pad_10db_out;
+    uint16_t dac;
+
+    app_init();
+    poll_all();
+    m.eeprom[0x6BB] = 0; /* PO allowed */
+    PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_1, KEY_0, KEY_0, KEY_DBM);
+    atten = m.io[REG_ATTEN - IO_BASE];
+    pad_10db_out = m.io[REG_SYNTH_DATA - IO_BASE] >> 7;
+    dac = level_dac();
+
+    machine_gpib_set_remote(&m, true);
+    gpib_send_line("PO57367,11"); /* E017: all three pads out */
+    gpib_send_line("PO57371,238"); /* E01B */
+    machine_gpib_set_remote(&m, false);
+    poll_all();
+    check_level_registers(0x0B, pad_10db_out, (uint16_t)(0xEE00u | (dac & 0xC0u)), "PO reaches the registers");
+    PRESS(KEY_MINUS, KEY_1, KEY_0, KEY_0, KEY_DBM);
+    check_level_registers(atten, pad_10db_out, dac, "-100 dBm typed again after PO");
+
+    hal_write(REG_ATTEN, 0x1B);
+    hal_write(REG_SYNTH_DATA, 0xF0);
+    hal_write(REG_LEVEL_DAC_HIGH, 0xFF);
+    app_restore_screen();
+    check_level_registers(atten, pad_10db_out, dac, "receiver test after the register menu");
+
+    PRESS(KEY_AF_GEN);
+    atten = m.io[REG_ATTEN - IO_BASE];
+    pad_10db_out = m.io[REG_SYNTH_DATA - IO_BASE] >> 7;
+    dac = level_dac();
+    hal_write(REG_ATTEN, 0x0B);
+    hal_write(REG_LEVEL_DAC_HIGH, 0xFF);
+    app_restore_screen();
+    check_level_registers(atten, pad_10db_out, dac, "audio test after the register menu");
+
+    hal_write(REG_ATTEN, 0x0B);
+    hal_write(REG_SYNTH_DATA, 0xF0);
+    hal_write(REG_LEVEL_DAC_HIGH, 0xFF);
+    level_set_lowest();
+    check_value(m.io[REG_ATTEN - IO_BASE] & 0xE0, 0xE0, "lowest level after the register menu: pads");
+    check_value(m.io[REG_SYNTH_DATA - IO_BASE] & 0x80, 0, "lowest level after the register menu: 10 dB pad");
+    PRESS(KEY_RX);
+    app_init();
+    poll_all();
+}
+
+/* Not in the original: AM pressed again from the front panel gives USB, then LSB, then AM. In the
+ * receiver test the generator sits 1 kHz off the frequency shown, in the transmitter test the
+ * carrier is shown. */
+static void test_ssb(void)
+{
+    instrument_settings settings, back;
+    uint8_t image[SETTINGS_IMAGE_SIZE];
+    const uint16_t slot5 = 4u * 45u; /* EEPROM offset of slot 5 */
+
+    app_init();
+    poll_all();
+    m.eeprom[0x6BB] = 0; /* storing allowed */
+    PRESS(KEY_RF_GEN, KEY_FREQ, KEY_1, KEY_4, KEY_POINT, KEY_1, KEY_8, KEY_MHZ);
+    check_modulation_after(7, 5, 0x80, 0xB, 3, "AM key: 1 kHz, 50 %");
+    check_value(screen_has("USB"), 0, "no sideband with AM");
+
+    CAPTURE_SYNTH(check_modulation_after(7, 5, 0x00, 0xB, 3, "AM again: USB, AM at 0 % and on"));
+    check_generator(1418100, "USB: generator 1 kHz above");
+    check_text(readings_get(READING_GEN_FREQ), "14.18000MHz", "USB: the receiver's frequency shown");
+    check_text(readings_get(READING_MOD_SET_LEVEL), "0%", "USB: AM at 0 % over GPIB");
+    check_row(8, "|    LEVEL: USB ", "USB in place of the AM depth");
+
+    CAPTURE_SYNTH(PRESS(KEY_AM_PERCENT));
+    check_generator(1417900, "LSB: generator 1 kHz below");
+    check_value(row_has(3, "LSB"), 0, "nothing below the frequency");
+    check_row(8, "LEVEL: LSB ", "LSB in place of the AM depth");
+    CAPTURE_SYNTH(app_knob(1));
+    check_generator(1417905, "LSB: the knob moves the frequency shown");
+    check_text(readings_get(READING_GEN_FREQ), "14.18005MHz", "LSB: knob step");
+    CAPTURE_SYNTH(PRESS(KEY_1, KEY_4, KEY_POINT, KEY_2, KEY_MHZ));
+    check_generator(1419900, "LSB: a typed frequency is the receiver's");
+    PRESS(KEY_1, KEY_4);
+    PRESS(KEY_DELETE, KEY_DELETE);
+
+    /* Stored in bit 7 of slot bytes 39 and 35, which the original never reads. */
+    PRESS(KEY_STORE, KEY_0, KEY_5);
+    check_value(m.eeprom[slot5 + 39u] & 0x80u, 0x80, "slot: SSB bit");
+    check_value(m.eeprom[slot5 + 35u] & 0x80u, 0x80, "slot: LSB bit");
+    check_value((m.eeprom[slot5 + 39u] >> 5) & 3u, 1, "slot: still RX for the original");
+    CAPTURE_SYNTH(PRESS(KEY_FM));
+    check_generator(1420000, "FM ends the SSB test");
+    check_value(screen_has("LSB"), 0, "no sideband with FM");
+    CAPTURE_SYNTH(PRESS(KEY_RECALL, KEY_0, KEY_5));
+    check_generator(1419900, "RECALL of an LSB slot");
+    check_row(8, "LEVEL: LSB ", "LSB after RECALL");
+    check_text(readings_get(READING_MOD_SET_LEVEL), "0%", "AM at 0 % after RECALL");
+
+    /* The settings image keeps it in EC34, a byte the original never reads. */
+    app_get_settings(&settings);
+    settings_to_image(&settings, image);
+    check_value(image[0x34], SIDEBAND_LSB, "image: sideband in EC34");
+    check_value(image[0x31], 1, "image: mode");
+    check_value(settings_image_plausible(image), 1, "image with a sideband is plausible");
+    settings_from_image(image, &back);
+    check_value(back.sideband, SIDEBAND_LSB, "image: sideband back");
+    image[0x34] = 3;
+    check_value(settings_image_plausible(image), 0, "image: sideband 3 is not plausible");
+
+    /* The receiver test finds it again after the audio test, DUPLEX and the transmitter test. */
+    static const uint8_t elsewhere[] = {KEY_AF_GEN, KEY_DUPLEX, KEY_TX};
+    for (size_t i = 0; i < sizeof elsewhere; i++) {
+        PRESS(elsewhere[i]);
+        poll_all();
+        if (elsewhere[i] == KEY_DUPLEX)
+            check_value(screen_has("LSB"), 0, "no sideband in DUPLEX");
+        CAPTURE_SYNTH(PRESS(KEY_RX));
+        check_generator(1419900, "LSB again after another mode");
+        check_row(8, "LSB", "LSB shown again after another mode");
+    }
+
+    /* Any other modulation ends it: here the knob on the AM depth. */
+    PRESS(KEY_SET_MOD, KEY_LEVEL);
+    CAPTURE_SYNTH(app_knob(1));
+    check_generator(1420000, "AM depth changed: generator back on the frequency shown");
+    check_value(screen_has("LSB"), 0, "no sideband at 1 % AM");
+    check_row(8, ": 1%", "AM depth shown again");
+
+    /* The first press always sets the standard AM, whatever AM there was. */
+    PRESS(KEY_SET_MOD, KEY_LEVEL, KEY_8, KEY_0, KEY_AM_PERCENT, KEY_RF_GEN);
+    check_text(readings_get(READING_MOD_SET_LEVEL), "80%", "80 % AM typed");
+    PRESS(KEY_AM_PERCENT);
+    check_text(readings_get(READING_MOD_SET_LEVEL), "50%", "AM after 80 % AM: 50 %");
+    check_value(screen_has("USB"), 0, "AM after 80 % AM: no sideband");
+    PRESS(KEY_MOD_ON_OFF, KEY_AM_PERCENT);
+    check_value(app_mod_off(), 0, "AM after MOD OFF: modulation on");
+    check_value(screen_has("USB"), 0, "AM after MOD OFF: no sideband");
+    PRESS(KEY_SET_MOD, KEY_FREQ, KEY_2, KEY_KHZ, KEY_RF_GEN, KEY_AM_PERCENT);
+    check_value(screen_has("USB"), 0, "AM after AM with 2 kHz: no sideband");
+    PRESS(KEY_AM_PERCENT);
+    check_row(8, "LEVEL: USB ", "AM after the standard AM: USB");
+    PRESS(KEY_AM_PERCENT, KEY_AM_PERCENT);
+    check_value(screen_has("SB"), 0, "AM again after LSB");
+
+    /* At the ends of the range only the sideband with the generator inside it is there. */
+    PRESS(KEY_FREQ, KEY_1, KEY_0, KEY_0, KEY_0, KEY_MHZ);
+    check_text(readings_get(READING_GEN_FREQ), "1000.0000MHz", "1000 MHz");
+    CAPTURE_SYNTH(PRESS(KEY_AM_PERCENT));
+    check_row(8, "LEVEL: LSB ", "1000 MHz: AM again goes to LSB");
+    check_generator(99999900, "1000 MHz LSB");
+    PRESS(KEY_AM_PERCENT);
+    check_value(screen_has("SB"), 0, "1000 MHz: AM after LSB");
+    PRESS(KEY_POINT, KEY_4, KEY_MHZ, KEY_AM_PERCENT);
+    check_row(8, "LEVEL: USB ", "0.4 MHz: USB");
+    PRESS(KEY_AM_PERCENT);
+    check_value(screen_has("SB"), 0, "0.4 MHz: AM after USB");
+    PRESS(KEY_9, KEY_9, KEY_9, KEY_POINT, KEY_9, KEY_9, KEY_8, KEY_MHZ, KEY_AM_PERCENT);
+    for (int i = 0; i < 100; i++)
+        app_knob(1);
+    CAPTURE_SYNTH(app_knob(1));
+    check_text(readings_get(READING_GEN_FREQ), "999.99900MHz", "USB: the knob stops 1 kHz below the end");
+    check_generator(100000000, "USB: the generator at the end of its range");
+    PRESS(KEY_1, KEY_0, KEY_0, KEY_0, KEY_MHZ);
+    check_text(readings_get(READING_GEN_FREQ), "999.99900MHz", "USB: 1000 MHz is out of range");
+    PRESS(KEY_DELETE, KEY_DELETE, KEY_DELETE, KEY_DELETE);
+    app_get_settings(&settings);
+    settings.rf_hz = 1000000000u;
+    app_set_settings(&settings);
+    check_value(screen_has("USB"), 0, "RECALL of a sideband that does not fit: AM at 0 %");
+    PRESS(KEY_AM_PERCENT, KEY_FREQ, KEY_1, KEY_4, KEY_POINT, KEY_2, KEY_MHZ);
+
+    /* Over GPIB the key always sets AM. */
+    PRESS(KEY_RF_GEN, KEY_AM_PERCENT);
+    machine_gpib_set_remote(&m, true);
+    gpib_send_line("AM");
+    check_text(readings_get(READING_MOD_SET_LEVEL), "50%", "GPIB AM after AM: still AM");
+    check_value(screen_has("USB"), 0, "GPIB AM: no sideband");
+    machine_gpib_set_remote(&m, false);
+
+    /* Transmitter test: a carrier at 145.500 MHz with a 1 kHz tone counts 145.501 MHz in USB. */
+    app_init();
+    poll_all();
+    machine_set_rf_input(&m, 145501000u, 1000.0, false);
+    PRESS(KEY_TX);
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    check_row(2, "145.501000MHz", "TX: frequency counted");
+    PRESS(KEY_AM_PERCENT);
+    check_value(tx_mod_kind(), 1, "TX: AM key selects AM");
+    check_value(screen_has("USB"), 0, "TX: AM, no sideband yet");
+    PRESS(KEY_AM_PERCENT);
+    for (int i = 0; i < 300; i++)
+        poll_all();
+    check_row(2, "145.500000MHz", "TX USB: the carrier");
+    check_row(8, "|    LEVEL: 0%   USB", "TX USB three spaces after the AM reading");
+    check_value(row_has(3, "USB"), 0, "TX: nothing below the frequency");
+    static const struct {
+        uint8_t adc;
+        const char *row;
+    } depths[] = {{20, "|    LEVEL: 10%  USB"}, {250, "|    LEVEL: 125% USB"}, {0, "|    LEVEL: 0%   USB"}};
+    for (size_t i = 0; i < sizeof depths / sizeof depths[0]; i++) {
+        m.adc[0] = m.adc[1] = depths[i].adc;
+        for (int j = 0; j < 3000; j++)
+            poll_all();
+        check_row(8, depths[i].row, "TX USB in the same column for any AM reading");
+    }
+    PRESS(KEY_AM_PERCENT);
+    for (int i = 0; i < 300; i++)
+        poll_all();
+    check_row(2, "145.502000MHz", "TX LSB: the carrier");
+    check_row(8, "LEVEL: 0%   LSB", "TX LSB after the AM reading");
+    PRESS(KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_MHZ);
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    check_row(3, "+2.00kHz", "TX LSB: offset of the carrier from the typed frequency");
+    app_get_settings(&settings);
+    check_value(settings.sideband, SIDEBAND_LSB, "TX: sideband in the settings");
+
+    /* Without a transmitter the counter reads next to nothing: shown as it is. */
+    PRESS(KEY_TX);
+    for (uint8_t i = 0; i < 2; i++) { /* LSB, then USB */
+        static const uint32_t no_transmitter[] = {0u, 300u};
+
+        for (size_t j = 0; j < 2; j++) {
+            char expected[24];
+
+            m.rf_model = false;
+            machine_set_rf(&m, no_transmitter[j], true);
+            for (int k = 0; k < 3000; k++)
+                poll_all();
+            snprintf(expected, sizeof expected, "TX FREQ : %luHz", (unsigned long)no_transmitter[j]);
+            check_row(2, expected, i ? "TX USB without a transmitter" : "TX LSB without a transmitter");
+        }
+        if (!i)
+            PRESS(KEY_AM_PERCENT, KEY_AM_PERCENT);
+    }
+    PRESS(KEY_AM_PERCENT); /* LSB again */
+    machine_set_rf_input(&m, 145501000u, 1000.0, false);
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    check_row(2, "145.502000MHz", "TX LSB: the carrier again");
+
+    /* The audio test has no sideband to store. */
+    PRESS(KEY_RX, KEY_AF_GEN);
+    app_get_settings(&settings);
+    check_value(settings.audio, 1, "audio test");
+    check_value(settings.sideband, SIDEBAND_NONE, "audio test: no sideband in the settings");
+    PRESS(KEY_RX, KEY_TX);
+
+    PRESS(KEY_AM_PERCENT);
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    check_row(2, "145.501000MHz", "TX: AM again, the frequency counted");
+    check_value(screen_has("SB"), 0, "TX: no sideband after LSB");
+    PRESS(KEY_AM_PERCENT, KEY_FM);
+    for (int i = 0; i < 300; i++)
+        poll_all();
+    check_value(screen_has("USB"), 0, "TX: FM ends USB with the next reading");
+
+    /* AM twice before the first AM reading: the FM reading is not shown as an AM depth. */
+    m.adc[0] = m.adc[1] = 100;
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    check_row(8, "kHz", "TX FM reading");
+    PRESS(KEY_AM_PERCENT, KEY_AM_PERCENT);
+    check_row(8, "|    LEVEL:      USB", "TX USB before the first AM reading");
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    check_row(8, "%  USB", "TX USB with an AM reading");
+    m.adc[0] = m.adc[1] = 0;
+    PRESS(KEY_RX);
+    machine_set_rf_input(&m, 0u, 0.0, false);
     app_init();
     poll_all();
 }
@@ -871,7 +1465,7 @@ static void test_serial(void)
     /* For comparison, before the serial port is open: then the GPIB board is ignored. */
     gpib_send_line("RD28");
     gpib_read_line(line, sizeof line);
-    serial.connected = 1;
+    serial_open();
     serial_send("", 2);
     check_serial("++ver\r", "Marconi 2955 serial GPIB, AR488 compatible, ver. 1\r\n", "++ver");
     check_serial("++addr\r", "1\r\n", "default address, as an AR488");
@@ -988,15 +1582,15 @@ static void test_serial(void)
     serial_send("", 200);
     check_value(debug_output_on, 1, "a GPIB line waits while the serial port is open");
     check_value(gpib_variable_enabled(), 1, "remote on GPIB does not count while the serial port is open");
-    serial.connected = 0;
+    serial_close();
     serial_send("", 200);
     check_value(debug_output_on, 0, "the GPIB line runs once the serial port is closed");
     check_value(gpib_variable_enabled(), 0, "remote on GPIB counts again");
-    serial.connected = 1;
+    serial_open();
     check_serial("++addr 6\rSK\r++read eoi\r", "", "SK over the serial port");
     app_key(KEY_CODE(0, 1));
     check_serial("", "I\r\n", "the key goes to the serial port");
-    serial.connected = 0;
+    serial_close();
     poll_all();
     app_key(KEY_CODE(0, 1));
     poll_all();
@@ -1004,7 +1598,7 @@ static void test_serial(void)
     check_text(line, "I", "the SK from GPIB still has its key");
     machine_gpib_set_remote(&m, false);
     poll_all();
-    serial.connected = 1;
+    serial_open();
     check_serial("++addr 6\r", "", "address 6 again");
 
     /* Device clear empties the output. */
@@ -1019,31 +1613,99 @@ static void test_serial(void)
     /* Closing the port ends the remote state; the adapter starts again with its defaults. */
     check_serial("RD27\r", "", "remote");
     check_value(gpib_variable_enabled(), 0, "remote before closing");
-    serial.connected = 0;
+    serial_close();
     poll_all();
     check_value(gpib_variable_enabled(), 1, "local after closing the port");
-    serial.connected = 1;
+    serial_open();
     check_serial("++addr 9\r++default\r++addr\r", "1\r\n", "++default: address 1");
     check_serial("++auto 1\r", "", "auto on before closing");
-    serial.connected = 0;
+    serial_close();
     poll_all();
-    serial.connected = 1;
+    serial_open();
     check_serial("++auto\r", "0\r\n", "defaults after opening the port");
 
     /* What a closed session left unread does not run in the next one. */
     check_serial("++addr 6\rSK\r++read\rRD27\r++addr 9\r", "", "a read waits for a key");
-    serial.connected = 0;
+    serial_close();
     poll_all();
-    serial.connected = 1;
+    serial_open();
     check_serial("++addr\r", "1\r\n", "the rest of the last session is dropped");
     check_value(gpib_variable_enabled(), 1, "SK of the last session gone");
+
+    /* Closed and opened again between two polls, as under the overload warning. */
+    check_serial("++auto 1\r++addr 6\rRD27\r", expected, "remote, auto on");
+    check_value(gpib_variable_enabled(), 0, "remote before opening again");
+    serial_close();
+    serial_open();
+    poll_all();
+    check_value(gpib_variable_enabled(), 1, "local after opening the port again");
+    check_serial("++auto\r++addr\r", "0\r\n1\r\n", "defaults after opening the port again");
+    check_serial("++addr 6\rRD27\r", "", "an answer nobody reads");
+    serial_close();
+    serial_open();
+    check_serial("++addr 6\r++read eoi\r", "", "the answer of the last session is gone");
+
+    /* An entry error at the front panel belongs to the port in charge. */
+    check_serial("++addr 6\r", "", "address 6");
+    serial_close();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    gpib_send_line("SQ1");
+    machine_gpib_serial_poll(&m);
+    serial_open();
+    poll_all();
+    PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_9, KEY_9, KEY_9, KEY_DBM);
+    poll_all();
+    check_value(machine_gpib_serial_poll(&m), 0, "a local entry error raises no SRQ on GPIB");
+    check_serial("++spoll\r", "", "nobody at address 1");
+    check_serial("++addr 6\r++spoll\r", "0\r\n", "nor on the serial port, which is local");
+    PRESS(KEY_DELETE, KEY_DELETE, KEY_DELETE);
+    machine_gpib_set_remote(&m, false);
+    check_serial("SQ0\r++loc\r", "", "SRQ off");
+
+    /* With ++eos 3 and ++eoi 1, EOI comes with the last byte of the line, whatever its length. */
+    for (size_t length = 126; length <= 128; length++) { /* the instrument takes no more */
+        char text[300];
+
+        memset(text, ' ', length);
+        memcpy(text + length - 4, "RD27", 4);
+        strcpy(text + length, "\r");
+        check_serial("PG\r++eos 3\r++eoi 1\r", "", "EOI ends a line");
+        check_serial(text, "", "a long line");
+        snprintf(line, sizeof line, "line of %u characters with EOI", (unsigned)length);
+        check_serial("++read eoi\r", expected, line);
+        check_serial("++eos 0\r++eoi 0\r", "", "CR LF again");
+    }
+    char command[160];
+    memset(command, ' ', sizeof command);
+    memcpy(command, "++ver", 5);
+    strcpy(command + 127, "\r");
+    check_serial(command, "Marconi 2955 serial GPIB, AR488 compatible, ver. 1\r\n", "command of 127 characters");
+    command[127] = ' ';
+    strcpy(command + 128, "\r");
+    check_serial(command, "", "a command of 128 characters is too long, as on an AR488");
+    check_serial("++addr\r", "6\r\n", "the next command");
+
+    /* A program that sends without a pause leaves the instrument time for its own work. */
+    serial.stream = "RD27\r";
+    serial.streamed = 0;
+    serial.stream_limit = 100000;
+    app_poll();
+    check_value(serial.streamed > 0 && serial.streamed <= 250, 1, "one poll takes at most about 20 ms of bytes");
+    for (int i = 0; i < 1000; i++)
+        poll_all();
+    check_value(serial.streamed > 1000, 1, "the stream goes on");
+    serial.stream = NULL;
+    check_serial("PG\r", "", "the end of the stream");
+    serial_take();
+    check_serial("++spoll\r", "0\r\n", "status after the stream");
 
     /* Verbose: echo and prompt, a new line before the answer to a ++ command as on an AR488. */
     check_serial("++verbose\r", "Verbose: ON\r\n> ", "verbose on");
     check_serial("++ver\r", "++ver\r\r\nMarconi 2955 serial GPIB, AR488 compatible, ver. 1\r\n> ", "verbose ++ver");
     check_serial("++verbose\r", "++verbose\r\r\nVerbose: OFF\r\n", "verbose off");
 
-    serial.connected = 0;
+    serial_close();
     poll_all();
     app_init();
     poll_all();
@@ -1298,11 +1960,14 @@ int main(int argc, char **argv)
             return 1;
         }
         m.status_in = 0x04;
+        level_trace = getenv("LEVEL_TRACE") != NULL;
         app_power_on();
         while (fgets(line, sizeof line, stdin)) {
             int a, b;
             unsigned long long n;
             unsigned addr;
+            if (level_trace && strncmp(line, "run", 3))
+                printf("# %s", line);
             if (sscanf(line, "key %d %d", &a, &b) == 2) {
                 app_key(KEY_CODE(a, b));
             } else if (!strncmp(line, "gpibread", 8)) {
@@ -1365,6 +2030,8 @@ int main(int argc, char **argv)
                 printf("%04X=%02X\n", addr, hal_read((uint16_t)addr));
             } else if (!strncmp(line, "leds", 4)) {
                 printf("leds=%02X\n", m.leds);
+            } else if (!strncmp(line, "screen", 6)) {
+                machine_print_screen(&m, stdout);
             } else if (sscanf(line, "rawscreen %d %d", &a, &b) == 2) {
                 for (int row = a; row <= b; row++) {
                     printf("%2d|", row);
@@ -1511,6 +2178,10 @@ int main(int argc, char **argv)
         test_damaged_last_session();
         test_power_on_help();
         test_band_and_s_steps();
+        test_ssb();
+        test_attenuator_order();
+        test_level_after_direct_writes();
+        test_no_level_peaks();
         test_sensitivity_search();
         test_af_default();
         test_level_entry_errors();

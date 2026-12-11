@@ -145,7 +145,8 @@ The firmware only reaches the hardware through `hal.h`:
 | `hal_screen_wait()` | Wait until the screen memory can be written |
 | `hal_delay_ms(ms)`, `hal_delay_us(us)` | Wait, for example after an EEPROM write or for the warning tone |
 | `hal_millis()` | Milliseconds since start, for timing calling tones |
-| `hal_serial_read()`, `hal_serial_write()`, `hal_serial_connected()` | The serial port for the GPIB commands. Never wait. A target without one returns -1 and 0. |
+| `hal_serial_read()`, `hal_serial_write()` | The serial port for the GPIB commands. Never wait. A target without one returns -1 and takes everything. |
+| `hal_serial_session()` | 0 while the serial port is closed, otherwise a number that changes each time a program opens it |
 | `hal_debug_output(on)` | Debug messages on the serial port on or off (GPIB `DG`) |
 
 To move to new hardware, write these functions for it. Register addresses stay the same
@@ -195,6 +196,10 @@ rawscreen 0 31     # print screen rows as character codes
 Screens and register values should match, apart from the differences in
 [deviations.md](deviations.md). Some registers change during a measurement cycle, so compare
 those over several samples.
+
+With `LEVEL_TRACE=1` in the environment, the script mode also prints each write to the attenuator,
+the fine level DAC and the 10 dB pad, and each wait, in the order the firmware makes them. The
+emulator's `--trace FILE` gives the writes of the original firmware with their cycle counts.
 
 `emu/run_scenarios.sh` plays the stored key sequences in `emu/scenarios`.
 

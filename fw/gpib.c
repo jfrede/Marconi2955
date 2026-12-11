@@ -145,6 +145,7 @@ static struct {
     gpib_port ports[PORT_COUNT];
     uint8_t current;     /* the port of the line being run, and of its replies */
     uint8_t serial_open; /* a program has the serial port open, so the serial port is in charge */
+    uint16_t serial_session; /* which opening of the port, 0 while it is closed */
     uint8_t serial_status; /* the status byte of the serial port; the bus's is in the chip */
     uint8_t talk_only;
     uint8_t indicators_shown;
@@ -919,11 +920,16 @@ void gpib_print_page(void)
     }
 }
 
+/* The entry may come from the front panel, so the port of the last line may not be in charge. */
 void gpib_report_entry_error(uint8_t code)
 {
-    if (port()->remote) {
+    if (in_remote()) {
+        uint8_t current = gpib.current;
+
+        gpib.current = active_port();
         gpib.last_error = code;
         report_error(ERROR_NUMERIC_ENTRY);
+        gpib.current = current;
     }
 }
 
@@ -1103,11 +1109,13 @@ static void poll_bus(void)
     }
 }
 
-/* A program has opened or closed the serial port. The serial side starts afresh either way,
- * and the screen now shows the state of the port in charge. */
-static void serial_opened(uint8_t open)
+/* A program has opened or closed the serial port, or has closed it and opened it again since the
+ * last poll. The serial side starts afresh either way, and the screen now shows the state of the
+ * port in charge. */
+static void serial_changed(uint16_t session)
 {
-    gpib.serial_open = open;
+    gpib.serial_session = session;
+    gpib.serial_open = session != 0;
     reset_port(PORT_SERIAL);
     gpib.request_shown = requesting(active_port());
     gpib_redraw_indicators();
@@ -1115,11 +1123,11 @@ static void serial_opened(uint8_t open)
 
 void gpib_poll(void)
 {
-    uint8_t open = hal_serial_connected() != 0;
+    uint16_t session = hal_serial_session();
 
-    if (open != gpib.serial_open)
-        serial_opened(open);
-    if (gpib.present && (!open || gpib.talk_only))
+    if (session != gpib.serial_session)
+        serial_changed(session);
+    if (gpib.present && (!gpib.serial_open || gpib.talk_only))
         poll_bus();
     ar488_poll();
 }

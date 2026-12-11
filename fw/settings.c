@@ -27,6 +27,10 @@
 #define OFS_FLAGS2 38u
 #define OFS_MODES 39u
 #define OFS_FLAGS3 40u
+/* Not in the original: the sideband of an SSB test, in bit 7 of two flag bytes. The original's
+ * RECALL never reads these two bits, and its STORE leaves them clear. */
+#define FLAGS1_LSB 0x80u
+#define MODES_SSB 0x80u
 #define FLAGS3_SUBAUDIO 0x20u
 #define FLAGS3_TWO_TONE 0x10u
 #define OFS_SAT_LEVEL 41u
@@ -182,6 +186,17 @@ static void encode(uint8_t *b, const instrument_settings *s)
     b[OFS_FLAGS3] = (uint8_t)(s->filter | ((s->scope_single ? 0u : 1u) << 3) | (s->manual << 6)
                               | (s->sat_on ? FLAGS3_SUBAUDIO : 0u) | (s->two_tone ? FLAGS3_TWO_TONE : 0u));
     put_float(b + OFS_SAT_LEVEL, s->sat_on && s->level_is_am ? am_level((uint8_t)s->sat_level) : s->sat_level / SAT_LEVEL_SCALE);
+    if (s->sideband == SIDEBAND_USB || s->sideband == SIDEBAND_LSB)
+        b[OFS_MODES] |= MODES_SSB;
+    if (s->sideband == SIDEBAND_LSB)
+        b[OFS_FLAGS1] |= FLAGS1_LSB;
+}
+
+static uint8_t sideband_of(const uint8_t *b)
+{
+    if (!(b[OFS_MODES] & MODES_SSB))
+        return SIDEBAND_NONE;
+    return (b[OFS_FLAGS1] & FLAGS1_LSB) ? SIDEBAND_LSB : SIDEBAND_USB;
 }
 
 static void decode(const uint8_t *b, instrument_settings *s)
@@ -236,6 +251,7 @@ static void decode(const uint8_t *b, instrument_settings *s)
     s->filter = b[OFS_FLAGS3] & 0x07u;
     s->scope_single = !((b[OFS_FLAGS3] >> 3) & 1u);
     s->manual = (b[OFS_FLAGS3] >> 6) & 1u;
+    s->sideband = sideband_of(b);
 
     s->am_percent = 0;
     s->deviation = 0;
@@ -331,6 +347,7 @@ uint8_t settings_recall(uint8_t slot, instrument_settings *settings)
 #define IMG_MODE 0x31u
 #define IMG_MOD_KIND_A 0x32u
 #define IMG_MOD_KIND_B 0x33u
+#define IMG_SIDEBAND 0x34u /* a reserved byte: the original clears it at power-on and never reads it */
 #define IMG_MODES_0 0x35u
 #define IMG_FLAGS3_6 0x36u
 #define IMG_FLAGS3_5 0x37u
@@ -362,9 +379,10 @@ void settings_to_image(const instrument_settings *settings, uint8_t *image)
     image[IMG_FLAGS2_2] = (b[OFS_FLAGS2] >> 2) & 1u;
     image[IMG_FLAGS2_1] = (b[OFS_FLAGS2] >> 1) & 1u;
     image[IMG_FLAGS2_0] = b[OFS_FLAGS2] & 1u;
-    image[IMG_MODE] = b[OFS_MODES] >> 5;
+    image[IMG_MODE] = (b[OFS_MODES] >> 5) & 3u;
     image[IMG_MOD_KIND_A] = (b[OFS_MODES] >> 3) & 3u;
     image[IMG_MOD_KIND_B] = (b[OFS_MODES] >> 1) & 3u;
+    image[IMG_SIDEBAND] = sideband_of(b);
     image[IMG_MODES_0] = b[OFS_MODES] & 1u;
     image[IMG_FLAGS3_6] = (b[OFS_FLAGS3] >> 6) & 1u;
     image[IMG_FLAGS3_5] = (b[OFS_FLAGS3] >> 5) & 1u;
@@ -381,7 +399,7 @@ static const uint8_t image_field_max[IMG_FILTER - IMG_FLAGS1 + 1u] = {
     1u, 1u, 1u, 3u, 3u,      /* FLAGS1: AC coupling, scope shown, distortion, input, SINAD */
     15u, 15u, 15u, 15u,      /* scope settings */
     3u, 6u, 1u, 1u, 1u,      /* FLAGS2: group, field, three flags */
-    7u, 3u, 3u, 0xFFu, 1u,   /* mode, modulation kind twice, unused, a flag */
+    7u, 3u, 3u, 2u, 1u,      /* mode, modulation kind twice, sideband, a flag */
     1u, 1u, 1u, 1u, 7u,      /* FLAGS3: four flags, filter */
 };
 /* Sign bytes of the floats at fixed places: 00 or FF. */
@@ -422,6 +440,13 @@ void settings_from_image(const uint8_t *image, instrument_settings *settings)
                              | image[IMG_MODES_0]);
     b[OFS_FLAGS3] = (uint8_t)((image[IMG_FLAGS3_6] << 6) | (image[IMG_FLAGS3_5] << 5) | (image[IMG_FLAGS3_4] << 4)
                               | (image[IMG_FLAGS3_3] << 3) | image[IMG_FILTER]);
+    /* Only the sideband byte sets these bits, not an out-of-range value spilling over. */
+    b[OFS_FLAGS1] &= (uint8_t)~FLAGS1_LSB;
+    b[OFS_MODES] &= (uint8_t)~MODES_SSB;
+    if (image[IMG_SIDEBAND] == SIDEBAND_USB || image[IMG_SIDEBAND] == SIDEBAND_LSB)
+        b[OFS_MODES] |= MODES_SSB;
+    if (image[IMG_SIDEBAND] == SIDEBAND_LSB)
+        b[OFS_FLAGS1] |= FLAGS1_LSB;
     for (uint8_t i = 0; i < SLOT_SIZE - (OFS_FLAGS3 + 1u); i++)
         b[OFS_FLAGS3 + 1u + i] = image[IMG_TAIL + i];
     decode(b, settings);

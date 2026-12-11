@@ -109,6 +109,7 @@
 #define EXT_MARK_COL 0u
 #define EXT_MARK_ROW 4u
 #define EXT_MARK_WIDTH 3u
+#define SIDEBAND_OFFSET 100 /* 1 kHz in 10 Hz units: the generator's distance from the frequency shown */
 #define DUPLEX_EXT_MARK_COL_RX 1u
 #define DUPLEX_EXT_MARK_COL_TX 24u
 #define DUPLEX_EXT_MARK_ROW 16u
@@ -205,6 +206,7 @@ typedef struct {
     double level_volts;   /* voltage as entered */
     int16_t level_offset; /* 0.1 dB, from the knob and the step keys, on top of level_volts */
     uint8_t s_units_shown; /* the level in S units below it, from an S step until a level is typed */
+    uint8_t sideband;     /* SIDEBAND_*: AM at 0 % with the generator 1 kHz off rf_freq */
     int32_t mod_freq_inc; /* 0.1 Hz, 0 = not set */
     char mod_freq_inc_text[ENTRY_SIZE + UNIT_SIZE];
     int32_t mod_level_inc; /* 0.1 Hz of deviation, 0.0001 rad or percent, 0 = not set */
@@ -256,6 +258,53 @@ static void entry_clear(void)
     app.entry[0] = 0;
 }
 
+/*
+ * Not in the original: in an SSB test the frequency shown is the one the receiver is set to, and
+ * the generator sits 1 kHz above it for USB or below it for LSB. The receiver then gives a 1 kHz
+ * tone, which the SINAD notch takes.
+ */
+static int32_t sideband_offset(uint8_t sideband)
+{
+    return sideband == SIDEBAND_USB ? SIDEBAND_OFFSET : (sideband == SIDEBAND_LSB ? -SIDEBAND_OFFSET : 0);
+}
+
+static void output_rf_freq(void)
+{
+    synth_set_frequency(app.rf_freq + sideband_offset(app.sideband));
+}
+
+/* Whether a frequency can be shown with this sideband: the generator must be in its range too. */
+static uint8_t rf_freq_fits(int32_t freq, uint8_t sideband)
+{
+    int32_t generator = freq + sideband_offset(sideband);
+
+    return freq >= RF_FREQ_MIN && freq <= RF_FREQ_MAX && generator >= RF_FREQ_MIN && generator <= RF_FREQ_MAX;
+}
+
+/* The SSB test lasts while the modulation is the one it set: AM at 0 % and 1 kHz, no sub-audible
+ * tone. It may be switched off. DUPLEX has none; the audio test keeps the receiver test's. */
+static uint8_t sideband_kept(void)
+{
+    return !app.duplex && app.mod.am && app.mod.am_percent == 0 && app.mod.freq == PRESET_MOD_FREQ
+           && !app.mod.sat_on;
+}
+
+/* Every change of the generator's modulation goes through here, which ends an SSB test that no
+ * longer fits. */
+static void apply_modulation(void)
+{
+    modulation_apply(&app.mod);
+    if (app.sideband != SIDEBAND_NONE && !sideband_kept()) {
+        app.sideband = SIDEBAND_NONE;
+        output_rf_freq();
+    }
+}
+
+static const char *sideband_name(uint8_t sideband)
+{
+    return sideband == SIDEBAND_USB ? "USB" : (sideband == SIDEBAND_LSB ? "LSB" : "");
+}
+
 static void gate_modulation(uint8_t enable);
 static void output_rf_level(void);
 static uint8_t entry_shown_in(group_t group, field_t field);
@@ -304,6 +353,7 @@ static void draw_bar_charts(void)
                   layout->volts_unit_col, BAR_SCALE_100M, BAR_SCALE_100, VOLTS_BAR_INITIAL_SCALE);
 }
 
+/* At power-on and on device clear. */
 void app_init(void)
 {
     app.rf_freq = 30000000L;
@@ -315,6 +365,7 @@ void app_init(void)
     app.level_volts = 0.0;
     app.level_offset = 0;
     app.s_units_shown = 0;
+    app.sideband = SIDEBAND_NONE;
     app.mod_freq_inc = 0;
     app.mod_freq_inc_text[0] = 0;
     app.mod_level_inc = 0;
@@ -351,9 +402,10 @@ void app_init(void)
     sens_box_shown = 0;
     screen_clear();
     readings_clear();
+    level_entered(); /* no hysteresis from the level before a device clear */
     output_rf_level();
-    synth_set_frequency(app.rf_freq);
-    modulation_apply(&app.mod);
+    output_rf_freq();
+    apply_modulation();
     meter_init();
     meter_set_mode((param_get(PARAM_SN_DEFAULT) & 1u) ? MEASURE_SN : MEASURE_SINAD);
     meter_set_mod_gate(gate_modulation);
@@ -1059,7 +1111,8 @@ void app_redraw(void)
         print_field(VALUE_COL, 8, app.entry, VALUE_WIDTH);
     } else {
         format_mod_level(text);
-        print_field(VALUE_COL, 8, text, VALUE_WIDTH);
+        /* In the SSB test the sideband stands in for the 0 %; GPIB keeps reading the number. */
+        print_field(VALUE_COL, 8, app.sideband != SIDEBAND_NONE ? sideband_name(app.sideband) : text, VALUE_WIDTH);
         readings_set(READING_MOD_SET_LEVEL, text);
     }
     if (app.mod.off)
@@ -1118,9 +1171,9 @@ static void finish_rf_freq(int32_t scale, const char *unit)
         app.rf_freq_inc = value;
         app.entering_inc = 0;
         entry_clear();
-    } else if (value >= RF_FREQ_MIN && value <= RF_FREQ_MAX) {
+    } else if (rf_freq_fits(value, app.sideband)) {
         app.rf_freq = value;
-        synth_set_frequency(app.rf_freq);
+        output_rf_freq();
         entry_clear();
     } else {
         /* An out-of-range entry stays on the screen, as in the original. */
@@ -1138,6 +1191,7 @@ static void finish_rf_level(void)
         app.level_unit = LEVEL_UNIT_DBM;
         app.level_offset = 0;
         app.s_units_shown = 0;
+        level_entered();
         apply_level(value);
         entry_clear();
     } else {
@@ -1159,6 +1213,7 @@ static void finish_rf_level_voltage(uint8_t unit, double volts_per_unit)
         app.level_volts = volts;
         app.level_offset = 0;
         app.s_units_shown = 0;
+        level_entered();
         apply_level(tenths);
         entry_clear();
     } else {
@@ -1229,7 +1284,7 @@ static void finish_mod_freq(int32_t scale, const char *unit)
     app.mod.freq = (uint32_t)value;
     app.mod.sat_on = 0;
     entry_clear();
-    modulation_apply(&app.mod);
+    apply_modulation();
     draw_mod_mark();
 }
 
@@ -1264,7 +1319,7 @@ static void finish_mod_deviation(int32_t scale, uint8_t pm)
     app.mod.am = 0;
     app.mod.pm = pm;
     entry_clear();
-    modulation_apply(&app.mod);
+    apply_modulation();
 }
 
 static void finish_mod_am(void)
@@ -1290,7 +1345,7 @@ static void finish_mod_am(void)
     app.mod.am = 1;
     app.mod.pm = 0;
     entry_clear();
-    modulation_apply(&app.mod);
+    apply_modulation();
 }
 
 /* SET MOD, LEVEL: the FM, AM and PM keys end a typed modulation level there. */
@@ -1304,24 +1359,53 @@ static uint8_t mod_level_field_selected(void)
  * standard test modulation, as if the modulation frequency and level had been typed. In DUPLEX
  * the transmitter measurement follows the new kind. A sub-audible
  * tone stops, as it does after a typed modulation frequency, and the modulation is switched on.
+ * With a sideband it is the SSB test: AM at 0 %, the generator 1 kHz off the frequency shown.
  */
-static void preset_modulation(uint8_t am, uint8_t pm)
+static void preset_modulation(uint8_t am, uint8_t pm, uint8_t sideband)
 {
+    uint8_t old_sideband = app.sideband;
+
+    app.sideband = am ? sideband : SIDEBAND_NONE;
     app.mod.freq = PRESET_MOD_FREQ;
     app.mod_freq_text[0] = 0;
     app.mod.sat_on = 0;
     app.mod.am = am;
     app.mod.pm = pm;
     if (am)
-        app.mod.am_percent = PRESET_AM_PERCENT;
+        app.mod.am_percent = app.sideband != SIDEBAND_NONE ? 0u : PRESET_AM_PERCENT;
     else
         app.mod.deviation = pm ? PRESET_PM_DEPTH : PRESET_FM_DEVIATION;
     if (app.mod.off) {
         app.mod.off = 0;
         meter_set_mod_off(0);
     }
-    modulation_apply(&app.mod);
+    apply_modulation();
+    if (app.sideband != old_sideband)
+        output_rf_freq();
     draw_mod_mark();
+}
+
+static uint8_t am_preset_on(void)
+{
+    return app.mod.am && app.mod.am_percent == PRESET_AM_PERCENT && app.mod.freq == PRESET_MOD_FREQ
+           && !app.mod.sat_on && !app.mod.off;
+}
+
+/* Not in the original: from the front panel, AM pressed again in the receiver test goes on to
+ * USB, then LSB, then back to AM. With any other modulation, or with it switched off, the key
+ * first sets AM. Over GPIB it always does, so that a program that sends it twice gets what it
+ * asked for. A sideband that would put the generator out of its range is left out. */
+static uint8_t next_am_sideband(void)
+{
+    uint8_t next = SIDEBAND_NONE;
+
+    if (!front_panel_key || app.duplex || app.audio)
+        return SIDEBAND_NONE;
+    if (app.sideband == SIDEBAND_USB)
+        next = SIDEBAND_LSB;
+    else if (app.sideband == SIDEBAND_NONE && am_preset_on())
+        next = rf_freq_fits(app.rf_freq, SIDEBAND_USB) ? SIDEBAND_USB : SIDEBAND_LSB;
+    return rf_freq_fits(app.rf_freq, next) ? next : SIDEBAND_NONE;
 }
 
 /* Switches the RF socket; a level outside the new range moves by the attenuator value. */
@@ -1360,14 +1444,16 @@ static void select_field(field_t field)
 
 static void step_rf_freq(int32_t delta)
 {
+    int32_t lowest = RF_FREQ_MIN + (app.sideband == SIDEBAND_LSB ? SIDEBAND_OFFSET : 0);
+    int32_t highest = RF_FREQ_MAX - (app.sideband == SIDEBAND_USB ? SIDEBAND_OFFSET : 0);
     int32_t value = app.rf_freq + delta;
 
-    if (value < RF_FREQ_MIN)
-        value = RF_FREQ_MIN;
-    if (value > RF_FREQ_MAX)
-        value = RF_FREQ_MAX;
+    if (value < lowest)
+        value = lowest;
+    if (value > highest)
+        value = highest;
     app.rf_freq = value;
-    synth_set_frequency(app.rf_freq);
+    output_rf_freq();
 }
 
 /* Handles a frequency unit key; scale is for RF frequency in 10 Hz and modulation in 0.1 Hz. */
@@ -1452,8 +1538,10 @@ static void capture_settings(instrument_settings *s)
     s->audio = app.audio;
     if (app.transmit || app.audio) {
         tx_get_settings(s);
-        if (app.audio)
+        if (app.audio) {
             s->mod_kind = 0; /* this mode has no modulation */
+            s->sideband = SIDEBAND_NONE;
+        }
     } else {
         s->rf_hz = (uint32_t)app.rf_freq * 10u;
         s->rf_inc_10hz = app.rf_freq_inc;
@@ -1463,6 +1551,7 @@ static void capture_settings(instrument_settings *s)
         s->af_level = app.duplex ? tx_duplex_af_level() : 1000;
         s->mod_kind = generator_mod_kind();
         s->level_is_am = app.mod.am;
+        s->sideband = app.sideband;
         s->input_select = app.duplex ? (app.one_port ? DUPLEX_INPUT_ONE_PORT : DUPLEX_INPUT_TWO_PORT) : !app.bnc_selected;
         s->filter = app.filter;
         s->group = app.group == GROUP_RF ? 2u : (app.group == GROUP_MOD ? 1u : (app.group == GROUP_AF ? 3u : 0u));
@@ -1514,8 +1603,8 @@ static void show_receiver_screen(void)
     screen_clear();
     readings_clear();
     output_rf_level();
-    synth_set_frequency(app.rf_freq);
-    modulation_apply(&app.mod);
+    output_rf_freq();
+    apply_modulation();
     app.scope_shown = 0;
     draw_bar_charts();
     app_redraw();
@@ -1553,8 +1642,8 @@ static void show_duplex_screen(void)
     screen_clear();
     readings_clear();
     output_rf_level();
-    synth_set_frequency(app.rf_freq);
-    modulation_apply(&app.mod);
+    output_rf_freq();
+    apply_modulation();
     tx_duplex_begin(generator_mod_kind());
     tx_duplex_set_one_port(app.one_port);
     draw_bar_charts();
@@ -1587,6 +1676,7 @@ static void enter_duplex(void)
     memcpy(app.rf_freq_inc_text, receiver_state.rf_freq_inc_text, sizeof app.rf_freq_inc_text);
     app.rf_level_inc = receiver_state.rf_level_inc;
     app.duplex = 1;
+    app.sideband = SIDEBAND_NONE;
     app.held = 0;
     app.prompt = 0;
     app.scope_shown = 0;
@@ -1657,7 +1747,7 @@ static void apply_settings(const instrument_settings *s)
         app.scope_shown = 0;
         meter_clear_scope_limits();
         readings_clear();
-        tx_enter(app.rf_level);
+        tx_enter();
         return;
     }
 
@@ -1721,6 +1811,10 @@ static void apply_settings(const instrument_settings *s)
     app.mod.am = s->mod_kind == 1u;
     app.mod.pm = s->mod_kind == 3u;
     app.mod.off = s->mod_off;
+    /* A sideband that does not fit the recalled modulation ends with the next apply_modulation. */
+    app.sideband = s->duplex || s->sideband > SIDEBAND_LSB || !rf_freq_fits(app.rf_freq, s->sideband)
+                       ? SIDEBAND_NONE
+                       : s->sideband;
     app.mod_freq_text[0] = 0;
     app.group = s->group == 2u ? GROUP_RF : (s->group == 1u ? GROUP_MOD : (s->group == 3u && s->duplex ? GROUP_AF : GROUP_NONE));
     app.field = s->field == 4u ? FIELD_FREQ : (s->field == 2u ? FIELD_LEVEL : FIELD_NONE);
@@ -1763,7 +1857,7 @@ static void step_band(int8_t direction)
 
     if (middle) {
         app.rf_freq = (int32_t)middle;
-        synth_set_frequency(app.rf_freq);
+        output_rf_freq();
     }
 }
 
@@ -1793,7 +1887,7 @@ static void step_freq_key(int8_t direction)
         if (freq >= MOD_FREQ_MIN && freq <= MOD_FREQ_MAX) {
             app.mod.freq = (uint32_t)freq;
             app.mod_freq_text[0] = 0;
-            modulation_apply(&app.mod);
+            apply_modulation();
         }
     }
 }
@@ -1821,7 +1915,7 @@ static void step_level_key(int8_t direction)
                 return;
             app.mod.deviation = (uint32_t)deviation;
         }
-        modulation_apply(&app.mod);
+        apply_modulation();
     }
 }
 
@@ -2083,6 +2177,7 @@ void app_power_on(void)
     control_set(CONTROL_NOVRAM_RECALL, CONTROL_NOVRAM_RECALL);
     for (uint8_t i = 0; i < SETTINGS_IMAGE_SIZE; i++)
         last_session[i] = hal_read((uint16_t)(NOVRAM_START + i));
+    level_init();
     /* HOLD DISPLAY held while switching on waits for new firmware: a way in when a firmware
      * does not answer over USB. Only after the recall, since the NOVRAM saves its RAM again
      * when the power fails, and before the generator is set up. */
@@ -2132,7 +2227,10 @@ void app_restore_screen(void)
 {
     uint8_t scope = app.scope_shown;
 
+    /* Every mode sets its RF level again here, as the register menu and the calibration data menu
+     * may have changed it. */
     if (app.audio) {
+        level_set_parked(0);
         show_audio_screen();
         if (scope)
             show_scope();
@@ -2204,7 +2302,7 @@ void app_tone_output(uint32_t tenths_hz)
 
 void app_tone_output_end(void)
 {
-    modulation_apply(&app.mod);
+    apply_modulation();
 }
 
 void app_format_tone_mod(char *out)
@@ -2239,7 +2337,7 @@ static void apply_sat(void)
         app.mod.freq = DUPLEX_FIXED_MOD_FREQ;
         app.mod_freq_text[0] = 0;
     }
-    modulation_apply(&app.mod);
+    apply_modulation();
 }
 
 void app_sat_set_freq(uint32_t tenths)
@@ -2282,8 +2380,8 @@ void app_selftest_end(void)
         tx_audio_begin();
     else {
         output_rf_level();
-        synth_set_frequency(app.rf_freq);
-        modulation_apply(&app.mod);
+        output_rf_freq();
+        apply_modulation();
     }
 }
 
@@ -2424,7 +2522,7 @@ static uint8_t duplex_key(uint8_t code)
         if (tx_measured_hz() > 0.0) {
             app.rf_freq = (int32_t)floor(tx_measured_hz() / 10.0 + 0.5);
             if (app.rf_freq >= RF_FREQ_MIN && app.rf_freq <= RF_FREQ_MAX)
-                synth_set_frequency(app.rf_freq);
+                output_rf_freq();
             else
                 app.rf_freq = duplex_state.rf_freq;
         }
@@ -2504,6 +2602,8 @@ static void key_action(uint8_t code)
         if (code == KEY_RX) {
             leave_transmit_if_active();
             show_receiver_screen();
+        } else if (code == KEY_AM_PERCENT && front_panel_key) {
+            tx_am_key_again();
         } else {
             tx_key(code);
         }
@@ -2537,7 +2637,7 @@ static void key_action(uint8_t code)
         app.scope_shown = 0;
         meter_clear_scope_limits();
         readings_clear();
-        tx_enter(app.rf_level);
+        tx_enter();
         return;
     case KEY_SCOPE:
         if (!app.scope_shown)
@@ -2654,7 +2754,7 @@ static void key_action(uint8_t code)
             if (app.entry_len)
                 finish_mod_am();
         } else {
-            preset_modulation(1u, 0u);
+            preset_modulation(1u, 0u, next_am_sideband());
         }
         break;
     case KEY_DBM:
@@ -2667,7 +2767,7 @@ static void key_action(uint8_t code)
         break;
     case KEY_MOD_ON_OFF:
         app.mod.off = !app.mod.off;
-        modulation_apply(&app.mod);
+        apply_modulation();
         meter_set_mod_off(app.mod.off);
         break;
     case KEY_SINAD_SN:
@@ -2712,7 +2812,7 @@ static void key_action(uint8_t code)
             if (app.entry_len)
                 finish_mod_deviation(10000, 0); /* an extension: the original needs kHz here */
         } else {
-            preset_modulation(0u, 0u);
+            preset_modulation(0u, 0u, SIDEBAND_NONE);
         }
         break;
     case KEY_PM:
@@ -2720,7 +2820,7 @@ static void key_action(uint8_t code)
             if (app.entry_len)
                 finish_mod_deviation((int32_t)PM_UNITS_PER_RAD, 1u);
         } else {
-            preset_modulation(0u, 1u);
+            preset_modulation(0u, 1u, SIDEBAND_NONE);
         }
         break;
     case KEY_AF_LOW_PASS:
@@ -2779,7 +2879,7 @@ static void knob_mod(int8_t direction)
     } else {
         return;
     }
-    modulation_apply(&app.mod);
+    apply_modulation();
 }
 
 void app_knob(int8_t direction)

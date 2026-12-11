@@ -13,6 +13,13 @@
 /* A stored AF level out of range: the AF generator then starts at its usual level instead. */
 #define SETTINGS_AF_LEVEL_DAMAGED (-1L)
 
+/* Not in the original: SSB test with AM at 0 %. The receiver test puts the generator 1 kHz above
+ * (USB) or below (LSB) the frequency shown; the transmitter test shows the carrier, one AF
+ * generator frequency below (USB) or above (LSB) the frequency counted. */
+#define SIDEBAND_NONE 0u
+#define SIDEBAND_USB 1u
+#define SIDEBAND_LSB 2u
+
 typedef struct {
     uint8_t transmit;
     uint8_t duplex;
@@ -53,6 +60,7 @@ typedef struct {
     int32_t sat_freq;         /* 0.1 Hz */
     int32_t sat_level;        /* 0.1 Hz of deviation, or percent AM */
     uint8_t two_tone;
+    uint8_t sideband;         /* SIDEBAND_NONE, _USB or _LSB; not in the original */
 } instrument_settings;
 
 /* Returns 0 if storing is disabled or the slot number is not valid. */

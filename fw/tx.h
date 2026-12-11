@@ -9,7 +9,7 @@
 void tx_init(void);
 
 /* Switches the hardware to transmitter measurement and draws the screen. */
-void tx_enter(int16_t rf_level);
+void tx_enter(void);
 
 /* Restores what tx_enter changed; the caller redraws its own screen. */
 void tx_leave(void);
@@ -41,6 +41,8 @@ void tx_knob(int8_t direction);
 
 /* Returns 1 if the key was used. */
 uint8_t tx_key(uint8_t code);
+/* The AM key from the front panel: AM, then USB, LSB and AM again (not in the original). */
+void tx_am_key_again(void);
 
 /* The attenuator accessory after AF GEN OUTPUT, 0 (none) to TX_AF_ATTENUATOR_MAX in 0.1 dB.
  * AF levels are shown and entered as they leave it. 30 dB already makes small levels fine

@@ -20,8 +20,9 @@ uint8_t level_external_valid(int16_t tenths_db);
 void level_store_external_attenuator(uint8_t bnc, int16_t tenths_db);
 void level_load_external_attenuators(void);
 
-/* For settings that do not leave through an external attenuator. */
-void level_set_without_external(int16_t tenths_dbm, uint8_t bnc);
+/* The transmitter and audio tests park the generator at 100 dB of attenuation, whichever socket
+ * the switch selects; bnc sets the socket switch. */
+void level_set_parked(uint8_t bnc);
 
 void level_set(int16_t tenths_dbm, uint8_t bnc);
 
@@ -34,6 +35,13 @@ void level_set_one_port(int16_t tenths_dbm);
 /* The most attenuation, on the socket selected now: the generator has no off switch.
  * The socket stays, since it also decides where a transmitter's power goes. */
 void level_set_lowest(void);
+
+/* At power-on only, before the first level: all pads in and the fine DAC at zero, after the pads
+ * have been out for a moment. */
+void level_init(void);
+
+/* The next level change is a typed value: it takes its own 10 dB step, without hysteresis. */
+void level_entered(void);
 
 /* Position within the current 10 dB step, in 0.1 dB, for the AM tracking table. */
 uint8_t level_step_position(void);

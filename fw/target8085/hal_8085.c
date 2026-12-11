@@ -36,7 +36,7 @@ uint16_t hal_serial_write(const uint8_t *data, uint16_t length)
     return length;
 }
 
-uint8_t hal_serial_connected(void)
+uint16_t hal_serial_session(void)
 {
     return 0;
 }

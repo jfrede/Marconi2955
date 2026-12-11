@@ -72,6 +72,7 @@ static uint8_t page_count, page_index;
 static const text_line transmitter_lines[] = {
     {4, " MODE                 TX"},
     {6, " MODULATION KIND      FM, AM OR PM"},
+    {7, "                      AM AGAIN: USB, LSB"},
     {8, " DEMOD FILTER         BAND PASS,"},
     {9, "                      LOW PASS"},
     {11, " WAVEFORM             SCOPE, BAR CHART"},
@@ -115,7 +116,7 @@ static const text_line receiver_lines_2[] = {
     {20, " HIGHLIGHTED FIELD."},
 };
 
-/* Not in the original. Above row 20, clear of the CONTINUE and RETURN boxes. */
+/* Not in the original. Below row 19 only short lines, clear of the CONTINUE and RETURN boxes. */
 static const text_line receiver_lines_3[] = {
     {4, " SENSITIVITY          SINAD S/N, VALUE,"},
     {5, "                      dB"},
@@ -127,6 +128,11 @@ static const text_line receiver_lines_3[] = {
     {13, "                      WITHOUT INCR"},
     {15, " S UNITS              LEVEL UP/DOWN"},
     {16, "                      WITHOUT INCR"},
+    {18, " SSB TEST             AM AGAIN: USB,"},
+    {19, "                      AGAIN: LSB"},
+    {21, " THE GENERATOR IS 1 kHz"}, /* left of the CONTINUE and RETURN boxes */
+    {22, " ABOVE OR BELOW GEN FREQ,"},
+    {23, " WITH AM AT 0 %."},
 };
 
 static const text_line duplex_lines[] = {

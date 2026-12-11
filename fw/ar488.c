@@ -32,6 +32,7 @@
 #define TX_SIZE 512u
 #define TX_RESERVE 64u   /* kept free for a reply before the next byte from the host is taken */
 #define DROP_PER_POLL 256u /* bytes dropped per call while the port is closed */
+#define POLL_TIME_MS 20u   /* after this time the next bytes wait for the next call */
 #define MAX_POLL_LIST 15u
 
 #define CHAR_LF 0x0Au
@@ -67,7 +68,8 @@ static const char *const eor_sequences[EOR_EOI] = {"\r\n", "\r", "\n", "", "\n\r
 #define END_CHAR 2u
 
 static struct {
-    uint8_t started, connected;
+    uint8_t started;
+    uint16_t session; /* see hal_serial_session */
 
     /* the line coming from the host */
     char line[LINE_SIZE + 1u];
@@ -713,9 +715,14 @@ static void run_command(void)
 /* ---- lines from the host --------------------------------------------------------------- */
 
 /* As on an AR488, a line of only "++" is data. */
+static uint8_t line_is_command(void)
+{
+    return !ar.continued && !ar.plus_escaped && ar.length > 2u && ar.line[0] == '+' && ar.line[1] == '+';
+}
+
 static void end_line(uint8_t complete)
 {
-    if (!ar.continued && !ar.plus_escaped && ar.length > 2u && ar.line[0] == '+' && ar.line[1] == '+') {
+    if (line_is_command()) {
         if (complete) {
             run_command();
         } else {
@@ -730,14 +737,18 @@ static void end_line(uint8_t complete)
     ar.plus_escaped = 0;
 }
 
+/* A full buffer of data goes to the instrument only when more follows: the end of the line may
+ * come next, and EOI belongs to its last byte. A command that long is an error at once. */
 static void add_byte(uint8_t byte, uint8_t escaped)
 {
     if (ar.discard)
         return;
+    if (ar.length == LINE_SIZE)
+        end_line(0);
     if (escaped && byte == '+' && ar.length < 2u)
         ar.plus_escaped = 1;
     ar.line[ar.length++] = (char)byte;
-    if (ar.length == LINE_SIZE)
+    if (ar.length == LINE_SIZE && line_is_command())
         end_line(0);
 }
 
@@ -774,15 +785,16 @@ static void take_byte(uint8_t byte)
 
 void ar488_poll(void)
 {
-    uint8_t connected = hal_serial_connected();
+    uint16_t session = hal_serial_session();
+    uint32_t started_ms = hal_millis();
     int16_t byte;
 
-    if (!ar.started || connected != ar.connected) {
+    if (!ar.started || session != ar.session) {
         ar.started = 1;
-        ar.connected = connected;
+        ar.session = session;
         restart();
     }
-    if (!connected) {
+    if (!session) {
         /* What the last program sent and never had taken must not run in the next one. */
         for (uint16_t i = 0; i < DROP_PER_POLL && hal_serial_read() >= 0; i++)
             ;
@@ -790,8 +802,10 @@ void ar488_poll(void)
     }
     if (ar.reading)
         continue_read();
-    /* While a read waits for the instrument, the host's next lines wait too. */
-    while (!ar.reading && tx_free() >= TX_RESERVE && (byte = hal_serial_read()) >= 0)
+    /* While a read waits for the instrument, the host's next lines wait too. A program that sends
+     * without a pause must not keep the instrument from measuring, its keys and its warnings. */
+    while (!ar.reading && tx_free() >= TX_RESERVE && (uint32_t)(hal_millis() - started_ms) < POLL_TIME_MS
+           && (byte = hal_serial_read()) >= 0)
         take_byte((uint8_t)byte);
     if (!ar.reading && ar.continuous)
         start_read();

@@ -47,6 +47,10 @@ which gives the DAC value. EEPROM values correct the table for each instrument. 
 measured with a spectrum analyser by stepping the DAC at one attenuator setting. The curve has
 the same shape from 30 to 800 MHz within 0.4 dB.
 
+The step in use has some hysteresis: when the attenuation moves into the first dB of the next
+step up (for example from 39.9 to 40.0 or 40.5 dB), the step in use stays and the DAC goes to
+10.0 to 10.9 dB of it. The table reaches that far. A typed level always takes its own step.
+
 Voltage entries are converted:
 
 ```
@@ -57,6 +61,33 @@ If the level is shown as EMF rather than PD, subtract 6.02 dB. The EMF is twice 
 across a matched load.
 
 The knob and the step keys add to an offset in dB. A value entered in volts stays in volts.
+
+### Switching the attenuator
+
+The four pads are 40, 40 and 20 dB in the attenuator register and 10 dB on a bit of the
+synthesizer register; the socket switch shares the attenuator register. Not every instrument
+has the same attenuator, and some have been modified, so the firmware keeps the waits of the
+original firmware. It splits each change into what lowers the level and what raises it:
+
+1. Lower: pads in, then a smaller DAC value.
+2. Move the socket switch, if it changes, and wait about 1.4 ms.
+3. Raise: pads out, then a larger DAC value.
+4. If any pad switched, wait another 35 ms.
+
+Pads switch one at a time, from the first 40 dB pad down to the 10 dB pad, each followed by about
+1.4 ms. In this order neither socket gets more than the higher of the old and the new level, as
+long as the pads follow within those waits.
+
+At power-on the DAC goes to zero, the 40 and 20 dB pads go out for about 20 ms, and then all pads
+are in before the first level is set. The original does this too, for a reason that is not known,
+but leaves the DAC as it was. It also does it on a device clear. Ours does not, because the DAC
+alone takes off only about 33 dB, so the output would pass far above both levels.
+
+A change starts from what the registers hold, which the register menu, the calibration data menu
+and the GPIB command `PO` can write too. When one of these menus is left, the level is set again.
+
+In the transmitter and audio tests the generator is parked at 100 dB of attenuation, whatever
+the receiver test had. `SELECT` in the transmitter test changes only the socket switch.
 
 ## Modulation of the RF generator
 
@@ -145,7 +176,9 @@ reading does not come within 3 dB after 15 steps, the box says `NOT FOUND`.
 S/N is (signal + noise) / noise, the measure of data sheets that quote 10 dB S+N/N for AM.
 For SSB it does not work: the tone is the carrier itself, offset by 1 kHz, and switching the
 modulation off does not take it away. With an offset carrier, AM at 0 % and SINAD as the target,
-SINAD is close to S+N/N as long as distortion is small.
+SINAD is close to S+N/N as long as distortion is small. The AM key sets this up: pressed again
+it gives USB, and once more LSB, with the generator 1 kHz above or below GEN FREQ. The generator
+stays within its range, so USB ends at 999.999 MHz and LSB starts at 0.401 MHz.
 
 ## Audio frequency counter
 
@@ -332,8 +365,8 @@ a single change would only clock rubbish into the circuit.
 Pressing `AF GEN` in the receiver test turns the instrument into an audio test set. The AF generator
 and the AF voltmeter run together, so a filter or amplifier can be measured between `AF GEN OUTPUT`
 and `AF INPUT`. The voltmeter, filters, distortion and dB readings work as in the receiver test. SINAD
-and S/N are not available. The second reading starts as dBV. The RF generator is parked at its lowest
-level.
+and S/N are not available. The second reading starts as dBV. The RF generator is parked at 100 dB of
+attenuation.
 
 A second tone of 1 kHz can be added with `TONES`.
 

@@ -15,10 +15,28 @@
 #define LAST_STEP 12             /* the bottom of the range uses the end of the previous step */
 #define ATTENUATION_MAX (LAST_STEP * 100)
 #define END_OF_STEP_DB 10
+#define ATTENUATION_PARKED 1000  /* the transmitter and audio tests: -100 dBm without a socket pad */
 
 #define ATTEN_BNC_SOCKET 0x10u   /* REG_ATTEN: RF socket selection */
 #define ATTEN_LOW_BITS 0x03u     /* unrelated bits sharing REG_ATTEN */
 #define ATTEN_RANGE_BIT 0x08u    /* power measurement range while transmitting */
+#define ATTEN_PADS 0xE0u         /* REG_ATTEN: three pads, 40, 40 and 20 dB */
+#define PAD_10DB 0x10u           /* in a step pattern: the 10 dB pad, on the synthesizer register */
+#define PAD_10DB_OUT 0x80u       /* REG_SYNTH_DATA: that pad is out */
+#define DAC_LOW_BITS 0xC0u       /* REG_LEVEL_DAC_LOW: the part that belongs to the DAC */
+#define ALL_PADS (ATTEN_PADS | PAD_10DB)
+
+/*
+ * Timing of the original, from its delay loops at 2.5 MHz: each pad gets about 1.4 ms before the
+ * next one switches, and after a change that switched any pad the firmware waits another 35 ms.
+ * At power-on the three pads of REG_ATTEN are out for about 20 ms before all go in. Why is not
+ * known, so it stays, but with the DAC at zero first: the original leaves the DAC as it was. The
+ * original does it on a device clear too. We do not: the DAC takes off only about 33 dB, so a
+ * receiver at the socket would get a far higher level than the one before and the one after.
+ */
+#define PAD_SETTLE_US 1400u
+#define PADS_SETTLED_MS 35u
+#define PADS_OUT_AT_START_MS 20u
 
 /* Attenuator pattern for each 10 dB step. Bits 7-5 go to REG_ATTEN, bit 4 is the fourth pad. */
 static const uint8_t step_pattern[] = {
@@ -29,7 +47,14 @@ static uint8_t dac_low_bits;
 static uint8_t output_mode = 4;
 static uint8_t step_position;
 static uint8_t range_bit = ATTEN_RANGE_BIT;
-static uint8_t atten_value;
+static uint8_t current_step = LAST_STEP;
+static uint8_t entered; /* the change in hand is a typed value */
+static uint8_t pads_switched;
+/* What the registers hold, see read_back. */
+static uint8_t atten_value = ATTEN_PADS; /* REG_ATTEN without the power range bit */
+static uint8_t atten_written;   /* REG_ATTEN */
+static uint8_t pads = ALL_PADS; /* the step pattern switched now */
+static uint16_t dac_now;        /* the fine level DAC */
 static uint8_t one_port;
 static int16_t external_attenuator[2]; /* 0.1 dB: N socket, BNC socket */
 
@@ -44,10 +69,57 @@ static void write_dac_low(void)
     hal_write(REG_LEVEL_DAC_LOW, (uint8_t)(dac_low_bits | output_mode));
 }
 
+/*
+ * Every level change starts from what the registers hold, not from what this file wrote last: the
+ * register menu, the calibration data menu and the GPIB command PO write them too. A register that
+ * was never written counts as if it gave the highest level.
+ */
+static void read_back(void)
+{
+    uint8_t synth = PAD_10DB_OUT, dac_low = DAC_LOW_BITS, dac_high = 0xFFu;
+
+    atten_written = 0;
+    hal_last_written(REG_ATTEN, &atten_written);
+    hal_last_written(REG_SYNTH_DATA, &synth);
+    hal_last_written(REG_LEVEL_DAC_LOW, &dac_low);
+    hal_last_written(REG_LEVEL_DAC_HIGH, &dac_high);
+    atten_value = (uint8_t)(atten_written & ~ATTEN_RANGE_BIT);
+    pads = (uint8_t)((atten_written & ATTEN_PADS) | (synth & PAD_10DB_OUT ? 0u : PAD_10DB));
+    dac_now = (uint16_t)((dac_high << 8) | (dac_low & DAC_LOW_BITS));
+}
+
+static void write_atten(void)
+{
+    atten_written = (uint8_t)(atten_value | active_range_bit());
+    hal_write(REG_ATTEN, atten_written);
+}
+
 void level_set_power_range_bit(uint8_t on)
 {
     range_bit = on ? ATTEN_RANGE_BIT : 0;
-    hal_write(REG_ATTEN, (uint8_t)(atten_value | active_range_bit()));
+    write_atten();
+}
+
+void level_init(void)
+{
+    dac_low_bits = 0;
+    write_dac_low();
+    hal_write(REG_LEVEL_DAC_HIGH, 0);
+    synth_set_aux(0); /* the 10 dB pad in */
+    hal_delay_us(PAD_SETTLE_US);
+    atten_value &= (uint8_t)~ATTEN_PADS;
+    write_atten();
+    hal_delay_ms(PADS_OUT_AT_START_MS);
+    atten_value |= ATTEN_PADS;
+    write_atten();
+    hal_delay_us(PAD_SETTLE_US);
+    current_step = LAST_STEP;
+    entered = 0;
+}
+
+void level_entered(void)
+{
+    entered = 1;
 }
 
 uint8_t level_step_position(void)
@@ -99,11 +171,10 @@ void level_load_external_attenuators(void)
     external_attenuator[1] = stored_external(PARAM_EXT_ATTEN_BNC);
 }
 
-void level_set_without_external(int16_t tenths_dbm, uint8_t bnc)
+void level_set_parked(uint8_t bnc)
 {
     one_port = 0;
-    set_attenuation((int16_t)(-tenths_dbm - (bnc ? BNC_SOCKET_PAD : N_SOCKET_PAD)),
-                    (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | ATTEN_LOW_BITS));
+    set_attenuation(ATTENUATION_PARKED, (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | ATTEN_LOW_BITS));
 }
 
 void level_set(int16_t tenths_dbm, uint8_t bnc)
@@ -127,7 +198,69 @@ void level_set_self_test(int16_t attenuation)
 
 void level_set_lowest(void)
 {
+    read_back();
     set_attenuation(ATTENUATION_MAX, (uint8_t)((atten_value & ATTEN_BNC_SOCKET) | ATTEN_LOW_BITS));
+}
+
+/* Switches the pads in mask one at a time, those of REG_ATTEN from bit 7 down, then the 10 dB pad,
+ * each with time to settle. */
+static void switch_pads(uint8_t mask, uint8_t in)
+{
+    for (uint8_t bit = 0x80u; bit & ATTEN_PADS; bit >>= 1) {
+        if (!(mask & bit))
+            continue;
+        atten_value = in ? (uint8_t)(atten_value | bit) : (uint8_t)(atten_value & ~bit);
+        write_atten();
+        hal_delay_us(PAD_SETTLE_US);
+        pads_switched = 1;
+    }
+    if (mask & PAD_10DB) {
+        synth_set_aux(!in); /* the 10 dB pad is in with the bit low */
+        hal_delay_us(PAD_SETTLE_US);
+        pads_switched = 1;
+    }
+    pads = in ? (uint8_t)(pads | mask) : (uint8_t)(pads & ~mask);
+}
+
+static void write_dac(uint16_t dac)
+{
+    dac_low_bits = (uint8_t)(dac & DAC_LOW_BITS);
+    write_dac_low();
+    hal_write(REG_LEVEL_DAC_HIGH, (uint8_t)(dac >> 8));
+    dac_now = dac;
+}
+
+/*
+ * A change is split into what lowers the level, pads in and a smaller DAC value, and what raises
+ * it, pads out and a larger DAC value. Lowering always comes first, then the socket switch, then
+ * raising, so neither socket ever gets more than the higher of the old and the new level. Not as
+ * in the original: it switches the socket first, and often raises before it lowers, which lets the
+ * output pass far above both levels for a few milliseconds.
+ */
+static void lower_level(uint8_t pattern, uint16_t dac)
+{
+    switch_pads((uint8_t)(pattern & ~pads), 1);
+    if (dac <= dac_now) /* the same value too: REG_LEVEL_DAC_LOW also holds the output mode */
+        write_dac(dac);
+}
+
+static void raise_level(uint8_t pattern, uint16_t dac)
+{
+    switch_pads((uint8_t)(pads & ~pattern), 0);
+    if (dac > dac_now)
+        write_dac(dac);
+}
+
+/* Also writes a change of the range bit, which one port leaves alone. */
+static void switch_socket(uint8_t socket_bits)
+{
+    uint8_t moved = (atten_value ^ socket_bits) & ATTEN_BNC_SOCKET;
+
+    atten_value = (uint8_t)((atten_value & ATTEN_PADS) | socket_bits);
+    if ((uint8_t)(atten_value | active_range_bit()) != atten_written)
+        write_atten();
+    if (moved)
+        hal_delay_us(PAD_SETTLE_US); /* before anything raises the level */
 }
 
 static void set_attenuation(int16_t attenuation, uint8_t socket_bits)
@@ -141,6 +274,13 @@ static void set_attenuation(int16_t attenuation, uint8_t socket_bits)
     uint8_t db = (uint8_t)(attenuation / 10 % 10);
     uint8_t tenths = (uint8_t)(attenuation % 10);
 
+    /* Hysteresis: the first dB of the next step stays on the end of the step in use. Not for a
+     * typed value. */
+    if (!entered && step != 0 && db == 0 && current_step + 1u == step) {
+        step--;
+        db = END_OF_STEP_DB;
+    }
+    current_step = step;
     if (step == LAST_STEP)
         db = END_OF_STEP_DB;
 
@@ -154,11 +294,14 @@ static void set_attenuation(int16_t attenuation, uint8_t socket_bits)
     dac = (uint16_t)(dac + (int16_t)trim * 64);
 
     uint8_t pattern = step_pattern[step];
-    atten_value = (uint8_t)((pattern & 0xE0u) | socket_bits);
-    hal_write(REG_ATTEN, (uint8_t)(atten_value | active_range_bit()));
-    synth_set_aux(!(pattern & 0x10u));
-    dac_low_bits = (uint8_t)(dac & 0xC0u);
-    write_dac_low();
-    hal_write(REG_LEVEL_DAC_HIGH, (uint8_t)(dac >> 8));
+
+    pads_switched = 0;
+    read_back();
+    lower_level(pattern, dac);
+    switch_socket(socket_bits);
+    raise_level(pattern, dac);
+    entered = 0;
+    if (pads_switched)
+        hal_delay_ms(PADS_SETTLED_MS);
     synth_update_tracking();
 }

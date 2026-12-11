@@ -30,11 +30,14 @@ void hal_boot_loader(void);
 
 /*
  * The serial port (USB on the RP2350 board), which takes the GPIB commands too (see ar488.c).
- * A target without one returns -1 from hal_serial_read and 0 from hal_serial_connected.
+ * A target without one returns -1 from hal_serial_read and 0 from hal_serial_session.
  */
 int16_t hal_serial_read(void); /* the next byte from the host, or -1 */
 uint16_t hal_serial_write(const uint8_t *data, uint16_t length); /* returns the bytes taken */
-uint8_t hal_serial_connected(void); /* a program on the host has the port open */
+/* 0 while no program on the host has the port open, otherwise a number that changes each time one
+ * opens it, so that a port closed and opened again between two calls is noticed too. What came in
+ * before the port was opened is not returned by hal_serial_read. */
+uint16_t hal_serial_session(void);
 
 /* Debug messages on the serial port, between the replies: 0 off, 1 on (GPIB command DG). */
 void hal_debug_output(uint8_t on);
