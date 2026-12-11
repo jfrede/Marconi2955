@@ -81,6 +81,28 @@ an instrument unless you mean to.
 
 A `DU` to `EC00`-`EC3F` is kept in memory and applied by the next `RS`.
 
+In the original firmware:
+
+- `DU` counts up only the low byte of the address. A block must not cross a 256 byte page, or the
+  rest goes to the start of the same page.
+- While memory writes are blocked (`F6BB` not zero), the numbers after the refused command act like
+  the keypad. Read `F6BB` with `PE63163` first.
+- A line can have up to 126 characters, LF included.
+
+`tools/eeprom_backup.py` saves the EEPROM to a file, compares it with a file and restores it. It
+takes care of these points. `backup` and `diff` only read; `restore` shows the changes and asks
+before it writes. It needs an AR488 adapter and Linux, and takes about 40 seconds for a backup.
+Meanwhile the screen of the instrument shows only a message.
+
+```
+tools/eeprom_backup.py backup my2955.bin
+tools/eeprom_backup.py diff my2955.bin
+tools/eeprom_backup.py restore my2955.bin --calibration-only
+```
+
+Tested against the original firmware in the emulator. On a real instrument, `backup` gave the same
+file as a programmer that read the chip, and `restore` changed one unused byte and set it back.
+
 ## Screen
 
 | Command | Meaning |

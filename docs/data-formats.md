@@ -104,12 +104,15 @@ Images written by the original firmware pass it.
 | Address | Contents |
 |---|---|
 | `F000` | Settings slots. Slot n starts at `F000 + (n - 1) * 45`. |
+| `F681`, `F685`, `F689` | Three constants of 4 bytes for the RF directional power head. Not used by our firmware. |
+| `F697`-`F69B` | Tone decoder of the original, one value for each tone standard. Not used by our firmware. |
 | `F69C` | Power meter correction, low bands |
 | `F6B8` | Non-zero: voltages shown as EMF, otherwise PD |
 | `F6B9` | Non-zero: RF counter resolves 1 Hz, otherwise 10 Hz |
 | `F6BA` | Bit 0 set: S/N is the default, otherwise SINAD |
 | `F6BB` | Non-zero: STORE and GPIB memory writes are blocked |
 | `F6BF` | Extra power meter correction |
+| `F6DD`, `F6DE` | Options of the tone functions in the original. Not used by our firmware. |
 | `F6DF` | Non-zero: the PD/EMF choice is not offered |
 | `F700` | Level table offset for each 10 dB step |
 | `F70C` | DAC trim for each dB |
@@ -122,6 +125,7 @@ Images written by the original firmware pass it.
 | `F6BC`-`F6BE` | Last self test failure code of each test group (1, 2, 3) |
 | `F6E0`-`F6FD` | User-defined tones, 15 words: 0.1 Hz, or bit 15 set and whole Hz from 3276.8 Hz |
 | `F6FE`-`F6FF` | User-defined tone duration, 0.1 ms |
+| `F7A7` | Option of the original that acts in DUPLEX. Not used by our firmware. |
 | `F7A8` | Non-zero: AF generator attenuator fitted. The original assumes 20 dB; ours takes `F691`, or 20 dB if that is 0. |
 | `F7A9` | Non-zero: 600 ohm dBm accessory fitted |
 | `F7AA` | Power meter correction, high bands |
