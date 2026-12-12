@@ -16,6 +16,10 @@ void help_selftest_closed(uint8_t single_step);
 void help_redraw(void);
 uint8_t help_active(void);
 
+/* Closes the menu and what it has opened (self test, calibration data menu), without drawing:
+ * for a device clear, which starts the instrument afresh. */
+void help_close(void);
+
 /* Takes every key while the menu is on the screen. */
 void help_key(uint8_t code);
 

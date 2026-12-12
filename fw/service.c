@@ -245,6 +245,12 @@ uint8_t service_active(void)
     return sv.mode != MODE_CLOSED;
 }
 
+void service_close(void)
+{
+    regmenu_close();
+    sv.mode = MODE_CLOSED;
+}
+
 void service_key(uint8_t code)
 {
     if (regmenu_active()) {

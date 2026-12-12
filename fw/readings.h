@@ -38,4 +38,9 @@ void readings_set(uint8_t index, const char *text);
 const char *readings_get(uint8_t index);
 void readings_clear(void);
 
+/* A copy of every reading, and back from it what has been cleared since: a redrawn screen keeps
+ * readings valid over GPIB, but only those that were. */
+void readings_keep(void);
+void readings_restore_cleared(void);
+
 #endif

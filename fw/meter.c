@@ -410,6 +410,7 @@ void meter_init(void)
     meter.switching_done = 0;
     meter.e3e = SWITCH_E3E_DEFAULT;
     meter.e3d = SWITCH_E3D_DEFAULT;
+    meter.e3b = 0; /* as at power-on: a device clear may come in the middle of a self test */
     meter.volts_adc = meter.notch_adc = 0;
     meter.volts_range = meter.notch_range = meter.conversion_range = 0;
     meter.noise_adc = meter.noise_range = meter.noise_conversions = 0;

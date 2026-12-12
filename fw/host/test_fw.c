@@ -13,15 +13,21 @@
 #include "../format.h"
 #include "../gpib.h"
 #include "../hal.h"
+#include "../help.h"
 #include "../keys.h"
 #include "../level.h"
 #include "../level_table.h"
 #include "../meter.h"
+#include "../overload.h"
 #include "../readings.h"
+#include "../regmenu.h"
 #include "../regs.h"
+#include "../selftest.h"
 #include "../sensitivity.h"
+#include "../service.h"
 #include "../settings.h"
 #include "../synth.h"
+#include "../tones.h"
 #include "../params.h"
 #include "../tx.h"
 
@@ -115,9 +121,18 @@ void hal_poke(uint16_t addr, uint8_t value)
         note_peaks();
 }
 void hal_screen_wait(void) {}
+static void (*delay_hook)(void); /* runs once, at the next hal_delay_ms */
+
 void hal_delay_ms(uint16_t ms)
 {
     char text[16];
+
+    if (delay_hook) {
+        void (*hook)(void) = delay_hook;
+
+        delay_hook = 0;
+        hook();
+    }
 
     if (level_trace)
         printf("wait %u ms\n", ms);
@@ -481,7 +496,7 @@ static void test_band_and_s_steps(void)
     PRESS(KEY_FREQ_UP);
     check_text(readings_get(READING_GEN_FREQ), "435.00000MHz", "FREQ up above the last band");
     PRESS(KEY_FREQ_DOWN, KEY_FREQ_DOWN);
-    check_text(readings_get(READING_GEN_FREQ), "70.17500MHz", "FREQ down twice from 70 cm");
+    check_text(readings_get(READING_GEN_FREQ), "70.25000MHz", "FREQ down twice from 70 cm");
     check_row(3, "4M", "band 4 m");
     for (int i = 0; i < 20; i++)
         PRESS(KEY_FREQ_DOWN);
@@ -489,6 +504,9 @@ static void test_band_and_s_steps(void)
     check_row(3, "160M", "band 160 m");
     PRESS(KEY_RF_GEN, KEY_FREQ, KEY_1, KEY_4, KEY_POINT, KEY_2, KEY_MHZ);
     check_row(3, "20M", "band of a typed frequency");
+    PRESS(KEY_7, KEY_MHZ);
+    check_row(3, "|           40M", "band of a one-digit frequency, where the entry cursor was");
+    PRESS(KEY_1, KEY_4, KEY_POINT, KEY_2, KEY_MHZ);
     PRESS(KEY_FREQ_DOWN);
     check_text(readings_get(READING_GEN_FREQ), "14.17500MHz", "FREQ down inside the band: to its middle");
     PRESS(KEY_1, KEY_4, KEY_POINT, KEY_5);
@@ -822,7 +840,18 @@ static void test_level_after_direct_writes(void)
     level_set_lowest();
     check_value(m.io[REG_ATTEN - IO_BASE] & 0xE0, 0xE0, "lowest level after the register menu: pads");
     check_value(m.io[REG_SYNTH_DATA - IO_BASE] & 0x80, 0, "lowest level after the register menu: 10 dB pad");
+
+    /* PO puts the 10 dB pad in where the next level wants it too: nothing to switch, and a
+     * synthesizer load afterwards must keep it in. */
     PRESS(KEY_RX);
+    machine_gpib_set_remote(&m, true);
+    gpib_send_line("RGLV-60DM");
+    check_value(m.io[REG_SYNTH_DATA - IO_BASE] >> 7, 1, "-60 dBm: 10 dB pad out");
+    gpib_send_line("PO57345,112"); /* E001: the pad in */
+    gpib_send_line("RGLV-70DM");
+    gpib_send_line("RGFR145MZ");
+    check_value(m.io[REG_SYNTH_DATA - IO_BASE] >> 7, 0, "-70 dBm after PO and a new frequency: 10 dB pad in");
+    machine_gpib_set_remote(&m, false);
     app_init();
     poll_all();
 }
@@ -1427,6 +1456,222 @@ static void test_level_entry_errors(void)
     poll_all();
 }
 
+static void copy_screen(char rows[SCREEN_ROWS][LINE_SIZE])
+{
+    FILE *tmp = tmpfile();
+
+    machine_print_screen(&m, tmp);
+    rewind(tmp);
+    read_screen_lines(tmp, rows, SCREEN_ROWS);
+    fclose(tmp);
+}
+
+/* RS brings back the whole screen after a controller has drawn its own, in every mode. */
+static void test_restore_screen(void)
+{
+    static const struct {
+        const char *name;
+        const char *setup; /* space between the lines */
+    } modes[] = {
+        {"receiver test", "RX"},
+        {"receiver test, field selected", "RX RGLV"},
+        {"receiver test, scope", "RX SC"},
+        {"transmitter test", "TX AGFR"},
+        {"transmitter test, scope", "TX SC"},
+        {"DUPLEX", "DX"},
+        {"audio test", "RX AG"},
+        {"audio test, scope", "RX AG SC"},
+        {"HELP", "RX HP"},
+        {"HELP, parameters", "RX HP XE"},
+        {"TONES", "RX TN"},
+        {"TONES, CCIR", "RX TN XB"},
+    };
+    char before[SCREEN_ROWS][LINE_SIZE], after[SCREEN_ROWS][LINE_SIZE];
+    char line[32], settings[16][200];
+    int count = 0;
+
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        char setup[32], what[96];
+
+        app_init();
+        poll_all();
+        machine_gpib_set_remote(&m, true);
+        strcpy(setup, modes[i].setup);
+        for (char *command = strtok(setup, " "); command; command = strtok(NULL, " "))
+            gpib_send_line(command);
+        copy_screen(before);
+        gpib_send_line("SPBD1CSWR5,14,MESSAGE");
+        gpib_send_line("DS");
+        snprintf(what, sizeof what, "%s: a message on the screen", modes[i].name);
+        check_row(14, "MESSAGE", what);
+        gpib_send_line("RS");
+        copy_screen(after);
+        for (int row = 0; row < SCREEN_ROWS; row++) {
+            if (strcmp(after[row], before[row])) {
+                printf("FAIL: %s: row %d after RS is '%s', was '%s'\n", modes[i].name, row, after[row], before[row]);
+                failures++;
+            }
+        }
+        for (int n = 0; n < 3 && (help_active() || tones_active()); n++)
+            gpib_send_line("XG"); /* RETURN, from a page first to the menu */
+        check_value(help_active() || tones_active(), 0, "menu closed");
+    }
+
+    /* As the operating manual shows it for a halted instrument: RS ends HOLD too. */
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    gpib_send_line("HD1CS");
+    check_value(app_held(), 1, "HD1");
+    gpib_send_line("RS");
+    check_value(app_held(), 0, "RS ends HOLD");
+    check_value(screen_has("HOLD"), 0, "no HOLD box after RS");
+
+    /* A half-typed entry and a prompt end, the field stays selected. */
+    gpib_send_line("RGFR12");
+    check_row(2, "gen freq: 12 ", "half-typed frequency");
+    gpib_send_line("RS");
+    check_row(2, "gen freq: 300.00000MHz", "RS drops a half-typed frequency");
+    gpib_send_line("ST1");
+    check_row(0, "STORE1", "STORE prompt");
+    gpib_send_line("RS");
+    check_value(screen_has("STORE"), 0, "RS drops the STORE prompt");
+    gpib_send_line("145MZ");
+    check_text(readings_get(READING_GEN_FREQ), "145.00000MHz", "digits after RS are a frequency again");
+
+    /* The readings stay readable: no NULL until the next measurement. */
+    gpib_send_line("RD6");
+    gpib_read_line(line, sizeof line);
+    gpib_send_line("RSRD6");
+    gpib_read_line(settings[0], sizeof settings[0]);
+    check_value(line[0] >= '0' && line[0] <= '9', 1, "an AF level before RS");
+    check_text(settings[0], line, "AF level right after RS");
+
+    /* Nor does it make readings valid that were not: just after TX there is no power reading yet. */
+    gpib_send_line("TX");
+    for (int i = 0; i < 2000; i++)
+        poll_all();
+    check_value(readings_get(READING_POWER)[0] != 0, 1, "a power reading in the transmitter test");
+    gpib_send_line("RX");
+    gpib_send_line("TXRD2");
+    gpib_read_line(line, sizeof line);
+    gpib_send_line("RX");
+    gpib_send_line("TXRSRD2");
+    gpib_read_line(settings[0], sizeof settings[0]);
+    check_text(line, "NULL", "power right after TX");
+    check_text(settings[0], line, "power right after TX and RS");
+    gpib_send_line("RX");
+
+    /* The string from SV ends with RS: it also brings the instrument out of HOLD. */
+    m.eeprom[0x6BB] = 0; /* DU allowed */
+    gpib_send_line("SV");
+    while (count < 16) {
+        gpib_read_line(settings[count], sizeof settings[count]);
+        if (!strcmp(settings[count++], "RS"))
+            break;
+    }
+    check_text(settings[count - 1], "RS", "last line of SV");
+    copy_screen(before);
+    gpib_send_line("TX");
+    gpib_send_line("HD1CS");
+    for (int i = 0; i < count; i++)
+        gpib_send_line(settings[i]);
+    copy_screen(after);
+    check_value(app_held(), 0, "SV string: not held");
+    check_text(after[0], before[0], "SV string: title");
+    check_text(after[2], before[2], "SV string: frequency");
+    check_text(after[19], before[19], "SV string: bar chart scale");
+
+    /* An increment stays selected, as in the original: digits after RS go there. */
+    gpib_send_line("RXRGFRDI12");
+    gpib_send_line("RS");
+    gpib_send_line("1MZ");
+    check_text(readings_get(READING_GEN_FREQ), "145.00000MHz", "frequency unchanged after RS in an increment");
+    check_row(2, "INC:1MHz", "the increment takes the digits after RS");
+    machine_gpib_set_remote(&m, false);
+
+    /* The end of the overload warning does the same as RS, as in the original. */
+    app_init();
+    poll_all();
+    PRESS(KEY_HOLD_DISPLAY);
+    machine_set_overheat(&m, true);
+    for (int i = 0; i < 5; i++)
+        poll_all();
+    check_value(overload_active(), 1, "overload warning shown");
+    machine_set_overheat(&m, false);
+    poll_all();
+    check_value(app_held(), 0, "the overload warning ends HOLD");
+    check_row(0, "RECEIVER TEST", "receiver test after the overload warning");
+    PRESS(KEY_STORE, KEY_1);
+    machine_set_overheat(&m, true);
+    poll_all();
+    machine_set_overheat(&m, false);
+    poll_all();
+    PRESS(KEY_RF_GEN, KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_MHZ);
+    check_text(readings_get(READING_GEN_FREQ), "145.00000MHz", "no STORE prompt left after the overload warning");
+
+    app_init();
+    poll_all();
+}
+
+/* The registers a mode or the self test switches, which a device clear must set back. */
+static const uint16_t mode_registers[] = {REG_ROUTING, REG_AF_FILTER, REG_RANGE_E3D, REG_RANGE_E3E, REG_ATTEN, REG_SYNTH_DATA};
+
+/* A device clear starts the instrument afresh from any mode or menu, as the original does. */
+static void test_device_clear_in_menus(void)
+{
+    static const struct {
+        const char *name;
+        uint8_t keys[6];
+        uint8_t count;
+        uint8_t menu;
+    } cases[] = {
+        {"HELP", {KEY_HELP}, 1, 1},
+        {"self test", {KEY_HELP, KEY_SCOPE}, 2, 1},
+        {"calibration data menu", {KEY_HELP, KEY_BAR_CHART, KEY_2, KEY_9, KEY_5}, 5, 1},
+        {"register menu", {KEY_HELP, KEY_BAR_CHART, KEY_2, KEY_9, KEY_5, KEY_TONES}, 6, 1},
+        {"TONES", {KEY_TONES}, 1, 1},
+        {"transmitter test", {KEY_TX}, 1, 0},
+        {"audio test", {KEY_AF_GEN}, 1, 0},
+        {"DUPLEX", {KEY_DUPLEX}, 1, 0},
+        {"transmitter test, self test", {KEY_TX, KEY_HELP, KEY_SCOPE}, 3, 1},
+    };
+    uint8_t fresh[sizeof mode_registers / sizeof mode_registers[0]];
+    char what[96];
+
+    app_init();
+    poll_all();
+    for (size_t r = 0; r < sizeof fresh; r++)
+        fresh[r] = m.io[mode_registers[r] - IO_BASE];
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        app_init();
+        poll_all();
+        press(cases[i].keys, cases[i].count);
+        for (int n = 0; n < 50; n++)
+            poll_all(); /* the self test switches its loop */
+        if (cases[i].menu) {
+            snprintf(what, sizeof what, "%s: open", cases[i].name);
+            check_value(help_active() || tones_active(), 1, what);
+        }
+        app_init(); /* a device clear */
+        poll_all();
+        snprintf(what, sizeof what, "%s: closed by a device clear", cases[i].name);
+        check_value(help_active() || tones_active() || selftest_active() || service_active() || regmenu_active(), 0,
+                    what);
+        snprintf(what, sizeof what, "%s: receiver test after a device clear", cases[i].name);
+        check_row(0, "RECEIVER TEST", what);
+        for (size_t r = 0; r < sizeof fresh; r++) {
+            snprintf(what, sizeof what, "%s: %04X after a device clear", cases[i].name, mode_registers[r]);
+            check_value(m.io[mode_registers[r] - IO_BASE], fresh[r], what);
+        }
+        snprintf(what, sizeof what, "%s: keys work after a device clear", cases[i].name);
+        PRESS(KEY_TX);
+        check_value(app_is_transmit(), 1, what);
+    }
+    app_init();
+    poll_all();
+}
+
 /* Text from the host to the serial port; then the instrument runs long enough to answer. */
 static void serial_send(const char *text, int polls)
 {
@@ -1453,6 +1698,33 @@ static void check_serial(const char *text, const char *expected, const char *wha
 {
     serial_send(text, 50);
     check_text(serial_take(), expected, what);
+}
+
+static void open_port_with_lines(void)
+{
+    serial_open();
+    serial_send("++addr 6\rRD27\r", 0);
+}
+
+/* A program opens the serial port while a line from the GPIB board runs (here PO, which waits for
+ * the EEPROM). Its first lines run at once, and their answers stay for it to read. */
+static void test_serial_opened_during_bus_line(void)
+{
+    char expected[32];
+
+    app_init();
+    poll_all();
+    serial_close();
+    m.eeprom[0x6BB] = 0; /* PO allowed */
+    snprintf(expected, sizeof expected, "%s\r\n", readings_get(READING_GEN_FREQ));
+    delay_hook = open_port_with_lines;
+    gpib_send_line("PO63124,0"); /* F694, not used */
+    check_value(delay_hook == 0, 1, "the port opened during the PO line");
+    check_serial("++read eoi\r", expected, "answer to the first line after the port opened");
+    serial_close();
+    serial_send("", 2);
+    app_init();
+    poll_all();
 }
 
 /* The serial port acts as an AR488 adapter with the instrument on its bus. */
@@ -2185,7 +2457,10 @@ int main(int argc, char **argv)
         test_sensitivity_search();
         test_af_default();
         test_level_entry_errors();
+        test_restore_screen();
+        test_device_clear_in_menus();
         test_serial();
+        test_serial_opened_during_bus_line();
         test_parse_entry();
         test_firmware_update();
         test_power_on_boot_loader();

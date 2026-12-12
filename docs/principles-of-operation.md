@@ -406,7 +406,9 @@ While the bit is set, everything else stops, and keys and the knob are ignored:
 1. The screen shows `REMOVE RF INPUT` in large letters.
 2. After about 2.3 s the warning tone starts. It is a short rising sweep, repeated. The firmware
    makes it by toggling a filter switch at audio rate. The hardware turns the volume up by itself.
-3. When the bit clears, the filter and the screen are restored. Held readings stay on the screen.
+3. When the bit clears, the filter is restored and the instrument goes back to measuring, as
+   after the GPIB command `RS`. HOLD, a half-typed entry and a `STORE` or `RECALL` prompt end. An
+   open HELP or TONES page is drawn again.
 
 ## Keys and number entry
 
@@ -463,7 +465,9 @@ There are 37 storage slots of 45 bytes in the EEPROM. See [data-formats.md](data
 While running, the firmware keeps the current settings in the NOVRAM. When power fails, the
 NOVRAM hardware saves them by itself.
 
-A GPIB device clear returns to the default settings, but does not change what `RECALL 00` gets.
+A GPIB device clear returns to the receiver test with the default settings, from any mode, and
+closes any menu, the self test and the calibration data menu included. It does not change what
+`RECALL 00` gets.
 
 ## HELP and parameters
 

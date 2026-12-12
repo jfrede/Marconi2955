@@ -59,6 +59,11 @@ typedef enum {
 
 void gpib_serial_signal(gpib_serial_event event);
 
+/* The session of the port (see hal_serial_session) as ar488 sees it, before it takes a byte. A
+ * program may open the port while a line from the GPIB board runs: the serial side must start
+ * afresh before the first line of that program runs, not after. */
+void gpib_serial_session(uint16_t session);
+
 /* One data byte from the controller; eoi marks the last byte of a message. A line runs as soon
  * as it is complete. */
 void gpib_serial_receive(uint8_t byte, uint8_t eoi);

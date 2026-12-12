@@ -250,6 +250,19 @@ static uint8_t last_session[SETTINGS_IMAGE_SIZE];
 static bargraph sinad_bar, volts_bar;
 
 static uint8_t sens_box_shown;
+
+/* The entry cursor of the receiver test, while it is on the screen. */
+static struct {
+    uint8_t col, row, shown;
+} cursor;
+
+/* A new screen for the mode: the cursor is gone with the rest. */
+static void clear_screen(void)
+{
+    screen_clear();
+    cursor.shown = 0;
+}
+
 static uint8_t front_panel_key; /* the key being handled comes from the front panel, not GPIB */
 
 static void entry_clear(void)
@@ -354,8 +367,17 @@ static void draw_bar_charts(void)
 }
 
 /* At power-on and on device clear. */
+static void leave_audio_if_active(void);
+static void leave_duplex(void);
+static void leave_transmit_if_active(void);
+
+/* At power-on and on a device clear, which can come in any mode and menu. */
 void app_init(void)
 {
+    help_close();
+    leave_audio_if_active();
+    leave_duplex();
+    leave_transmit_if_active();
     app.rf_freq = 30000000L;
     app.rf_level = -1000;
     app.rf_freq_inc = 0;
@@ -400,7 +422,7 @@ void app_init(void)
     entry_clear();
     sens_stop();
     sens_box_shown = 0;
-    screen_clear();
+    clear_screen();
     readings_clear();
     level_entered(); /* no hysteresis from the level before a device clear */
     output_rf_level();
@@ -990,32 +1012,37 @@ static void draw_second_label(void)
     }
 }
 
+/* The cell of the entry cursor is shared with the band name and the S units, so it is erased
+ * before they are drawn. */
+static void erase_cursor(void)
+{
+    if (cursor.shown)
+        screen_put(cursor.col, cursor.row, ' ');
+    cursor.shown = 0;
+}
+
 /* Shows where the next digit of a keypad entry goes. */
 static void draw_cursor(void)
 {
-    static uint8_t cursor_col, cursor_row, cursor_shown;
-
-    if (cursor_shown)
-        screen_put(cursor_col, cursor_row, ' ');
-    cursor_shown = 0;
+    erase_cursor();
     if (!app.entry_len || app.duplex)
         return;
     if (app.entering_inc) {
-        cursor_col = INC_VALUE_COL;
-        cursor_row = app.group == GROUP_RF ? (app.field == FIELD_LEVEL ? 5 : 3) : (app.field == FIELD_LEVEL ? 9 : 7);
+        cursor.col = INC_VALUE_COL;
+        cursor.row = app.group == GROUP_RF ? (app.field == FIELD_LEVEL ? 5 : 3) : (app.field == FIELD_LEVEL ? 9 : 7);
     } else if (app.group == GROUP_SINAD) {
-        cursor_col = VALUE_COL;
-        cursor_row = SECOND_READING_ROW + 1;
+        cursor.col = VALUE_COL;
+        cursor.row = SECOND_READING_ROW + 1;
     } else if (app.field == FIELD_FREQ) {
-        cursor_col = VALUE_COL;
-        cursor_row = app.group == GROUP_RF ? 3 : 7;
+        cursor.col = VALUE_COL;
+        cursor.row = app.group == GROUP_RF ? 3 : 7;
     } else {
-        cursor_col = VALUE_COL;
-        cursor_row = app.group == GROUP_RF ? 5 : 9;
+        cursor.col = VALUE_COL;
+        cursor.row = app.group == GROUP_RF ? 5 : 9;
     }
-    cursor_col = (uint8_t)(cursor_col + app.entry_len);
-    screen_put(cursor_col, cursor_row, SCREEN_CURSOR);
-    cursor_shown = 1;
+    cursor.col = (uint8_t)(cursor.col + app.entry_len);
+    screen_put(cursor.col, cursor.row, SCREEN_CURSOR);
+    cursor.shown = 1;
 }
 
 
@@ -1047,6 +1074,7 @@ void app_redraw(void)
         return;
     }
 
+    erase_cursor();
     screen_print(10, 0, "RECEIVER TEST");
     for (uint8_t col = 10; col < 23; col++)
         screen_put(col, 1, SCREEN_UNDERLINE);
@@ -1563,7 +1591,7 @@ static void capture_settings(instrument_settings *s)
 
 static void show_audio_screen(void)
 {
-    screen_clear();
+    clear_screen();
     readings_clear();
     app.scope_shown = 0;
     draw_bar_charts();
@@ -1600,7 +1628,7 @@ static void leave_audio_if_active(void)
 
 static void show_receiver_screen(void)
 {
-    screen_clear();
+    clear_screen();
     readings_clear();
     output_rf_level();
     output_rf_freq();
@@ -1639,7 +1667,7 @@ static void output_rf_level(void)
 
 static void show_duplex_screen(void)
 {
-    screen_clear();
+    clear_screen();
     readings_clear();
     output_rf_level();
     output_rf_freq();
@@ -2258,6 +2286,40 @@ void app_restore_screen(void)
         }
     }
     gpib_redraw_indicators();
+}
+
+/* Draws an open HELP or TONES menu again; returns 0 if there is none. */
+static uint8_t redraw_menu(void)
+{
+    if (help_active())
+        help_redraw();
+    else if (tones_active())
+        tones_redraw();
+    else
+        return 0;
+    return 1;
+}
+
+void app_return_to_measuring(const instrument_settings *settings)
+{
+    end_sensitivity();
+    app.held = 0;
+    app.prompt = 0;
+    app.prompt_cursor = 0;
+    entry_clear();
+    if (settings)
+        apply_settings(settings); /* draws the whole screen of the new mode */
+    if (redraw_menu())
+        return;
+    if (settings) {
+        gpib_redraw_indicators();
+        return;
+    }
+    /* A controller may read right away, as from the original. The screen shows the readings again
+     * with the next measurement. */
+    readings_keep();
+    app_restore_screen();
+    readings_restore_cleared();
 }
 
 void app_draw_external_attenuator(uint8_t col, uint8_t row, uint8_t bnc)

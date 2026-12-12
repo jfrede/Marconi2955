@@ -8,7 +8,8 @@
 
 /*
  * Serial load on REG_SYNTH_DATA: bits 6-4 select the strobe, the low nibble is data.
- * Bit 7 belongs to the attenuator and is kept in aux_bit.
+ * Bit 7 switches the 10 dB pad of the attenuator. Each write keeps it as last written, also by the
+ * register menu or PO, so that it always matches what the level setting reads back.
  */
 #define SYNTH_DATA 0x70u
 #define SYNTH_STROBE_COARSE 0x60u
@@ -68,7 +69,6 @@ static const track_table track_tables[] = {
 };
 
 static int16_t last_band = -1;
-static uint8_t aux_bit = SYNTH_AUX;
 static const synth_band *current_band = bands;
 static double current_synth_hz;
 static uint8_t am_selected;
@@ -84,16 +84,26 @@ static void write_routing(void)
                                                     : ((pm_selected ? ROUTING_PM : ROUTING_FM) | current_band->routing))));
 }
 
+/* Out (high) until the first write, as the attenuator starts. */
+static uint8_t aux_bit(void)
+{
+    uint8_t last = SYNTH_AUX;
+
+    hal_last_written(REG_SYNTH_DATA, &last);
+    return (uint8_t)(last & SYNTH_AUX);
+}
+
 void synth_set_aux(uint8_t high)
 {
-    aux_bit = high ? SYNTH_AUX : 0;
-    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_DATA | aux_bit));
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_DATA | (high ? SYNTH_AUX : 0u)));
 }
 
 static void load_digit(uint8_t strobe, uint8_t digit)
 {
-    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_DATA | aux_bit | digit));
-    hal_write(REG_SYNTH_DATA, (uint8_t)(strobe | aux_bit | digit));
+    uint8_t aux = aux_bit();
+
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_DATA | aux | digit));
+    hal_write(REG_SYNTH_DATA, (uint8_t)(strobe | aux | digit));
 }
 
 /* Interpolates a tracking DAC value from an EEPROM table. */
@@ -184,8 +194,8 @@ void synth_set_frequency(int32_t freq_10hz)
         load_digit(SYNTH_STROBE_COARSE, coarse[i]);
     for (i = 0; i < DIGITS_PER_BLOCK; i++)
         load_digit(SYNTH_STROBE_FINE, fine[i]);
-    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_START | aux_bit));
-    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_END | aux_bit));
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_START | aux_bit()));
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_END | aux_bit()));
 
     if (!am_selected)
         hal_write(REG_IF_CORRECTION, (uint8_t)(synth_hz / IF_CORRECTION_STEP_HZ));

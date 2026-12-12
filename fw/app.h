@@ -19,8 +19,16 @@ void app_power_on(void);
  */
 void app_firmware_update(void);
 
-/* Restores the screen of the current mode, after HELP or the overload warning. */
+/* Restores the screen of the current mode, after HELP or TONES. */
 void app_restore_screen(void);
+
+/*
+ * The GPIB command RS and the end of the overload warning: the whole screen again, whatever has
+ * been drawn over it, and back to measuring. HOLD, a half-typed entry, a STORE or RECALL prompt and
+ * a sensitivity search end; an open HELP or TONES menu is drawn again instead. With settings (not
+ * NULL) the instrument takes them over first.
+ */
+void app_return_to_measuring(const instrument_settings *settings);
 
 /* Which input the overload warning most likely means. */
 typedef enum { OVERLOAD_INPUT_N, OVERLOAD_INPUT_BNC, OVERLOAD_INPUT_EITHER } overload_input;

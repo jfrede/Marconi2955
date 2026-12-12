@@ -1,5 +1,7 @@
 #include "gpib.h"
 
+#include <stddef.h>
+
 #include "ar488.h"
 #include "app.h"
 #include "bargraph.h"
@@ -609,6 +611,21 @@ static void put_settings(void)
     put_char('\n');
 }
 
+/* Undoes CS, WR, BX, DS, SP and BD, and takes over settings received before. */
+static void restore_screen(void)
+{
+    instrument_settings settings = {0};
+    uint8_t received = gpib.settings_received;
+
+    screen_set_output(1);
+    bargraph_set_hidden(0);
+    gpib.suppress_indicators = 0;
+    gpib.settings_received = 0;
+    if (received)
+        settings_from_image(gpib.settings_image, &settings);
+    app_return_to_measuring(received ? &settings : NULL);
+}
+
 static void write_poke_flag(uint8_t value)
 {
     hal_write(PARAM_STORE_DISABLE, value);
@@ -709,21 +726,7 @@ static void run_command(char first, char second)
         gpib.suppress_indicators = 1;
         break;
     case ('R' << 8) | 'S':
-        screen_set_output(1);
-        bargraph_set_hidden(0);
-        gpib.suppress_indicators = 0;
-        if (gpib.settings_received) {
-            instrument_settings settings = {0};
-
-            gpib.settings_received = 0;
-            settings_from_image(gpib.settings_image, &settings);
-            app_set_settings(&settings);
-        }
-        if (app_is_transmit())
-            tx_refresh();
-        else
-            app_redraw();
-        gpib_redraw_indicators();
+        restore_screen();
         break;
     case ('S' << 8) | 'V':
         put_settings();
@@ -1121,12 +1124,15 @@ static void serial_changed(uint16_t session)
     gpib_redraw_indicators();
 }
 
-void gpib_poll(void)
+void gpib_serial_session(uint16_t session)
 {
-    uint16_t session = hal_serial_session();
-
     if (session != gpib.serial_session)
         serial_changed(session);
+}
+
+void gpib_poll(void)
+{
+    gpib_serial_session(hal_serial_session());
     if (gpib.present && (!gpib.serial_open || gpib.talk_only))
         poll_bus();
     ar488_poll();

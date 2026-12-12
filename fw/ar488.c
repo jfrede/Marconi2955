@@ -789,6 +789,8 @@ void ar488_poll(void)
     uint32_t started_ms = hal_millis();
     int16_t byte;
 
+    gpib_serial_session(session);
+
     if (!ar.started || session != ar.session) {
         ar.started = 1;
         ar.session = session;

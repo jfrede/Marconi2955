@@ -395,6 +395,11 @@ uint8_t regmenu_active(void)
     return rm.active;
 }
 
+void regmenu_close(void)
+{
+    rm.active = 0;
+}
+
 void regmenu_key(uint8_t code)
 {
     int8_t digit = key_digit(code);

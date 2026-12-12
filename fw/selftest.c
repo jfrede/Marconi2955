@@ -153,7 +153,7 @@ static void configure_generator(void)
     modulation_apply(&mod);
 }
 
-static void begin_test(void)
+static void draw_active_test(void)
 {
     char text[6];
 
@@ -163,6 +163,11 @@ static void begin_test(void)
     text[3] = 0;
     screen_print(COL_NUMBER, test_row(), text);
     draw_status("ACTIVE");
+}
+
+static void begin_test(void)
+{
+    draw_active_test();
     print_field(COL_CODE, test_row(), "", 2u);
     print_field(COL_MEASURED, test_row(), "", MEASURED_WIDTH);
     configure_generator();
@@ -323,6 +328,14 @@ uint8_t selftest_active(void)
     return st.phase != PHASE_OFF;
 }
 
+void selftest_stop(void)
+{
+    if (st.phase == PHASE_OFF)
+        return;
+    st.phase = PHASE_OFF;
+    tx_selftest_end();
+}
+
 void selftest_poll(void)
 {
     if (st.phase != PHASE_RUNNING)
@@ -348,7 +361,10 @@ void selftest_key(uint8_t code)
     }
 }
 
+/* The results of the tests before are not kept, so their rows stay empty. */
 void selftest_redraw(void)
 {
     draw_screen();
+    if (st.phase == PHASE_RUNNING)
+        draw_active_test();
 }

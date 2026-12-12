@@ -647,6 +647,15 @@ uint8_t help_active(void)
     return view != VIEW_CLOSED;
 }
 
+void help_close(void)
+{
+    selftest_stop();
+    service_close();
+    view = VIEW_CLOSED;
+    access_position = 0;
+    atten_entry_row = 0;
+}
+
 void help_selftest_closed(uint8_t single_step)
 {
     if (single_step)

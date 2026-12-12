@@ -6,6 +6,7 @@
 
 void regmenu_open(void);
 uint8_t regmenu_active(void);
+void regmenu_close(void); /* without drawing */
 void regmenu_key(uint8_t code);
 void regmenu_knob(int8_t direction);
 void regmenu_poll(void);

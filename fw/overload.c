@@ -1,11 +1,11 @@
 #include "overload.h"
 
+#include <stddef.h>
+
 #include "app.h"
 #include "hal.h"
-#include "help.h"
 #include "meter.h"
 #include "regs.h"
-#include "tones.h"
 #include "screen.h"
 
 #define STATUS_OVERLOAD 0x01u
@@ -122,12 +122,7 @@ static void end_warning(void)
     if (state == STATE_SOUNDING)
         meter_set_filter_extra(METER_FILTER_MASK, saved_filter);
     state = STATE_CLEAR;
-    if (help_active())
-        help_redraw();
-    else if (tones_active())
-        tones_redraw();
-    else
-        app_restore_screen();
+    app_return_to_measuring(NULL);
 }
 
 uint8_t overload_poll(void)

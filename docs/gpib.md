@@ -110,9 +110,15 @@ file as a programmer that read the chip, and `restore` changed one unused byte a
 | `CS` | Clear the screen |
 | `WRc,r,text` | Write text at column c, row r |
 | `SP` | Stop updating the GPIB indicators |
-| `RS` | Restore the normal screen |
+| `RS` | Restore the normal screen and go back to measuring, see below |
 | `DS`, `ES` | Stop or allow all writing on the screen, including `CS`, `WR` and `BX` |
 | `BXn,m` | Boxes beside the mode keys. n: bit 0 is the top key. m: length, plus 64 to clear the screen first, 32 for `CONTINUE`, 128 for `RETURN`. |
+
+`RS` draws the whole screen of the present mode again and undoes `CS`, `WR`, `BX`, `DS`, `SP` and
+`BD`. It also ends HOLD, a half-typed entry and a `STORE` or `RECALL` prompt. The selected field
+stays, an increment too, as in the original: the next digits go there. Readings stay readable; the
+screen shows them again with the next measurement. An open HELP or TONES page is drawn again; the
+original goes back to the first page of HELP.
 
 ## Remote state
 
