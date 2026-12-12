@@ -310,8 +310,8 @@ static void test_mod_presets(void)
 
 static void read_screen_lines(FILE *f, char lines[][LINE_SIZE], int count);
 
-/* Checks that a screen row, as the emulator prints it, contains the text. */
-static void check_row(int row, const char *text, const char *what)
+/* Checks whether a screen row, as the emulator prints it, contains the text. */
+static void check_row_has(int row, const char *text, int wanted, const char *what)
 {
     char rows[SCREEN_ROWS][LINE_SIZE];
     FILE *tmp = tmpfile();
@@ -320,10 +320,16 @@ static void check_row(int row, const char *text, const char *what)
     rewind(tmp);
     read_screen_lines(tmp, rows, SCREEN_ROWS);
     fclose(tmp);
-    if (!strstr(rows[row], text)) {
-        printf("FAIL: %s: row %d is '%s', expected '%s'\n", what, row, rows[row], text);
+    if ((strstr(rows[row], text) != NULL) != (wanted != 0)) {
+        printf("FAIL: %s: row %d is '%s', %s '%s'\n", what, row, rows[row],
+               wanted ? "expected" : "unexpected", text);
         failures++;
     }
+}
+
+static void check_row(int row, const char *text, const char *what)
+{
+    check_row_has(row, text, 1, what);
 }
 
 static void check_value(long got, long expected, const char *what)
@@ -1614,6 +1620,133 @@ static void test_restore_screen(void)
     poll_all();
 }
 
+/* Settings sent while HELP or TONES is open take effect when it closes, as in the original. */
+static void test_settings_wait_for_menu(void)
+{
+    static const struct {
+        const char *name;
+        const char *open;
+    } menus[] = {
+        {"HELP", "HP"},
+        {"TONES", "TN"},
+        {"self test", "HPXF"},
+    };
+    char lines[8][200], what[96];
+    int count = 0;
+
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    m.eeprom[0x6BB] = 0; /* DU allowed */
+    gpib_send_line("RGFR145MZ");
+    gpib_send_line("SV");
+    while (count < 8) {
+        gpib_read_line(lines[count], sizeof lines[count]);
+        if (!strcmp(lines[count++], "RS"))
+            break;
+    }
+    for (size_t i = 0; i < sizeof menus / sizeof menus[0]; i++) {
+        gpib_send_line("RGFR300MZ");
+        gpib_send_line(menus[i].open);
+        for (int n = 0; n < count; n++)
+            gpib_send_line(lines[n]);
+        snprintf(what, sizeof what, "%s: still open after the settings", menus[i].name);
+        check_value(help_active() || tones_active(), 1, what);
+        snprintf(what, sizeof what, "%s: the settings wait", menus[i].name);
+        check_text(readings_get(READING_GEN_FREQ), "300.00000MHz", what);
+        for (int n = 0; n < 3 && (help_active() || tones_active()); n++)
+            gpib_send_line("XG"); /* RETURN */
+        snprintf(what, sizeof what, "%s: the settings after the menu", menus[i].name);
+        check_text(readings_get(READING_GEN_FREQ), "145.00000MHz", what);
+        check_row(0, "RECEIVER TEST", what);
+    }
+
+    /* A device clear drops them. */
+    gpib_send_line("RGFR300MZ");
+    gpib_send_line("HP");
+    for (int n = 0; n < count; n++)
+        gpib_send_line(lines[n]);
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    gpib_send_line("HPXG");
+    check_text(readings_get(READING_GEN_FREQ), "300.00000MHz", "settings dropped by a device clear");
+
+    machine_gpib_set_remote(&m, false);
+    app_init();
+    poll_all();
+}
+
+/* As in the original, the GPIB indicators stay off the menus and come back when they close. */
+static void test_no_indicators_over_menus(void)
+{
+    static const struct {
+        const char *name;
+        const char *open;
+    } menus[] = {
+        {"HELP", "HP"},
+        {"TONES", "TN"},
+        {"self test", "HPXF"},
+        {"sequential tones", "TNXC"},
+    };
+    char line[32], what[96];
+
+    for (size_t i = 0; i < sizeof menus / sizeof menus[0]; i++) {
+        app_init();
+        poll_all();
+        machine_gpib_set_remote(&m, true);
+        gpib_send_line(menus[i].open);
+        gpib_send_line("RD27");
+        gpib_read_line(line, sizeof line);
+        poll_all();
+        snprintf(what, sizeof what, "%s: no REM over the menu", menus[i].name);
+        check_row_has(16, "rem", 0, what);
+        snprintf(what, sizeof what, "%s: no LCL over the menu", menus[i].name);
+        check_row_has(29, "LCL", 0, what);
+        for (int n = 0; n < 3 && app_menu_open(); n++)
+            gpib_send_line("XG"); /* RETURN */
+        poll_all();
+        snprintf(what, sizeof what, "%s: REM after the menu", menus[i].name);
+        check_row_has(16, "rem", 1, what);
+        snprintf(what, sizeof what, "%s: LCL after the menu", menus[i].name);
+        check_row_has(29, "LCL", 1, what);
+    }
+    machine_gpib_set_remote(&m, false);
+    app_init();
+    poll_all();
+}
+
+/* After a change of demodulator, the last reading is not given in the new unit, not even over GPIB. */
+static void test_mod_reading_after_demodulator_change(void)
+{
+    char line[32];
+
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    gpib_send_line("TXFM");
+    for (int i = 0; i < 2000; i++)
+        poll_all();
+    gpib_send_line("RD4");
+    gpib_read_line(line, sizeof line);
+    check_value(strstr(line, "kHz") != NULL, 1, "FM reading in kHz");
+    gpib_send_line("AMRD4RD9RD10");
+    gpib_read_line(line, sizeof line);
+    check_text(line, "NULL", "modulation level right after AM");
+    gpib_read_line(line, sizeof line);
+    check_text(line, "NULL", "positive peak right after AM");
+    gpib_read_line(line, sizeof line);
+    check_text(line, "NULL", "negative peak right after AM");
+    for (int i = 0; i < 2000; i++)
+        poll_all();
+    gpib_send_line("RD4");
+    gpib_read_line(line, sizeof line);
+    check_value(strchr(line, '%') != NULL, 1, "AM reading in percent");
+    machine_gpib_set_remote(&m, false);
+    app_init();
+    poll_all();
+}
+
 /* The registers a mode or the self test switches, which a device clear must set back. */
 static const uint16_t mode_registers[] = {REG_ROUTING, REG_AF_FILTER, REG_RANGE_E3D, REG_RANGE_E3E, REG_ATTEN, REG_SYNTH_DATA};
 
@@ -2459,6 +2592,9 @@ int main(int argc, char **argv)
         test_level_entry_errors();
         test_restore_screen();
         test_device_clear_in_menus();
+        test_settings_wait_for_menu();
+        test_mod_reading_after_demodulator_change();
+        test_no_indicators_over_menus();
         test_serial();
         test_serial_opened_during_bus_line();
         test_parse_entry();

@@ -251,6 +251,10 @@ static bargraph sinad_bar, volts_bar;
 
 static uint8_t sens_box_shown;
 
+/* Settings from GPIB that wait until HELP or TONES closes, as in the original. */
+static instrument_settings pending_settings;
+static uint8_t settings_pending;
+
 /* The entry cursor of the receiver test, while it is on the screen. */
 static struct {
     uint8_t col, row, shown;
@@ -378,6 +382,7 @@ void app_init(void)
     leave_audio_if_active();
     leave_duplex();
     leave_transmit_if_active();
+    settings_pending = 0;
     app.rf_freq = 30000000L;
     app.rf_level = -1000;
     app.rf_freq_inc = 0;
@@ -2255,6 +2260,13 @@ void app_restore_screen(void)
 {
     uint8_t scope = app.scope_shown;
 
+    if (settings_pending) {
+        settings_pending = 0;
+        apply_settings(&pending_settings); /* draws the whole screen of the new mode */
+        gpib_redraw_indicators();
+        return;
+    }
+
     /* Every mode sets its RF level again here, as the register menu and the calibration data menu
      * may have changed it. */
     if (app.audio) {
@@ -2289,6 +2301,11 @@ void app_restore_screen(void)
 }
 
 /* Draws an open HELP or TONES menu again; returns 0 if there is none. */
+uint8_t app_menu_open(void)
+{
+    return help_active() || tones_active();
+}
+
 static uint8_t redraw_menu(void)
 {
     if (help_active())
@@ -2307,11 +2324,16 @@ void app_return_to_measuring(const instrument_settings *settings)
     app.prompt = 0;
     app.prompt_cursor = 0;
     entry_clear();
-    if (settings)
-        apply_settings(settings); /* draws the whole screen of the new mode */
-    if (redraw_menu())
+    if (redraw_menu()) {
+        /* The menu and a running self test go on with the settings they have. */
+        if (settings) {
+            pending_settings = *settings;
+            settings_pending = 1;
+        }
         return;
+    }
     if (settings) {
+        apply_settings(settings); /* draws the whole screen of the new mode */
         gpib_redraw_indicators();
         return;
     }

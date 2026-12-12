@@ -1648,8 +1648,13 @@ static void apply_scope_gain(void)
 
 static void select_mod(mod_kind mod)
 {
-    if (mod != tx.mod)
+    if (mod != tx.mod) {
+        /* Not even over GPIB is the last reading given in the new unit. */
         tx.mod_outdated = 1;
+        readings_set(READING_MOD_LEVEL, "");
+        readings_set(READING_PEAK_POS, "");
+        readings_set(READING_PEAK_NEG, "");
+    }
     tx.mod = mod;
     if (!tx.scope_shown)
         apply_scope_gain();

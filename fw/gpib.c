@@ -959,7 +959,8 @@ void gpib_redraw_indicators(void)
     uint8_t addressed = gpib.addressed && !gpib.serial_open; /* by the controller on the bus */
     uint8_t active = in_remote() || addressed || gpib.request_shown;
 
-    if (gpib.suppress_indicators || (!active && !gpib.indicators_shown))
+    /* The menus have no room for them, as in the original; they come back when the menu closes. */
+    if (gpib.suppress_indicators || app_menu_open() || (!active && !gpib.indicators_shown))
         return;
     gpib.indicators_shown = active;
     draw_indicator(INDICATOR_REM_ROW, "REM", active && in_remote());

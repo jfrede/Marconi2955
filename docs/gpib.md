@@ -79,7 +79,9 @@ Number characters typed in a command act like the keypad.
 **These can overwrite calibration data.** `SV` output contains these commands. Do not send it to
 an instrument unless you mean to.
 
-A `DU` to `EC00`-`EC3F` is kept in memory and applied by the next `RS`.
+A `DU` to `EC00`-`EC3F` is kept in memory and applied by the next `RS`. While HELP (a running
+self test included) or TONES is open, the settings take effect when the menu closes, as in the
+original; a device clear drops them.
 
 In the original firmware:
 
@@ -125,7 +127,9 @@ original goes back to the first page of HELP.
 In the remote state, the front panel is locked and the screen shows `REM`.
 
 The HELP key returns to local, unless the controller has sent Local Lockout. A `LCL` box beside
-the key shows when that is possible. `ADR` shows when the instrument is addressed.
+the key shows when that is possible. `ADR` shows when the instrument is addressed. As in the
+original, HELP (with the self test) and TONES leave these indicators out; they come back when the
+menu closes.
 
 ## Status byte
 

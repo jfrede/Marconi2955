@@ -53,10 +53,12 @@ These can change a displayed value in the last digit.
 | EIA tones | Not offered. The firmware we studied only has EEA. |
 | Self test | Uses the DUPLEX measuring cycle instead of a separate routine. Same frequencies, levels and limits as the manual. |
 | Self test screen | Shows the measured value and the deviation next to the result. The column layout differs for that. |
+| GPIB during the self test | Commands are taken while the test runs. A query is answered at once, and `XG` (RETURN) ends the test early and goes back to HELP, as the key on the front panel does. The original takes no byte until the test is over, so the controller waits and may time out; a command that gets through acts after the test. |
+| `ADR` during HOLD | Goes off when the controller stops addressing the instrument, as outside HOLD. The original leaves it on until HOLD ends. |
 | Calibration data menu | Own access keys. Shows the address and data in hex as well. Starts at `F000`. |
 | RF level table | Measured on one instrument instead of taken from the original firmware. It differs from the original by less than 1 dB. |
 | RF level changes | Always lower the level before moving the socket switch, and raise it after that. The original moves the socket switch first. With a level stepped down, a socket change, a recalled store and most changes of mode it also takes pads out before it puts others in, so the output can pass far above the old and the new level for a few milliseconds. The waits and the final settings are the same. On a device clear the original takes the 40 and 20 dB pads out for about 20 ms, as at power-on; ours goes straight to the default level. |
-| Modulation reading after a change of demodulator | In the transmitter test the place stays empty until the first reading in the new unit. The last FM reading is not shown as an AM depth for a moment. |
+| Modulation reading after a change of demodulator | In the transmitter test the place stays empty until the first reading in the new unit. The last FM reading is not shown as an AM depth for a moment. Over GPIB the modulation level and the peaks answer `NULL` meanwhile; the original gives the last reading in the old unit. |
 | External attenuator | New. Set per socket on the second parameter page, with the two keys the original leaves free there, by typing or with the VARIABLE control. Changes the RF level, its limits and the power reading. |
 | AF generator attenuator | Set from 0 to 30 dB like the external attenuators instead of switched on or off at a fixed 20 dB. The level increment is shown after the attenuator too, like the level. |
 | AF generator level display | Shows the level that really leaves, after the DAC step and the attenuator, instead of the value typed. |

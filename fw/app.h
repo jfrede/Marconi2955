@@ -22,11 +22,14 @@ void app_firmware_update(void);
 /* Restores the screen of the current mode, after HELP or TONES. */
 void app_restore_screen(void);
 
+/* HELP (with what it opens, such as the self test) or TONES covers the screen. */
+uint8_t app_menu_open(void);
+
 /*
  * The GPIB command RS and the end of the overload warning: the whole screen again, whatever has
  * been drawn over it, and back to measuring. HOLD, a half-typed entry, a STORE or RECALL prompt and
  * a sensitivity search end; an open HELP or TONES menu is drawn again instead. With settings (not
- * NULL) the instrument takes them over first.
+ * NULL) the instrument takes them over, or, while a menu is open, when it closes.
  */
 void app_return_to_measuring(const instrument_settings *settings);
 
