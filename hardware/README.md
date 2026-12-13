@@ -69,6 +69,32 @@ the MMIC, measured in the same set-up, so the attenuator, the fixture and the ca
 about 1 MHz this reference does not hold: the fixture's 10 nF coupling capacitors act differently
 with the 0 ohm board than with an amplifier.
 
+![Noise figure from 15 MHz to 995 MHz of two replacement boards and two original OM345 modules](om345-replacement/pictures/noise_figure.png)
+
+Noise figure in dB, measured in the same test fixture:
+
+| Board | 75 MHz | 125 MHz | 165 MHz | 255 MHz | 305 MHz | 355 MHz | 405 MHz | 455 MHz | Mean |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Replacement, MAR-7SM+, 100 nH | 3.0 | 2.8 | 3.0 | 2.6 | 2.8 | 3.5 | 3.0 | 3.3 | 3.0 |
+| Replacement, MAR-2SM+, 100 nH | 3.3 | 3.1 | 3.3 | 2.7 | 3.1 | 3.6 | 3.1 | 3.2 | 3.2 |
+| Original OM345, sample 1 | 3.5 | 4.1 | 4.2 | 3.8 | 4.3 | 4.3 | 4.2 | 4.7 | 4.1 |
+| Original OM345, sample 2 | 3.2 | 3.8 | 4.1 | 3.6 | 4.3 | 4.2 | 4.3 | 4.7 | 4.0 |
+
+- From 75 to 455 MHz both replacements are about 1 dB quieter than the original. The difference
+  between the MAR-7SM+ and the MAR-2SM+ is within the measurement error.
+- None of the boards oscillates up to 1.5 GHz, the limit of the analyzer.
+- The boards compare to about 0.3 dB. The absolute values can be off by up to about 1 dB, by the
+  same amount for all boards.
+- From 500 to 860 MHz the values are too high, because the open fixture picks up TV and mobile
+  phone signals. At 995 MHz they do not repeat well: the MAR-2SM+ board read 3.3 dB and later
+  3.9 dB.
+
+How it was measured: the fixture's input is terminated with 50 ohm, without the attenuator, and
+its output goes to the spectrum analyzer with the preamplifier on and 0 dB attenuation. The noise
+of the analyzer, measured with the 0 ohm board in the fixture, is subtracted, and the gain comes
+from the measurement above. All four boards were measured one after the other in the same set-up.
+Points disturbed by interference (25, 35, 55, 555 and 855 MHz) are left out.
+
 ### 10 MHz to 1 MHz converter
 
 ![10 MHz to 1 MHz converter fitted in the instrument](10mhz-to-1mhz/pictures/fitted.jpg)
