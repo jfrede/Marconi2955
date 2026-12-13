@@ -105,6 +105,22 @@ tools/eeprom_backup.py restore my2955.bin --calibration-only
 Tested against the original firmware in the emulator. On a real instrument, `backup` gave the same
 file as a programmer that read the chip, and `restore` changed one unused byte and set it back.
 
+`tools/calibrate_level.py` calibrates the RF generator level against a SCPI spectrum analyser on
+the network, as the service manual does with a power meter: a live reading for R32 on AB6, the
+eleven 1 dB trims (`F70C`-`F716`) and the twelve 10 dB step offsets (`F700`-`F70B`). `measure`
+only reads. `trim` and `steps` save the whole EEPROM to a new file first, show the proposed
+values and write them only after `YES`, then measure again. The analyser limits the absolute
+accuracy; the 1 dB and 10 dB steps are relative and much better.
+
+```
+tools/calibrate_level.py --analyser 192.0.2.10 measure --steps --out level.csv
+tools/calibrate_level.py --analyser 192.0.2.10 r32
+tools/calibrate_level.py --analyser 192.0.2.10 trim
+```
+
+The signs of both corrections were checked against the original firmware in the emulator. `measure`
+has been run on a real instrument, `trim` and `steps` have not.
+
 ## Screen
 
 | Command | Meaning |
