@@ -6,6 +6,7 @@ and drill files, which can be uploaded to a board maker such as JLCPCB or PCBWay
 | Folder | Board |
 |---|---|
 | `step-attenuator/` | Solid-state replacement for the coarse step attenuator |
+| `step-attenuator-v2/` | Redesign of the step attenuator without a +5 V plane, with a milled lid that shields each stage (v2.0, ordered, not built or tested yet; see its SPEC.md) |
 | `om345-replacement/` | Replacement for the OM345 hybrid amplifier, using a MAR-7SM+ or a MAR-2SM+ |
 | `om345-testrig/` | Test fixture for measuring an OM345 or a replacement board |
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
