@@ -198,6 +198,10 @@ Passive parts no smaller than 0603, with hand-soldering pads.
 - J1, the input, on the left edge, J2, the output, on the right edge, both 15 mm from the top
   edge.
 - TP1 (+5 V) and TP2 (ground) along the bottom edge.
+- A 3D-printed carrier, `case/carrier.stl` (made by `case/carrier.py`, needs `manifold3d`),
+  holds the board 3 mm above a 2 mm plate that is glued into the instrument. The board is
+  screwed onto four bosses with M3 heat-set inserts, M3 x 4 x 5 (4 mm long, 5 mm hole). 1 mm of
+  material stays below each insert, so neither insert nor screw touches the chassis.
 
 The board is about the same size as the first version, but not drop-in: its holes are 47 x
 22 mm apart instead of 46.2 x 21.8 mm.
