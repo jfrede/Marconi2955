@@ -249,7 +249,7 @@ output at J2 with the oscilloscope's counter.
   | -20.5 dBm (57 mVpp) and less | nothing |
 
 - Highest level: up to +11.5 dBm (2.43 Vpp), the generator's maximum into 50 ohm, the output
-  stays at 1 MHz. +11.5 to +20 dBm is not tested yet.
+  stays at 1 MHz. +11.5 to +20 dBm is not tested.
 - Frequency range: at -2 dBm the board divides by ten from 1 MHz to 25 MHz, the generator's
   maximum.
 - Output at 10 MHz in: 50.0 % duty cycle, -0.14 V to 5.05 V, 25 to 28 ns rise and
@@ -260,8 +260,3 @@ output at J2 with the oscilloscope's counter.
   without clamping. The output is a clean 1 MHz and the 2955 locks to it. From the generator it locks
   with input frequencies from 5 MHz to about 20 MHz, that is 0.5 to 2 MHz at EXT STD; the limit
   is the instrument's, not the board's.
-
-## Still to be done
-
-- Check the input from +11.5 dBm up to +20 dBm.
-- Measure the switching threshold with JP1 open.
