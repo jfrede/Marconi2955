@@ -10,7 +10,7 @@ and drill files, which can be uploaded to a board maker such as JLCPCB or PCBWay
 | `om345-replacement/` | Replacement for the OM345 hybrid amplifier, using a MAR-7SM+ or a MAR-2SM+ |
 | `om345-testrig/` | Test fixture for measuring an OM345 or a replacement board |
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
-| `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, ordered, not built or tested yet; see its SPEC.md) |
+| `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, built and tested; see its SPEC.md) |
 | `PikoCPU/` | PikoCPU: RP2354B board for the 8085 socket, runs the new firmware (v1.0, ordered, not built or tested yet; see its SPEC.md) |
 
 ## Pictures
@@ -98,12 +98,13 @@ Points disturbed by interference (25, 35, 55, 555 and 855 MHz) are left out.
 
 ### 10 MHz to 1 MHz converter
 
-![10 MHz to 1 MHz converter fitted in the instrument](10mhz-to-1mhz/pictures/fitted.jpg)
+![10 MHz to 1 MHz converter v2.0 fitted in the instrument, on its 3D-printed carrier](10mhz-to-1mhz-v2/pictures/fitted.jpg)
 
-The picture shows the first version, with through-hole parts. It uses a 74LS90, a 2N2369 and a
-BC308B and needs -12 V besides +5 V. The second version uses a TLV3501 comparator and a 74HC390
-and runs from +5 V alone. Specification and status:
-[10mhz-to-1mhz-v2/SPEC.md](10mhz-to-1mhz-v2/SPEC.md).
+The picture shows the second version, built and tested, on its 3D-printed carrier. It uses a
+TLV3501 comparator and a 74HC390 and runs from +5 V alone. The first version, with through-hole
+parts, uses a 74LS90, a 2N2369 and a BC308B and needs -12 V besides +5 V; its picture is in
+[10mhz-to-1mhz/pictures/fitted.jpg](10mhz-to-1mhz/pictures/fitted.jpg). Specification and
+status: [10mhz-to-1mhz-v2/SPEC.md](10mhz-to-1mhz-v2/SPEC.md).
 
 ### PikoCPU
 

@@ -11,8 +11,10 @@ from through-hole parts that have become hard to get (74LS90, 2N2369, BC308B) an
 This document is the specification of the board and describes board v2.0 as laid out
 (`10MHz_to_1MHz_v2.kicad_pro`, Gerber files in `10MHz_to_1MHz_v2.zip`).
 
-Status: laid out and ordered, not built or tested yet. The figures for the switching threshold come from a
-calculation, not from a measurement.
+Status: built, fitted in the instrument and tested; it works. The measured switching threshold,
+-18.8 dBm for a clean output, agrees with the calculation (see "Tests so far").
+
+![Board v2.0 fitted in the instrument, on its 3D-printed carrier](pictures/fitted.jpg)
 
 ## What the board has to do
 
@@ -31,7 +33,7 @@ calculation, not from a measurement.
 | Frequency | 10 MHz |
 | Waveform | sine or square wave, AC coupled |
 | Level | -15 dBm to +20 dBm, referred to 50 ohm |
-| Switching threshold | about -19 dBm typical, about -17 dBm at the comparator's largest offset (calculated) |
+| Switching threshold | about -19 dBm typical, about -17 dBm at the comparator's largest offset (calculated); -18.8 dBm measured on one board |
 | Impedance | 50 ohm with JP1 closed, about 2.5 k at 10 MHz with JP1 open |
 | Without clamping | up to +19 dBm with JP1 closed, up to +13 dBm with JP1 open |
 | Above that | the comparator's protection diodes clamp; R2 keeps their current below 3 mA at +20 dBm, 10 mA are allowed |
@@ -71,7 +73,7 @@ peak to peak, which is 2.4 V RMS.
 ### Supply
 
 +5 V on TP1 and ground on TP2, from the instrument. The board takes about 8 mA with a signal and
-about 4 mA without. -12 V is no longer needed.
+about 4 mA without (calculated, not measured). -12 V is no longer needed.
 
 ## Circuit
 
@@ -231,7 +233,33 @@ On the bench, from a 5 V supply with its current limit at 50 mA:
 Then in the instrument: with the reference connected, the 2955 has to lock to it. A frequency
 measurement of a signal that comes from the same reference then reads exactly.
 
+## Tests so far
+
+Board v2.0, JP1 closed, fitted in the instrument. Signal from the generator of a Rigol MSO5074
+(set for a 50 ohm load), through a T-piece at the instrument's BNC socket for the reference and a short
+cable to J1. The input level was measured at the T-piece with the oscilloscope (1 Mohm), the
+output at J2 with the oscilloscope's counter.
+
+- Switching threshold at 10 MHz, the same with the level falling and rising:
+
+  | Input | Output |
+  |---|---|
+  | -18.8 dBm (71 mVpp) and more | 1.0000 MHz, clean |
+  | -19.1 dBm to -20.3 dBm | pulses missing, the counter reads 1000 kHz down to 177 kHz |
+  | -20.5 dBm (57 mVpp) and less | nothing |
+
+- Highest level: up to +11.5 dBm (2.43 Vpp), the generator's maximum into 50 ohm, the output
+  stays at 1 MHz. +11.5 to +20 dBm is not tested yet.
+- Frequency range: at -2 dBm the board divides by ten from 1 MHz to 25 MHz, the generator's
+  maximum.
+- Output at 10 MHz in: 50.0 % duty cycle, -0.14 V to 5.05 V, 25 to 28 ns rise and
+  fall time (oscilloscope with a 1 Mohm input), the same at -2 dBm, +11.5 dBm and just above the
+  threshold.
+- The 2955 locks to the lab's GPS-disciplined 10 MHz reference. From the generator it locks
+  with input frequencies from 5 MHz to about 20 MHz, that is 0.5 to 2 MHz at EXT STD; the limit
+  is the instrument's, not the board's.
+
 ## Still to be done
 
-- Build one board and measure the switching threshold, the highest level and the supply
-  current.
+- Check the input from +11.5 dBm up to +20 dBm.
+- Measure the switching threshold with JP1 open.
