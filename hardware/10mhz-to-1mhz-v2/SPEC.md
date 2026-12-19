@@ -255,7 +255,9 @@ output at J2 with the oscilloscope's counter.
 - Output at 10 MHz in: 50.0 % duty cycle, -0.14 V to 5.05 V, 25 to 28 ns rise and
   fall time (oscilloscope with a 1 Mohm input), the same at -2 dBm, +11.5 dBm and just above the
   threshold.
-- The 2955 locks to the lab's GPS-disciplined 10 MHz reference. From the generator it locks
+- With the lab's reference, a Leo Bodnar GPS clock (3.3 V CMOS square wave), the input sees
+  1.40 Vpp, 0.585 V RMS, +8.4 dBm, 3 ns edges, 27 dB above the threshold and inside the range
+  without clamping. The output is a clean 1 MHz and the 2955 locks to it. From the generator it locks
   with input frequencies from 5 MHz to about 20 MHz, that is 0.5 to 2 MHz at EXT STD; the limit
   is the instrument's, not the board's.
 
