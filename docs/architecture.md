@@ -106,7 +106,7 @@ own, because the character PROM is not part of this project.
 | `tones.c` | The TONES menu, sub-audible tone, two tones, calling tones |
 | `settings.c` | The format of stored settings |
 | `params.c` | Permanent parameters in the EEPROM |
-| `screen.c`, `format.c` | Writing characters and formatting numbers |
+| `screen.c`, `format.c` | The screen buffer and writing characters, formatting numbers |
 | `keys.c` | Finding which key is pressed |
 | `leds.c` | The modulation and socket LEDs |
 | `control.c` | Shared write register at `EE00` |
@@ -124,12 +124,43 @@ app_power_on();          /* once, after reset */
 for (;;) {
     app_poll();          /* as often as possible */
     /* on a key press:   app_key(code);        */
-    /* on a knob step:   app_knob(+1 or -1);   */
+    /* on knob steps:    app_knob_steps(sum);  */
+    screen_flush();      /* once per pass */
 }
 ```
 
 `app_poll` first services GPIB and the serial port. Then it runs one step of the measurement for the current
 mode and updates the screen if there is a new reading.
+
+### The screen buffer
+
+The screen memory cannot be read back, and it takes a character every 64 us, so a full redraw of the
+1280 characters takes 82 ms. Drawing therefore goes to a copy in `screen.c`. `screen_flush()` sends the
+cells that differ from what was sent last. What is erased and written again within one pass of the main
+loop (a label under a reverse-field word, a value that has not changed) never reaches the screen, so
+a turn of the VARIABLE control rewrites only the characters that really change.
+
+- One call of `screen_flush()` sends for about 0.5 ms and goes on with the next call, so that the
+  measurements, which are timed in microseconds, do not wait for a whole new screen. Call it once per pass.
+- `screen_flush_all()` sends everything. It runs before a wait of some length (the overload warning),
+  before the boot loader (`app_firmware_update`), before drawing stops (`screen_set_output(0)`, GPIB `DS`:
+  what is drawn while it is off is lost, as before), and wherever the screen memory is read, such as the
+  tests and the browser front panel.
+- After power-on the screen memory holds anything. `app_init` and `screen_clear` (and with them GPIB `RS` and
+  every change of mode) mark every cell as unknown, so all 1280 characters are sent again.
+- Whoever writes the registers `E025` to `E027` by address (GPIB `PO`, the calibration data menu, the register
+  menu) calls `screen_register_written`, and the whole screen is sent again, which puts right what was
+  written past the copy.
+
+### The VARIABLE control
+
+The board counts the steps in an interrupt. The main loop takes everything that has come in since the
+last pass and calls `app_knob_steps` once with the sum, negative for the other direction. The settings
+move one step at a time, so limits, the step size (it changes at 530 MHz and 3.2768 kHz) and the DAC steps of the AF
+level give what single steps give. Only the hardware is set once, and the screen drawn once. The RF level goes
+to its end value in one change, which is lowered, switched and raised in the usual order and so has no peaks. The level pads
+may be put in differently from a series of single steps (the hysteresis of the step boundaries), for the same level.
+`app_knob(+1 or -1)` is one step. GPIB `RV` counts every step.
 
 There are two ways to press a key:
 
@@ -351,6 +382,10 @@ in `fw/host/test_fw.c` use these functions:
 | `machine_press_key(&m, row, col, ticks(us))` | Holds a key for that long |
 | `machine_get_state(&m, &state)` | The values that `state` prints |
 | `end_realtime()` | Back to the hardware that finishes at once, for the tests that follow |
+
+The main loop of `test_fw` calls `screen_flush()` once per pass, as the board does. Reading the screen
+of the machine (`machine_print_screen`, `m.screen`) first needs `screen_flush_all()`; the tests do this
+in their helpers. `knob_pending` takes the knob steps that a test wants to arrive during a run.
 
 ## Where to read next
 

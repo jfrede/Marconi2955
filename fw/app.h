@@ -71,6 +71,11 @@ void app_key(uint8_t code);
 /* Handles one step of the VARIABLE control; direction is +1 or -1. */
 void app_knob(int8_t direction);
 
+/* Several steps at once, as they came in during one pass of the main loop; the sum, negative for
+ * the other direction. The result is that of single steps, but the hardware is set and the screen
+ * drawn once. */
+void app_knob_steps(int32_t steps);
+
 /* State queries for the GPIB commands that act only if something has to change. */
 /* A key from the GPIB interface, which works in the remote state too. */
 void app_command_key(uint8_t code);

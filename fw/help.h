@@ -24,6 +24,6 @@ void help_close(void);
 void help_key(uint8_t code);
 
 /* The VARIABLE control while the menu is on the screen. */
-void help_knob(int8_t direction);
+void help_knob(int32_t steps);
 
 #endif

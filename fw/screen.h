@@ -16,6 +16,23 @@
 void screen_set_output(uint8_t on);
 uint8_t screen_output(void);
 
+/*
+ * Drawing goes to a copy of the screen. screen_flush sends what differs from what was sent last,
+ * for at most about 2 ms, and goes on with the next call; call it once per pass of the main
+ * loop. screen_flush_all sends everything: before a wait of some length, a restart, and for
+ * whoever reads the screen memory.
+ */
+void screen_flush(void);
+void screen_flush_all(void);
+
+/* All cells blank and none known to be sent: the first drawing after power-on or a reset. */
+void screen_reset(void);
+
+/* Whoever writes a register by its address (GPIB PO, the service menus) tells it here: if that was
+ * the screen memory, everything is sent again. */
+void screen_register_written(uint16_t address);
+
+/* Blank, and all of it sent again, which also heals what was written to the memory from outside. */
 void screen_clear(void);
 void screen_put(uint8_t col, uint8_t row, uint8_t code);
 

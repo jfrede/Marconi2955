@@ -379,6 +379,7 @@ static void leave_transmit_if_active(void);
 /* At power-on and on a device clear, which can come in any mode and menu. */
 void app_init(void)
 {
+    screen_reset();
     help_close();
     leave_audio_if_active();
     leave_duplex();
@@ -1258,15 +1259,22 @@ static void finish_rf_level_voltage(uint8_t unit, double volts_per_unit)
 }
 
 /* Moves the level by a number of 0.1 dB steps; a voltage keeps its unit and collects an offset. */
-static void step_rf_level(int16_t delta)
+static uint8_t move_rf_level(int16_t delta)
 {
     int32_t tenths = (int32_t)app.rf_level + delta;
 
     if (!level_in_range(tenths))
-        return;
+        return 0;
     if (level_is_voltage())
         app.level_offset = (int16_t)(app.level_offset + delta);
-    apply_level(tenths);
+    app.rf_level = (int16_t)tenths;
+    return 1;
+}
+
+static void step_rf_level(int16_t delta)
+{
+    if (move_rf_level(delta))
+        output_rf_level();
 }
 
 void app_level_type_changed(void)
@@ -1488,7 +1496,7 @@ static void select_field(field_t field)
     entry_clear();
 }
 
-static void step_rf_freq(int32_t delta)
+static void move_rf_freq(int32_t delta)
 {
     int32_t lowest = RF_FREQ_MIN + (app.sideband == SIDEBAND_LSB ? SIDEBAND_OFFSET : 0);
     int32_t highest = RF_FREQ_MAX - (app.sideband == SIDEBAND_USB ? SIDEBAND_OFFSET : 0);
@@ -1499,6 +1507,11 @@ static void step_rf_freq(int32_t delta)
     if (value > highest)
         value = highest;
     app.rf_freq = value;
+}
+
+static void step_rf_freq(int32_t delta)
+{
+    move_rf_freq(delta);
     output_rf_freq();
 }
 
@@ -2268,6 +2281,7 @@ void app_firmware_update(void)
     screen_print_reverse(12, 2, "FIRMWARE UPDATE");
     for (uint8_t i = 0; i < sizeof notice / sizeof notice[0]; i++)
         screen_print(2, (uint8_t)(5 + i), notice[i]);
+    screen_flush_all(); /* nothing draws after this */
 }
 
 void app_restore_screen(void)
@@ -2943,54 +2957,86 @@ static void key_action(uint8_t code)
     app_redraw();
 }
 
-static void knob_rf(int8_t direction)
+/*
+ * The steps of the VARIABLE control that came in since the last pass. The settings move one step
+ * at a time, so the result is that of single steps (limits, step sizes), but the hardware is set
+ * and the screen drawn once at the end, otherwise a fast turn would queue up behind the drawing.
+ */
+static void knob_rf(int8_t direction, uint32_t count)
 {
     if (app.field == FIELD_FREQ) {
-        int32_t step = app.rf_freq < RF_FREQ_FINE_LIMIT ? 5 : 10;
-        step_rf_freq(direction > 0 ? step : -step);
+        for (uint32_t i = 0; i < count; i++)
+            move_rf_freq(direction * (app.rf_freq < RF_FREQ_FINE_LIMIT ? 5 : 10));
+        output_rf_freq();
     } else if (app.field == FIELD_LEVEL) {
-        step_rf_level(direction);
+        uint8_t moved = 0;
+
+        for (uint32_t i = 0; i < count; i++)
+            moved |= move_rf_level(direction);
+        if (moved)
+            output_rf_level();
     }
 }
 
-static void knob_mod(int8_t direction)
+/* One step of the modulation setting; returns whether it changed. */
+static uint8_t move_mod(int8_t direction)
 {
     if (app.field == FIELD_FREQ) {
         int32_t freq = (int32_t)app.mod.freq;
         int32_t step = freq < MOD_FREQ_FINE_LIMIT ? 1 : 10;
         freq += direction > 0 ? step : -step;
         if (freq < MOD_FREQ_MIN || freq > MOD_FREQ_MAX)
-            return;
+            return 0;
         app.mod.freq = (uint32_t)freq;
         app.mod_freq_text[0] = 0;
     } else if (app.field == FIELD_LEVEL && app.mod.am) {
         int16_t percent = (int16_t)(app.mod.am_percent + direction);
         if (percent < 0 || percent > AM_MAX_PERCENT)
-            return;
+            return 0;
         app.mod.am_percent = (uint8_t)percent;
     } else if (app.field == FIELD_LEVEL) {
         int32_t deviation = (int32_t)app.mod.deviation;
         int32_t step = deviation < DEV_COARSE_ABOVE ? DEV_STEP_FINE : DEV_STEP_COARSE;
         deviation += direction > 0 ? step : -step;
         if (deviation < 0 || deviation > DEV_MAX_VALUE)
-            return;
+            return 0;
         app.mod.deviation = (uint32_t)deviation;
     } else {
-        return;
+        return 0;
     }
-    apply_modulation();
+    return 1;
+}
+
+static void knob_mod(int8_t direction, uint32_t count)
+{
+    uint8_t moved = 0;
+
+    for (uint32_t i = 0; i < count; i++)
+        moved |= move_mod(direction);
+    if (moved)
+        apply_modulation();
 }
 
 void app_knob(int8_t direction)
 {
-    gpib_note_knob(direction);
+    app_knob_steps(direction);
+}
+
+void app_knob_steps(int32_t steps)
+{
+    int8_t direction = steps < 0 ? -1 : 1;
+    uint32_t count = steps < 0 ? (uint32_t)-steps : (uint32_t)steps;
+
+    if (!steps)
+        return;
+    gpib_note_knob(steps);
     if (regmenu_active()) {
-        regmenu_knob(direction);
+        regmenu_knob(steps);
         return;
     }
     if (help_active()) {
         if (!overload_active() && gpib_variable_enabled())
-            help_knob(direction);
+            help_knob(steps);
         return;
     }
     if (app.held || overload_active() || tones_active() || !gpib_variable_enabled())
@@ -2998,19 +3044,19 @@ void app_knob(int8_t direction)
     end_sensitivity();
     app.settings_changed = 1;
     if (app.duplex && app.group == GROUP_AF) {
-        if (app.field == FIELD_LEVEL && tx_duplex_knob_af_level(direction))
+        if (app.field == FIELD_LEVEL && tx_duplex_knob_af_level(steps))
             app_redraw();
         return;
     }
     if (app.transmit || app.audio) {
-        tx_knob(direction);
+        tx_knob(steps);
         return;
     }
     if (app.field == FIELD_NONE)
         return;
     if (app.group == GROUP_RF)
-        knob_rf(direction);
+        knob_rf(direction, count);
     else if (app.group == GROUP_MOD)
-        knob_mod(direction);
+        knob_mod(direction, count);
     app_redraw();
 }

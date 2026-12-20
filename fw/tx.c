@@ -1546,14 +1546,20 @@ static void step_band(int8_t direction)
     tune_receiver(middle * 10.0);
 }
 
-static void step_af_freq(int32_t delta)
+static uint8_t move_af_freq(int32_t delta)
 {
     int32_t value = tx.af_freq + delta;
 
     if (!delta || value < AF_FREQ_MIN || value > AF_FREQ_MAX)
-        return;
+        return 0;
     tx.af_freq = value;
-    apply_af_level();
+    return 1;
+}
+
+static void step_af_freq(int32_t delta)
+{
+    if (move_af_freq(delta))
+        apply_af_level();
 }
 
 static void step_af_level(int32_t delta)
@@ -1588,14 +1594,31 @@ static void refresh_af_screen(void)
         draw_all();
 }
 
-void tx_knob(int8_t direction)
+/* The steps of one pass of the main loop one after the other, then the generator and the screen once. */
+static uint8_t move_af_level_dac(int32_t steps)
+{
+    int8_t direction = steps < 0 ? -1 : 1;
+    uint8_t moved = 0;
+
+    for (uint32_t i = 0; i < (steps < 0 ? (uint32_t)-steps : (uint32_t)steps); i++)
+        moved |= step_af_level_dac(direction);
+    return moved;
+}
+
+void tx_knob(int32_t steps)
 {
     if (tx.group != GROUP_AF || tx.entering_inc)
         return;
     if (tx.field == FIELD_FREQ) {
-        step_af_freq(direction * (tx.af_freq < AF_FREQ_FINE_LIMIT ? 1L : 10L));
+        int8_t direction = steps < 0 ? -1 : 1;
+        uint8_t moved = 0;
+
+        for (uint32_t i = 0; i < (steps < 0 ? (uint32_t)-steps : (uint32_t)steps); i++)
+            moved |= move_af_freq(direction * (tx.af_freq < AF_FREQ_FINE_LIMIT ? 1L : 10L));
+        if (moved)
+            apply_af_level();
     } else if (tx.field == FIELD_LEVEL) {
-        if (!step_af_level_dac(direction))
+        if (!move_af_level_dac(steps))
             return;
         apply_af_level();
     } else {
@@ -2446,9 +2469,9 @@ int32_t tx_duplex_af_level(void)
     return tx.af_level;
 }
 
-uint8_t tx_duplex_knob_af_level(int8_t direction)
+uint8_t tx_duplex_knob_af_level(int32_t steps)
 {
-    if (!step_af_level_dac(direction))
+    if (!move_af_level_dac(steps))
         return 0;
     duplex_apply_af();
     return 1;

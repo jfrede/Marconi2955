@@ -188,6 +188,7 @@ static void write_register(const reg_page *p, uint8_t value)
         control_set(0xFFu, value);
     else
         hal_write(p->address, value);
+    screen_register_written(p->address);
     if (p->address == REG_SYNTH_DATA)
         synth_recover();
 }
@@ -347,13 +348,13 @@ static void change_page(int8_t direction)
     draw();
 }
 
-static void select_field(int8_t direction)
+static void select_field(int32_t steps)
 {
     if (rm.page == INPUTS_PAGE)
         return;
     uint8_t count = pages[rm.page].field_count;
 
-    rm.field = (uint8_t)((rm.field + count + direction) % count);
+    rm.field = (uint8_t)(((int32_t)rm.field + steps % count + count) % count);
     rm.entry_len = 0;
     draw();
 }
@@ -437,9 +438,9 @@ void regmenu_key(uint8_t code)
     }
 }
 
-void regmenu_knob(int8_t direction)
+void regmenu_knob(int32_t steps)
 {
-    select_field(direction);
+    select_field(steps);
 }
 
 void regmenu_poll(void)
