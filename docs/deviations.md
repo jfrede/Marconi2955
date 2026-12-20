@@ -54,7 +54,7 @@ These can change a displayed value in the last digit.
 | `RX=TX FREQ` | The key fetches the frequency from the other test: in the transmitter test the generator's frequency becomes `TX FREQ`, in the receiver test the generator gets the transmitter's frequency, typed or measured last. In the original it only presets the generator from within the transmitter test. `RT` over GPIB still does that there. |
 | `RF GEN` and `MHz` in the transmitter test | `RF GEN` alone selects the transmitter's frequency for typing, after `AF GEN` too, and a value typed with `MHz` always goes there. The original needs the `TX` key, which works too. |
 | `RECALL` of a low pass filter | The stored filter is restored. In the emulator, the original does not. |
-| HELP text | Own wording, and no manufacturer's copyright line |
+| HELP text | Own wording, and no manufacturer's copyright line. The first page shows the version of the firmware, such as `1.0.73-3340F86`: the number of commits, which goes up with every version, and the commit it was built from. A `+` at the end means that it was built with changes not committed |
 | Calling tones | Timed from a millisecond clock in the main loop rather than an interrupt. A loop that takes long will make tones uneven. |
 | EIA tones | Not offered. The firmware we studied only has EEA. |
 | Self test | Uses the DUPLEX measuring cycle, without its receiver half, instead of a separate routine. Same frequencies, levels and limits as the manual. |

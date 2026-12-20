@@ -99,6 +99,7 @@ own, because the character PROM is not part of this project.
 | `ar488.c` | The serial port as an AR488 GPIB adapter, see [gpib.md](gpib.md) |
 | `readings.c` | The latest text of each reading, for GPIB |
 | `help.c` | The HELP menu and parameter pages |
+| `version.sh` | Writes the version that HELP shows, during the build |
 | `overload.c` | The `REMOVE RF INPUT` warning |
 | `service.c` | The calibration data menu |
 | `regmenu.c` | The hardware register menu |

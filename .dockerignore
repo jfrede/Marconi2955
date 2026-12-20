@@ -6,5 +6,6 @@
 !fw/*.c
 !fw/*.h
 !fw/Makefile
+!fw/version.sh
 !fw/host/panel.c
 !fw/host/panel.html

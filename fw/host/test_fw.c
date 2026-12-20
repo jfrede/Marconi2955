@@ -1485,6 +1485,17 @@ static void test_power_on_help(void)
     poll_all();
 }
 
+/* The first HELP page shows the version of the build. */
+static void test_help_version(void)
+{
+    PRESS(KEY_HELP);
+    poll_all();
+    check_row(30, "VERSION 1.0", "HELP: version");
+    PRESS(KEY_HOLD_DISPLAY); /* RETURN */
+    poll_all();
+    check_value(help_active(), 0, "HELP closed after the version");
+}
+
 /* RECALL at power-on from a damaged NOVRAM: the instrument still starts, and whatever is damaged
  * keeps its start value. */
 static void test_damaged_last_session(void)
@@ -5027,6 +5038,7 @@ int main(int argc, char **argv)
         test_power_on_recall();
         test_damaged_last_session();
         test_power_on_help();
+        test_help_version();
         test_band_and_s_steps();
         test_ssb();
         test_attenuator_order();

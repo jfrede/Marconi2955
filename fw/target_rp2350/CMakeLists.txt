@@ -60,5 +60,13 @@ if(PICO_BOARD STREQUAL "marconi2955_cpu")
         ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c ${FW}/sensitivity.c
         ${FW}/service.c ${FW}/settings.c ${FW}/synth.c ${FW}/tones.c ${FW}/tx.c)
     target_link_libraries(marconi2955 m)
+
+    # The version on the HELP page, looked up at every build.
+    set(VERSION_DIR ${CMAKE_CURRENT_BINARY_DIR}/version)
+    file(MAKE_DIRECTORY ${VERSION_DIR})
+    add_custom_target(version_header BYPRODUCTS ${VERSION_DIR}/version.h
+        COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../version.sh ${VERSION_DIR}/version.h)
+    add_dependencies(marconi2955 version_header)
+    target_include_directories(marconi2955 PRIVATE ${VERSION_DIR})
     add_program(marconi2955)
 endif()

@@ -9,6 +9,7 @@
 #include "service.h"
 #include "screen.h"
 #include "tx.h"
+#include "version.h" /* written by version.sh during the build */
 
 #define FIRMWARE_NAME "2955 OPEN FIRMWARE"
 
@@ -225,6 +226,7 @@ static void draw_menu(void)
     for (uint8_t i = 0; i < sizeof entries / sizeof entries[0]; i++)
         labelled_box(i, MENU_BOX_WIDTH, MENU_TEXT_COL, entries[i]);
     screen_print(1, 29, FIRMWARE_NAME);
+    screen_print(1, 30, "VERSION " FIRMWARE_VERSION);
     view = VIEW_MENU;
 }
 

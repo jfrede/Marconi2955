@@ -50,7 +50,9 @@ Logs (one line for each instrument started or stopped):
 docker compose logs -f
 ```
 
-After pulling a new version of the repository, run `docker compose up -d --build` again.
+After pulling a new version of the repository, run `docker compose up -d --build` again. To show
+the version on the HELP page, put this in front of the command:
+`FIRMWARE_VERSION="1.0.$(git rev-list --count HEAD)-$(git rev-parse --short=7 HEAD)"`.
 The volume stays. To start again from the ideal EEPROM, remove it along with the container:
 
 ```
