@@ -147,11 +147,9 @@ static uint8_t adjust_range(uint8_t adc, uint8_t range)
     return range < meter.range_bottom ? meter.range_bottom : range;
 }
 
-/* With a scope its scale sets the gain in front, and each path keeps to its own range. */
 static uint8_t grouped(void)
 {
-    return !meter.scope_active && (meter.mode == MEASURE_SINAD || meter.mode == MEASURE_DISTORTION)
-           && !meter.mod_off;
+    return (meter.mode == MEASURE_SINAD || meter.mode == MEASURE_DISTORTION) && !meter.mod_off;
 }
 
 static uint8_t group_of(uint8_t range)
@@ -180,16 +178,22 @@ static uint8_t group_notch_range(uint8_t range)
     return clamp_range(range, first, (uint8_t)(first + GROUP_RANGES));
 }
 
+/* A scope's scale fixes the gain of bit 1, and with it two of the groups. */
+static void limit_group(void)
+{
+    meter.group = clamp_range(meter.group, group_of(meter.range_bottom), group_of(meter.range_top));
+}
+
 /* Up when either path is full in its last range, down when both fit well below. */
 static void choose_group(void)
 {
     uint8_t first = group_first();
 
-    if (meter.group < GROUP_LAST
+    if (meter.group < group_of(meter.range_top)
         && (adjust_range(meter.volts_adc, meter.volts_range) >= first + GROUP_RANGES
             || adjust_range(meter.notch_adc, meter.notch_range) > first + GROUP_RANGES))
         meter.group++;
-    else if (meter.group && meter.volts_range == first && meter.volts_adc < GROUP_DOWN_VOLTS
+    else if (meter.group > group_of(meter.range_bottom) && meter.volts_range == first && meter.volts_adc < GROUP_DOWN_VOLTS
              && meter.notch_range == first && meter.notch_adc < GROUP_DOWN_NOTCH)
         meter.group--;
 }
@@ -199,7 +203,7 @@ static void select_path(uint8_t path, uint8_t range)
     uint8_t switches = range_switches[range + meter.switch_offset];
 
     if (path == PATH_NOTCH && grouped() && range == group_first() + GROUP_RANGES && meter.group < GROUP_LAST)
-        switches = range_switches[group_first()] & (uint8_t)~RANGE_MASK_E3D;
+        switches = range_switches[group_first() + meter.switch_offset] & (uint8_t)~RANGE_MASK_E3D;
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~RANGE_MASK_E3E) | (switches & RANGE_MASK_E3E));
     meter.e3d = (uint8_t)((meter.e3d & (uint8_t)~(RANGE_MASK_E3D | PATH_MASK))
                           | (switches & RANGE_MASK_E3D) | path);
@@ -438,6 +442,7 @@ void meter_set_scope_limits(uint8_t millivolt_scale)
     meter.range_bottom = millivolt_scale ? 0u : SCOPE_V_RANGE_BOTTOM;
     meter.range_top = millivolt_scale ? SCOPE_MV_RANGE_TOP : RANGE_TOP;
     meter.switch_offset = millivolt_scale ? SCOPE_SWITCH_OFFSET : 0u;
+    limit_group();
 }
 
 void meter_clear_scope_limits(void)

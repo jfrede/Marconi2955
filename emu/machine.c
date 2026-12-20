@@ -212,6 +212,7 @@ double machine_volts_per_count(const machine *m)
         {0x8E, 0.0005}, {0x8A, 0.001}, {0x86, 0.0025}, {0x8C, 0.005}, {0x88, 0.01},
         {0x84, 0.025}, {0x0C, 0.05}, {0x08, 0.1}, {0x04, 0.25}, {0x00, 0.5},
         {0x82, 0.005}, {0x80, 0.05}, /* the gains in front of the filters as in the ranges below */
+        {0x0E, 0.005}, {0x0A, 0.01}, {0x06, 0.025}, {0x02, 0.05}, /* with the scope in mV per division */
     };
     uint8_t key = (uint8_t)((reg(m, REG_METER_RANGE) & 0x82u) | (reg(m, REG_METER_PATH) & 0x0Cu));
 

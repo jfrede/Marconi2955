@@ -4215,6 +4215,44 @@ static void test_even_tone_beside_sinad(void)
     end_realtime();
 }
 
+/* The same with the scope on, at every V/DIV: the scale holds one of the two gains, the other must not
+ * change either. */
+static void test_even_tone_with_scope(void)
+{
+    static const double volts[] = {0.05, 0.18, 0.5, 1.5};
+    static const double sinad[] = {0.5, 6.0, 12.0, 40.0};
+
+    for (size_t v = 0; v < sizeof volts / sizeof volts[0]; v++) {
+        power_on_realtime(8);
+        rt_key(KEY_SCOPE);
+        for (int scale = 10; scale >= 0; scale--) { /* 20 V to 10 mV */
+            for (size_t d = 0; d < sizeof sinad / sizeof sinad[0]; d++) {
+                char what[80];
+                int steps = 0;
+
+                snprintf(what, sizeof what, "even tone with scope, scale %d, %g V with %g dB", scale, volts[v], sinad[d]);
+                machine_set_af_input(&m, volts[v], 1000.0, sinad[d]);
+                run_us(3000000);
+                uint8_t before = m.io[REG_RANGE_E3E - IO_BASE] & 0x82u;
+                for (int i = 0; i < 600; i++) {
+                    run_us(1000);
+                    uint8_t now = m.io[REG_RANGE_E3E - IO_BASE] & 0x82u;
+
+                    steps += now != before;
+                    before = now;
+                }
+                check_value(steps, 0, what);
+                check_value((before & 0x02u) != 0, scale < 6, what); /* the scope's own gain */
+                check_near(meter_volts(), volts[v], volts[v] * 0.05 + 0.005, what);
+                if (volts[v] >= 0.18 && volts[v] <= 0.5)
+                    check_near(reading_value(READING_RX_SECOND), sinad[d], sinad[d] > 30.0 ? 2.0 : 0.6, what); /* few counts */
+            }
+            rt_key(KEY_SCOPE_VERT_EXPAND);
+        }
+    }
+    end_realtime();
+}
+
 /* Two readings near zero make no SINAD, whether nothing is connected or the filter takes the tone away. */
 static void test_no_signal(void)
 {
@@ -5011,6 +5049,7 @@ int main(int argc, char **argv)
         test_af_counter_after_pauses();
         test_af_counter_beside_sinad();
         test_even_tone_beside_sinad();
+        test_even_tone_with_scope();
         test_no_signal();
         test_field_at_the_edge();
         test_tones_by_length();
