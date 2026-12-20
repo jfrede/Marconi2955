@@ -32,6 +32,7 @@
 #define MEASURED_SIZE 24u
 #define LIMITS_ROW 30u
 #define ROWS_PER_TEST 2u
+#define TEST_COUNT 13u
 
 #define MHZ_TO_10HZ 100000L
 #define RF_TOLERANCE_HZ 50.0
@@ -68,6 +69,8 @@
 
 #define PARAM_LAST_ERROR 0xF6BCu /* one byte per test group: the last failure */
 
+typedef enum { RESULT_NONE, RESULT_ACTIVE, RESULT_PASSED, RESULT_FAILED } test_result;
+
 typedef enum { PHASE_OFF, PHASE_WAITING, PHASE_RUNNING, PHASE_FINISHED } test_phase;
 
 static const uint8_t tests_in_group[GROUP_COUNT] = {5u, 4u, 4u};
@@ -85,6 +88,20 @@ static struct {
     uint8_t counting; /* RF counter tests: settled, the count that is rated runs */
     char measured[MEASURED_SIZE];
 } st;
+
+/* What the last self test found. Kept after it is closed, for selftest_result_text(). */
+static struct {
+    uint8_t result; /* test_result */
+    uint8_t code;
+    char measured[MEASURED_WIDTH + 1u];
+} results[TEST_COUNT];
+
+static uint8_t test_number(uint8_t group, uint8_t index)
+{
+    while (group)
+        index = (uint8_t)(index + tests_in_group[--group]);
+    return index;
+}
 
 static uint32_t duration_ms(void)
 {
@@ -117,6 +134,13 @@ static void draw_screen(void)
         screen_softkey_box(NEXT_POSITION, BOX_WIDTH);
         screen_print(BOX_TEXT_COL, 1, "NEXT TEST");
     }
+}
+
+static void code_text(char *out, uint8_t group, uint8_t code)
+{
+    out[0] = (char)('1' + group);
+    out[1] = (char)(code < 10u ? (char)('0' + code) : (char)('A' + code - 10u));
+    out[2] = 0;
 }
 
 static void draw_status(const char *text)
@@ -179,6 +203,7 @@ static void begin_test(void)
     print_field(COL_CODE, test_row(), "", 2u);
     print_field(COL_MEASURED, test_row(), "", MEASURED_WIDTH);
     configure_generator();
+    results[test_number(st.group, st.index)].result = RESULT_ACTIVE;
     st.phase = PHASE_RUNNING;
     st.counting = 0;
     st.started = hal_millis();
@@ -281,16 +306,20 @@ static void show_result(uint8_t code)
 {
     st.measured[MEASURED_WIDTH] = 0; /* keeps clear of the key box beside it */
     print_field(COL_MEASURED, test_row(), st.measured, MEASURED_WIDTH);
+
+    uint8_t number = test_number(st.group, st.index);
+
+    results[number].result = code ? RESULT_FAILED : RESULT_PASSED;
+    results[number].code = code;
+    put_text(results[number].measured, st.measured);
     if (!code) {
         draw_status("PASSED");
         return;
     }
-    char text[4];
+    char text[3];
 
     draw_status("FAILED");
-    text[0] = (char)('1' + st.group);
-    text[1] = (char)(code < 10u ? (char)('0' + code) : (char)('A' + code - 10u));
-    text[2] = 0;
+    code_text(text, st.group, code);
     screen_print(COL_CODE, test_row(), text);
     param_set((uint16_t)(PARAM_LAST_ERROR + st.group), code);
 }
@@ -324,6 +353,8 @@ void selftest_start(uint8_t single_step)
 {
     st.single_step = single_step;
     st.group = st.index = 0;
+    for (uint8_t i = 0; i < TEST_COUNT; i++)
+        results[i].result = RESULT_NONE;
     app_selftest_begin();
     draw_screen();
     if (single_step)
@@ -335,6 +366,32 @@ void selftest_start(uint8_t single_step)
 uint8_t selftest_active(void)
 {
     return st.phase != PHASE_OFF;
+}
+
+uint8_t selftest_result_text(uint8_t number, char *out)
+{
+    static const char *const names[] = {"-", "ACTIVE", "PASSED", "FAILED"};
+    uint8_t group = 0, index = number;
+
+    if (number >= TEST_COUNT)
+        return 0;
+    while (index >= tests_in_group[group])
+        index = (uint8_t)(index - tests_in_group[group++]);
+    *out++ = (char)('1' + group);
+    *out++ = '.';
+    *out++ = (char)('0' + index);
+    *out++ = ' ';
+    out = put_text(out, names[results[number].result]);
+    if (results[number].result < RESULT_PASSED)
+        return 1;
+    *out++ = ' ';
+    if (results[number].result == RESULT_FAILED) {
+        code_text(out, group, results[number].code);
+        out[2] = ' ';
+        out += 3;
+    }
+    put_text(out, results[number].measured);
+    return 1;
 }
 
 void selftest_stop(void)
@@ -377,7 +434,7 @@ void selftest_key(uint8_t code)
     }
 }
 
-/* The results of the tests before are not kept, so their rows stay empty. */
+/* The rows of the tests before stay empty. */
 void selftest_redraw(void)
 {
     draw_screen();

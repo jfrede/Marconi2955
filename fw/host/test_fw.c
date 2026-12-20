@@ -2055,9 +2055,18 @@ static void test_serial(void)
     snprintf(expected, sizeof expected, "%s\r\n", line);
     check_serial("RD28\r++read\r", expected, "the same answer as over GPIB");
 
+    char result[SELFTEST_TEXT_SIZE];
+
     /* A page comes one line per read, as each LF carries EOI. */
     check_serial("RD39\r++read eoi\r", "     RECEIVER TEST\r\n", "first line of RD39");
     check_serial("++read eoi\r", "     -------------\r\n", "second line of RD39");
+    check_serial("PG\r", "", "PG empties the output");
+    selftest_result_text(0, result);
+    snprintf(expected, sizeof expected, "%s\r\n", result);
+    check_serial("RD40\r++read eoi\r", expected, "first line of RD40");
+    selftest_result_text(1, result);
+    snprintf(expected, sizeof expected, "%s\r\n", result);
+    check_serial("++read eoi\r", expected, "second line of RD40");
     check_serial("PG\r", "", "PG empties the output");
     check_serial("++read eoi\r", "", "nothing after PG");
 
@@ -3224,7 +3233,7 @@ static void test_rf_counter_waits(void)
     power_on_realtime(6);
     start_selftest();
     check_value(rt_state().pad_in, 0, "self test: the 20 dB pad is out at once");
-    run_us(18500000); /* into test 3.0 */
+    run_us(25000000); /* into test 3.0 */
     check_value(rt_state().counts.gate_restarts, 0, "self test: starts of the running counter");
     int elsewhere = 0;
     for (int i = 0; i < 2000; i++) {
@@ -3257,6 +3266,32 @@ static void test_rf_counter_waits(void)
     }
 }
 
+/* The results over the remote interface: while the test runs, at its end, and after it is closed. */
+static void test_selftest_results(void)
+{
+    char text[SELFTEST_TEXT_SIZE];
+    int passed = 0;
+
+    power_on_realtime(5);
+    run_us(300000);
+    start_selftest();
+    run_us(5000000);
+    check_value(selftest_result_text(0, text), 1, "self test results: first test");
+    check_value(!strncmp(text, "1.0 PASSED ", 11) && strstr(text, "Hz") != NULL, 1, "self test results: 1.0");
+    selftest_result_text(1, text);
+    check_text(text, "1.1 ACTIVE", "self test results: the test that runs");
+    selftest_result_text(12, text);
+    check_text(text, "3.3 -", "self test results: a test still to come");
+    run_us(45000000);
+    for (int i = 0; i < 4 && (selftest_active() || help_active()); i++)
+        rt_key(KEY_HOLD_DISPLAY);
+    for (uint8_t i = 0; selftest_result_text(i, text); i++)
+        passed += strstr(text, " PASSED ") != NULL;
+    check_value(passed, 13, "self test results after it is closed");
+    check_value(selftest_result_text(13, text), 0, "self test results: there are 13");
+    end_realtime();
+}
+
 /* ---- one choice of the RF socket for both tests --------------------------------------------- */
 
 #define GENERATOR_AT_BNC 0x10u /* REG_ATTEN; the measuring side has the other socket */
@@ -3276,7 +3311,7 @@ static void run_selftest(void)
 {
     PRESS(KEY_HELP, KEY_SCOPE);
     check_value(selftest_active(), 1, "self test started");
-    for (int i = 0; i < 60000; i++) /* into the modulation tests, the last ones measure PM */
+    for (int i = 0; i < 110000; i++) /* into the modulation tests, the last ones measure PM */
         poll_all();
     for (int i = 0; i < 4 && (selftest_active() || help_active()); i++)
         PRESS(KEY_HOLD_DISPLAY);
@@ -4239,6 +4274,7 @@ int main(int argc, char **argv)
         test_transmitter_waits();
         test_duplex_deviation();
         test_rf_counter_waits();
+    test_selftest_results();
         test_shared_socket();
         test_transmitter_settings_kept();
         test_rf_generator();

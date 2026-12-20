@@ -44,6 +44,7 @@ Number characters typed in a command act like the keypad.
 |---|---|
 | `RDn` | One reading, see below |
 | `RD39` | A whole page of settings and readings |
+| `RD40` | Results of the last self test, see below. Not in the original. |
 | `VN` | Software version |
 | `ER` | Number of the last entry error |
 | `SK` | Report the next key pressed, in remote |
@@ -67,6 +68,21 @@ Number characters typed in a command act like the keypad.
 | | | 33, 34 | RF frequency and level increment |
 | | | 35, 36 | AF generator frequency and level increment |
 | | | 37, 38 | Modulation frequency and level increment |
+
+### Self test
+
+`HP` followed by `SC` starts the self test, as the keys `HELP` and `SCOPE` do. It takes about 45 s.
+`RD40` can be sent while it runs and after it is closed, until power is switched off. It returns one
+line per test, with the error code of a failure and what was measured:
+
+```
+1.0 PASSED +10Hz
+1.1 FAILED 13 +120Hz
+1.2 ACTIVE
+1.3 -
+```
+
+`ACTIVE` is the test that runs now, or the one at which the self test was cut short. `-` did not run.
 
 ## Writing to memory
 

@@ -13,6 +13,7 @@
 #include "regs.h"
 #include "tones.h"
 #include "screen.h"
+#include "selftest.h"
 #include "settings.h"
 #include "synth.h"
 #include "tx.h"
@@ -77,6 +78,7 @@
 #define TERM_LF 0x0Au
 
 #define READING_ALL 39u
+#define READING_SELF_TEST 40u /* not in the original */
 #define READING_LAST_PLAIN 38u
 #define MEMORY_READ_START 0xE000u
 #define EEPROM_START 0xF000u
@@ -420,6 +422,16 @@ static void put_page(void)
     put_line_end();
 }
 
+static void put_selftest_results(void)
+{
+    char text[SELFTEST_TEXT_SIZE];
+
+    for (uint8_t i = 0; selftest_result_text(i, text); i++) {
+        put_string(text);
+        put_line_end();
+    }
+}
+
 /* ---- parser helpers ------------------------------------------------------------------ */
 
 static uint8_t is_letter(char c) { return c >= 'A' && c <= 'Z'; }
@@ -641,12 +653,14 @@ static void reading_command(void)
 {
     uint16_t n;
 
-    if (!read_number(&n) || n > READING_ALL) {
+    if (!read_number(&n) || n > READING_SELF_TEST) {
         report_error(ERROR_DATA);
         return;
     }
     if (n == READING_ALL) {
         put_page();
+    } else if (n == READING_SELF_TEST) {
+        put_selftest_results();
     } else if (n != 0 && n <= READING_LAST_PLAIN) {
         put_reading((uint8_t)n);
         put_line_end();
