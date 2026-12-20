@@ -4215,6 +4215,37 @@ static void test_even_tone_beside_sinad(void)
     end_realtime();
 }
 
+/* Two readings near zero make no SINAD, whether nothing is connected or the filter takes the tone away. */
+static void test_no_signal(void)
+{
+    power_on_realtime(7);
+    machine_set_af_input(&m, 0.0005, 0.0, 10.0);
+    run_us(3000000);
+    check_value(screen_has("NO SIGNAL"), 1, "nothing at AF INPUT: no SINAD");
+    check_text(readings_get(READING_RX_SECOND), "", "nothing at AF INPUT: no reading over GPIB");
+    machine_set_af_input(&m, 0.0012, 20.0, 20.0);
+    run_us(3000000);
+    check_value(screen_has("NO SIGNAL"), 1, "1.2 mV: no SINAD");
+    machine_set_af_input(&m, 0.5, 1000.0, 12.0);
+    run_us(3000000);
+    check_value(screen_has("NO SIGNAL"), 0, "a tone: SINAD");
+    check_near(reading_value(READING_RX_SECOND), 12.0, 0.3, "a tone after the pause: its SINAD");
+    machine_set_af_input(&m, 0.0, 0.0, 10.0);
+    run_us(3000000);
+    check_value(screen_has("NO SIGNAL"), 1, "the tone is gone");
+
+    /* S/N switches the modulation off again and again: these pauses are no loss of the signal. */
+    machine_set_af_receiver(&m, 0.5, 30.0);
+    rt_key(KEY_SINAD_SN);
+    rt_key(KEY_SINAD_SN);
+    run_us(6000000);
+    for (int i = 0; i < 40; i++) {
+        run_us(100000);
+        check_value(screen_has("NO SIGNAL"), 0, "S/N with a signal");
+    }
+    end_realtime();
+}
+
 /* A field ends at the right edge of the screen, whatever its text. */
 static void test_field_at_the_edge(void)
 {
@@ -4980,6 +5011,7 @@ int main(int argc, char **argv)
         test_af_counter_after_pauses();
         test_af_counter_beside_sinad();
         test_even_tone_beside_sinad();
+        test_no_signal();
         test_field_at_the_edge();
         test_tones_by_length();
         test_screen_sends_changes_only();

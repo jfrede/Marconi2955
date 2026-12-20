@@ -151,6 +151,12 @@ Because the notch is fixed, these readings only make sense with a 1 kHz tone.
 
 Readings are smoothed by two simple low-pass filters in a row.
 
+Without audio both voltages are a count or two of the ADC, and their ratio is 20 to 26 dB. The display
+then says `NO SIGNAL`: when the audio counter has seen no edge for half a second, or below 2 mV behind
+the filter. This is not in the original. Only the voltage counts for S/N, which switches the
+modulation off itself, and with the scope on, whose scale sets the sensitivity of the counter. The sensitivity search takes such a reading as 0 dB, so a
+receiver whose squelch closes gets more level.
+
 ### Receiver sensitivity search
 
 This is not in the original. In the receiver test, `SINAD S/N` first marks the reading in

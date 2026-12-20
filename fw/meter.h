@@ -79,4 +79,9 @@ void meter_duplex_measure_receiver(void);
 /* When the trigger gain last changed, in hal_micros(): that makes a false edge for the audio counter. */
 uint32_t meter_gain_stepped_at(void);
 
+/* Tells that the audio counter sees no edges. Then, or below 2 mV, SINAD, S/N and distortion have
+ * nothing to measure: meter_no_signal() is 1 and their reading 0. */
+void meter_set_silent(uint8_t silent);
+uint8_t meter_no_signal(void);
+
 #endif

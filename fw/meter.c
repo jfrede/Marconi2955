@@ -45,6 +45,7 @@
 #define ADC_FULL_SCALE 255u
 #define SINAD_OFFSET_DB 20.0
 #define NOTCH_RATIO_MAX 10.0
+#define SIGNAL_MIN_COUNTS 4u /* in the lowest range: 2 mV. A ratio of fewer counts says nothing */
 #define DISTORTION_FACTOR 10.0  /* the notch path has 20 dB gain */
 #define DISTORTION_MAX_PERCENT 100.0
 #define DBV_FLOOR (-99.9)
@@ -105,6 +106,7 @@ static struct {
     uint32_t noise_since;       /* when the modulation went off, in ms */
     measure_mode mode;
     uint8_t mod_off, mod_gated;
+    uint8_t silent, no_signal; /* silent: nothing to count at AF INPUT */
     void (*mod_gate)(uint8_t enable);
     uint8_t new_results;
     uint8_t gain_following;
@@ -255,6 +257,15 @@ static void update_results(void)
 
         if (meter.gain_following && (uint8_t)(range + SCOPE_GAIN_RANGE_OFFSET) != meter.gain_index)
             meter_set_scope_gain((uint8_t)(range + SCOPE_GAIN_RANGE_OFFSET));
+    }
+
+    /* For S/N the modulation is off half of the time, so silence proves nothing there. */
+    meter.no_signal = meter.mode != MEASURE_DBV
+                      && ((meter.silent && meter.mode != MEASURE_SN) || (meter.volts_adc < SIGNAL_MIN_COUNTS && meter.volts_range <= meter.range_bottom));
+    if (meter.no_signal) {
+        meter.second_filter.primed = 0;
+        meter.second_value = meter.second_raw = 0.0;
+        return;
     }
 
     switch (meter.mode) {
@@ -486,6 +497,7 @@ void meter_init(void)
     meter.noise_adc = meter.noise_range = 0;
     meter.mode = MEASURE_SINAD;
     meter.mod_off = meter.mod_gated = 0;
+    meter.silent = meter.no_signal = 0;
     meter.db_relative = 0;
     meter.db_reference = DB_ABSOLUTE_REFERENCE_VOLTS;
     meter_clear_scope_limits();
@@ -508,6 +520,8 @@ void meter_debug(uint8_t values[4])
 double meter_volts(void) { return meter.volts; }
 double meter_second_value(void) { return meter.second_value; }
 double meter_second_raw(void) { return meter.second_raw; }
+uint8_t meter_no_signal(void) { return meter.no_signal; }
+void meter_set_silent(uint8_t silent) { meter.silent = silent; }
 uint8_t meter_second_valid(void) { return meter.mode == MEASURE_DBV || !meter.mod_off; }
 
 uint8_t meter_poll(void)

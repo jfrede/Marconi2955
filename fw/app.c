@@ -528,6 +528,7 @@ void app_poll(void)
     if (app.settings_changed)
         save_live_settings();
     if (app.duplex) {
+        meter_set_silent(0); /* the counter belongs to the transmitter */
         if (tx_duplex_poll(!app.held) && !app.held)
             draw_readings();
         return;
@@ -537,6 +538,8 @@ void app_poll(void)
         return;
     }
 
+    /* With the scope on, its scale sets the sensitivity of the counter: no edges prove nothing then. */
+    meter_set_silent(!app.scope_shown && afcounter_hz() == 0.0);
     uint8_t new_readings = meter_poll();
     uint8_t new_frequency = afcounter_poll();
 
@@ -792,7 +795,9 @@ static void draw_readings(void)
         measure_mode mode = meter_mode();
         char *end = text;
 
-        if (mode == MEASURE_DISTORTION) {
+        if (meter_no_signal()) {
+            put_text(text, "NO SIGNAL");
+        } else if (mode == MEASURE_DISTORTION) {
             put_text(put_fixed(text, round_scaled(value, 10.0), 1), "%");
         } else {
             uint32_t tenths = round_scaled(value < 0.0 ? -value : value, 10.0);
@@ -804,7 +809,7 @@ static void draw_readings(void)
         }
         print_field(layout->value_col, 13, entry_shown_in(GROUP_SINAD, FIELD_LEVEL) ? app.entry : text,
                     SINAD_VALUE_WIDTH);
-        readings_set(READING_RX_SECOND, mode == MEASURE_DBV ? "" : text);
+        readings_set(READING_RX_SECOND, mode == MEASURE_DBV || meter_no_signal() ? "" : text);
         if (mode != MEASURE_DBV && !app.scope_shown)
             bargraph_update(&sinad_bar, value, mode == MEASURE_DISTORTION ? "%  " : "dB ");
     } else {
