@@ -2716,6 +2716,15 @@ static void key_action(uint8_t code)
             show_receiver_screen();
         } else if (code == KEY_AM_PERCENT && front_panel_key) {
             tx_am_key_again();
+        } else if (code == KEY_RX_EQUALS_TX) {
+            /* At the front panel the key fetches the other test's frequency. Over GPIB it works as in
+             * the original: the generator gets the transmitter's, for the receiver test. */
+            int32_t frequency = tx_frequency();
+
+            if (front_panel_key)
+                tx_set_frequency(app.rf_freq);
+            else if (frequency && rf_freq_fits(frequency, app.sideband))
+                app.rf_freq = frequency;
         } else {
             tx_key(code);
         }
@@ -2752,6 +2761,16 @@ static void key_action(uint8_t code)
         tx_set_input_select(!app.bnc_selected); /* one choice for both tests */
         tx_enter();
         return;
+    case KEY_RX_EQUALS_TX: {
+        int32_t frequency = tx_frequency();
+
+        if (app.audio || !frequency || !rf_freq_fits(frequency, app.sideband))
+            break;
+        entry_clear();
+        app.rf_freq = frequency;
+        output_rf_freq();
+        break;
+    }
     case KEY_SCOPE:
         if (!app.scope_shown)
             show_scope();

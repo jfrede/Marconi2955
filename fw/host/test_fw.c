@@ -3378,6 +3378,49 @@ static void test_tx_freq_group(void)
     check_value(screen_has("145.5MHz"), 1, "and leaves the transmitter's frequency alone");
 }
 
+/* RX=TX FREQ fetches the frequency from the other test. */
+static double gen_mhz(void) { return strtod(readings_get(READING_GEN_FREQ), NULL); }
+
+static void test_rx_equals_tx(void)
+{
+    static const uint8_t mhz433[] = {KEY_RF_GEN, KEY_FREQ, KEY_4, KEY_3, KEY_3, KEY_MHZ};
+
+    power_on_realtime(4);
+    rt_key(KEY_RX_EQUALS_TX);
+    check_near(gen_mhz(), 300.0, 0.0001, "RX=TX FREQ in RX: no transmitter yet, nothing changes");
+    for (size_t i = 0; i < sizeof mhz433; i++)
+        rt_key(mhz433[i]);
+    rt_key(KEY_TX);
+    machine_set_rf_input(&m, 145500000u, 20.0, false);
+    run_us(6000000);
+    rt_key(KEY_RX);
+    rt_key(KEY_RX_EQUALS_TX);
+    run_us(300000);
+    check_near(gen_mhz(), 145.5, 0.0001, "RX=TX FREQ in RX: the frequency measured last");
+    check_near(rt_state().generator_hz, 145.5e6, 10.0, "RX=TX FREQ in RX: the generator follows");
+
+    for (size_t i = 0; i < sizeof mhz433; i++)
+        rt_key(mhz433[i]);
+    rt_key(KEY_TX);
+    run_us(5000000);
+    rt_key(KEY_FREQ); /* an entry that has been started is dropped */
+    rt_key(KEY_5);
+    rt_key(KEY_RX_EQUALS_TX);
+    run_us(100000);
+    check_value(app_tx_manual() && screen_has("433.00000MHz"), 1, "RX=TX FREQ in TX: the generator's frequency");
+    check_value(m.screen[2][1], 'T', "RX=TX FREQ in TX: the entry is over");
+
+    rt_key(KEY_FREQ);
+    rt_key(KEY_2);
+    rt_key(KEY_8);
+    rt_key(KEY_MHZ);
+    rt_key(KEY_RX);
+    rt_key(KEY_RX_EQUALS_TX);
+    run_us(300000);
+    check_near(gen_mhz(), 28.0, 0.0001, "RX=TX FREQ in RX: the typed transmitter frequency");
+    end_realtime();
+}
+
 /* ---- one choice of the RF socket for both tests --------------------------------------------- */
 
 #define GENERATOR_AT_BNC 0x10u /* REG_ATTEN; the measuring side has the other socket */
@@ -4830,6 +4873,7 @@ int main(int argc, char **argv)
         test_rf_counter_waits();
     test_selftest_results();
     test_tx_freq_group();
+    test_rx_equals_tx();
         test_shared_socket();
         test_transmitter_settings_kept();
         test_rf_generator();

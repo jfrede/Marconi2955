@@ -55,6 +55,10 @@ void tx_store_af_attenuator(int16_t tenths_db);
 void tx_publish_settings(void);
 
 uint8_t tx_manual(void);
+/* The transmitter's frequency in 10 Hz, typed or measured, or 0. Known after the test is left, too. */
+int32_t tx_frequency(void);
+/* As if this frequency had been typed. */
+void tx_set_frequency(int32_t tens_of_hz);
 uint8_t tx_filter(void);
 uint8_t tx_distortion_on(void);
 /* The RF socket, 1 for N. The receiver test and this one share the choice: the caller sets it before

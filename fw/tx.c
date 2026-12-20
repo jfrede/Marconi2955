@@ -113,6 +113,7 @@
 #define TUNE_MAX_HZ 1200000000.0
 #define RETUNE_HZ 5000.0
 #define RETUNE_READINGS 3u
+#define STEADY_HZ 1000.0 /* two readings of a transmitter are closer than this, noise is not */
 #define STARTUP_TUNE_HZ 300000000.0
 
 /* Receiver tuning, from the local oscillator and IF plan. */
@@ -204,6 +205,7 @@ static struct {
     char manual_text[ENTRY_SIZE + UNIT_SIZE];
     double measured_hz;
     uint8_t have_measurement;
+    uint8_t steady; /* the last two readings agree */
     uint8_t sideband;     /* SIDEBAND_*: with AM, the carrier is shown instead of the frequency counted */
 
     uint8_t scope_shown;
@@ -1416,6 +1418,7 @@ void tx_poll(uint8_t update_display)
         draw_af_counter();
 
     if (rfcounter_poll(&hz)) {
+        tx.steady = tx.have_measurement && hz - tx.measured_hz < STEADY_HZ && tx.measured_hz - hz < STEADY_HZ;
         tx.measured_hz = hz;
         tx.have_measurement = 1;
         if (!tx.manual) {
@@ -1539,6 +1542,16 @@ static void finish_af_level_dbm(void)
     }
 }
 
+static void refresh_af_screen(void);
+
+/* As if that frequency had been typed. */
+static void set_manual(uint32_t tens_of_hz)
+{
+    put_text(put_fixed(tx.manual_text, tens_of_hz, 5), "MHz");
+    tx.manual = 1;
+    tune_receiver(tens_of_hz * 10.0);
+}
+
 /* Without an AF frequency increment, the receiver goes to the middle of the next amateur band,
  * as if that frequency had been typed. */
 static void step_band(int8_t direction)
@@ -1548,9 +1561,28 @@ static void step_band(int8_t direction)
 
     if (!middle)
         return;
-    put_text(put_fixed(tx.manual_text, middle, 5), "MHz");
-    tx.manual = 1;
-    tune_receiver(middle * 10.0);
+    set_manual(middle);
+}
+
+/* The transmitter's frequency in 10 Hz, typed or measured; 0 if there was none. Still known after
+ * the transmitter test is left. */
+int32_t tx_frequency(void)
+{
+    double hz = tx.manual ? tx.tuned_hz : (tx.have_measurement && tx.steady ? carrier_hz() : 0.0);
+
+    return hz >= TUNE_MIN_HZ && hz <= TUNE_MAX_HZ ? (int32_t)floor(hz / 10.0 + 0.5) : 0;
+}
+
+void tx_set_frequency(int32_t tens_of_hz)
+{
+    if (tens_of_hz * 10.0 < TUNE_MIN_HZ || tens_of_hz * 10.0 > TUNE_MAX_HZ)
+        return;
+    tx.group = GROUP_NONE;
+    tx.field = FIELD_NONE;
+    tx.entering_inc = 0;
+    entry_clear();
+    set_manual((uint32_t)tens_of_hz);
+    refresh_af_screen();
 }
 
 static uint8_t move_af_freq(int32_t delta)
@@ -2229,6 +2261,7 @@ void tx_selftest_begin(void)
 
 void tx_selftest_end(void)
 {
+    tx.have_measurement = 0; /* that was the generator, not a transmitter */
     tx.selftest = 0;
     tx_duplex_end();
 }

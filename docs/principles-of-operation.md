@@ -448,6 +448,10 @@ In the transmitter test, `FREQ` or `RF GEN` alone selects the transmitter's freq
 `AF GEN`, `FREQ` is the AF generator's, until `TX` or `RF GEN` is pressed. A value that ends with `MHz`
 always goes to the transmitter.
 
+`RX=TX FREQ` fetches the frequency from the other test. In the transmitter test the generator's
+frequency becomes `TX FREQ`, as if typed. In the receiver test the generator takes the transmitter's
+frequency, the typed one or the one measured last.
+
 `INCR` before the digits sets a step size for the arrow keys. The knob changes the value by
 its smallest step and ignores the step size.
 
