@@ -22,6 +22,7 @@
 #include "../format.h"
 #include "../gpib.h"
 #include "../hal.h"
+#include "../nonvolatile.h"
 #include "../help.h"
 #include "../keys.h"
 #include "../level.h"
@@ -340,6 +341,35 @@ static void poll_all(void)
     /* Whatever the emulator would have timed since the last poll. */
     m.cpu.cycles += MACHINE_CPU_HZ / 2500u;
     machine_tick(&m);
+}
+
+/* Settings may be written to the EEPROM, calibration data must not. */
+static void test_nonvolatile_ranges(void)
+{
+    static const uint16_t calibration[] = {0xF681, 0xF69C, 0xF6B7, 0xF6BF, 0xF6DC, 0xF6DF, 0xF700, 0xF70C, 0xF717,
+                                           0xF723, 0xF74A, 0xF77A, 0xF7A6, 0xF7AA, 0xF7FF};
+    static const uint16_t settings[] = {PARAM_LEVEL_EMF, PARAM_COUNTER_FINE, PARAM_SN_DEFAULT, PARAM_STORE_DISABLE,
+                                        PARAM_AF_ATTENUATOR, PARAM_AF_600_OHM, PARAM_EXT_ATTEN_N,
+                                        PARAM_EXT_ATTEN_BNC + 1u, PARAM_AF_ATTEN_VALUE + 1u, PARAM_POWER_ON_RECALL,
+                                        0xEC00, 0xEC3F, 0xF000, 0xF000 + SETTINGS_SLOT_LAST * 45u - 1u, 0xF6BE, 0xF6FF};
+    int writable = 0;
+
+    for (size_t i = 0; i < sizeof calibration / sizeof calibration[0]; i++)
+        if (nonvolatile_user_data(calibration[i])) {
+            printf("FAIL: calibration data at %04X may be written\n", calibration[i]);
+            failures++;
+        }
+    for (size_t i = 0; i < sizeof settings / sizeof settings[0]; i++)
+        if (!nonvolatile_user_data(settings[i])) {
+            printf("FAIL: the setting at %04X cannot be written\n", settings[i]);
+            failures++;
+        }
+    for (uint32_t addr = EEPROM_FIRST; addr <= EEPROM_LAST; addr++)
+        writable += nonvolatile_user_data((uint16_t)addr);
+    if (writable != 37 * 45 + 7 + 7 + 32 + 2) {
+        printf("FAIL: %d bytes of the EEPROM may be written\n", writable);
+        failures++;
+    }
 }
 
 static void test_keys(void)
@@ -3767,6 +3797,7 @@ int main(int argc, char **argv)
         return 0;
     }
     test_keys();
+    test_nonvolatile_ranges();
     m.status_in = 0x04;
     app_init();
     if (argc == 3)

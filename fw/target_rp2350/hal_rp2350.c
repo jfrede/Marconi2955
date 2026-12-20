@@ -6,6 +6,7 @@
 #include "hardware/pio.h"
 
 #include "../hal.h"
+#include "../nonvolatile.h"
 #include "bus.pio.h"
 #include "hal_rp2350.h"
 #include "pins.h"
@@ -14,18 +15,12 @@
 #define BUS_SM 0u
 #define READ_FLAG (1u << 16)
 
-#define EEPROM_FIRST 0xF000u
-#define EEPROM_LAST 0xF7FFu
-#define NOVRAM_FIRST 0xEC00u
-#define NOVRAM_LAST 0xEC3Fu
-
 #ifndef HAL_PROTECT_EEPROM
 #define HAL_PROTECT_EEPROM 1
 #endif
 
 static bool debug_on = true;
-static bool eeprom_writes_allowed = !HAL_PROTECT_EEPROM;
-static bool novram_writes_allowed = !HAL_PROTECT_EEPROM;
+static bool calibration_writes_allowed = !HAL_PROTECT_EEPROM;
 static uint32_t refused_writes;
 
 void bus_init(void)
@@ -43,9 +38,7 @@ uint8_t hal_read(uint16_t addr)
 static bool write_allowed(uint16_t addr)
 {
     if (addr >= EEPROM_FIRST && addr <= EEPROM_LAST)
-        return eeprom_writes_allowed;
-    if (addr >= NOVRAM_FIRST && addr <= NOVRAM_LAST)
-        return novram_writes_allowed;
+        return calibration_writes_allowed || nonvolatile_user_data(addr);
     return true;
 }
 
@@ -73,14 +66,11 @@ void bus_flush(void)
     busy_wait_us(5); /* the last cycle and its gap */
 }
 
-void hal_allow_writes(bool eeprom, bool novram)
+void hal_allow_calibration_writes(bool allow)
 {
-    eeprom_writes_allowed = eeprom;
-    novram_writes_allowed = novram;
+    calibration_writes_allowed = allow;
 }
 
-bool hal_eeprom_writable(void) { return eeprom_writes_allowed; }
-bool hal_novram_writable(void) { return novram_writes_allowed; }
 uint32_t hal_refused_writes(void) { return refused_writes; }
 
 void hal_delay_ms(uint16_t ms)

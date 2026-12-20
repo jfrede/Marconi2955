@@ -377,8 +377,8 @@ Heights above AB4:
 2. In the instrument, `bustest` only: read the EEPROM (`d F000 800`) and compare it with the
    backup; read EE00 and the inputs (`s`). No writes.
 3. Screen and keys with `bustest` (`w E026 ..`, `w E027 ..`, `w E025 ..`).
-4. The firmware `marconi2955`. It refuses writes to the EEPROM and the NOVRAM until that
-   protection is switched off in the build.
+4. The firmware `marconi2955`. It may write the user's settings to the EEPROM and the NOVRAM,
+   but refuses writes to the calibration data until that protection is switched off in the build.
 
 ## Still to be measured
 

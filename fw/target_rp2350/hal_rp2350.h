@@ -12,12 +12,10 @@ void bus_flush(void);
 void bus_write(uint16_t addr, uint8_t value);
 
 /*
- * While bringing up a new board, writes to the EEPROM (F000-F7FF) and the NOVRAM (EC00-EC3F)
- * are refused and logged. Build with HAL_PROTECT_EEPROM=0 to allow them from the start.
+ * Writes to the calibration data in the EEPROM are refused and logged; the user's own data may be
+ * written (see nonvolatile.h). Build with HAL_PROTECT_EEPROM=0 to allow them from the start.
  */
-void hal_allow_writes(bool eeprom, bool novram);
-bool hal_eeprom_writable(void);
-bool hal_novram_writable(void);
+void hal_allow_calibration_writes(bool allow);
 uint32_t hal_refused_writes(void);
 
 /*

@@ -20,7 +20,7 @@ pico_sdk_init()
 
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
 
-option(HAL_PROTECT_EEPROM "Refuse writes to the EEPROM and NOVRAM" ON)
+option(HAL_PROTECT_EEPROM "Refuse writes to the calibration data in the EEPROM" ON)
 
 # What both programs need: the bus master and the start-up.
 add_library(bus INTERFACE)
