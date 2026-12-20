@@ -3318,6 +3318,35 @@ static void test_selftest_results(void)
     end_realtime();
 }
 
+/* Which frequency FREQ means in the transmitter test. */
+static void test_tx_freq_group(void)
+{
+    static const struct {
+        uint8_t before[5];
+        const char *what;
+    } ways[] = {
+        {{KEY_SELECT, KEY_SELECT}, "TX FREQ: FREQ alone"},
+        {{KEY_RF_GEN}, "TX FREQ: RF GEN before"},
+        {{KEY_AF_GEN, KEY_RF_GEN}, "TX FREQ: AF GEN, RF GEN"},
+        {{KEY_AF_GEN, KEY_TX}, "TX FREQ: AF GEN, TX"},
+        {{KEY_AF_GEN}, "TX FREQ: AF GEN, but a value in MHz"},
+        {{KEY_AF_GEN, KEY_FREQ, KEY_2, KEY_KHZ}, "TX FREQ: AF frequency typed before"},
+    };
+
+    for (size_t i = 0; i < sizeof ways / sizeof ways[0]; i++) {
+        app_init();
+        PRESS(KEY_TX);
+        for (size_t k = 0; k < sizeof ways[i].before && ways[i].before[k]; k++)
+            PRESS(ways[i].before[k]);
+        PRESS(KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_MHZ);
+        check_value(app_tx_manual(), 1, ways[i].what);
+        check_value(screen_has("145.5MHz"), 1, ways[i].what);
+    }
+    PRESS(KEY_AF_GEN, KEY_FREQ, KEY_3, KEY_KHZ);
+    check_near(strtod(readings_get(READING_AF_GEN_FREQ), NULL), 3.0, 0.001, "AF GEN, FREQ is still the AF generator");
+    check_value(screen_has("145.5MHz"), 1, "and leaves the transmitter's frequency alone");
+}
+
 /* ---- one choice of the RF socket for both tests --------------------------------------------- */
 
 #define GENERATOR_AT_BNC 0x10u /* REG_ATTEN; the measuring side has the other socket */
@@ -4769,6 +4798,7 @@ int main(int argc, char **argv)
         test_duplex_deviation();
         test_rf_counter_waits();
     test_selftest_results();
+    test_tx_freq_group();
         test_shared_socket();
         test_transmitter_settings_kept();
         test_rf_generator();

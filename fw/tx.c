@@ -1455,6 +1455,8 @@ static void finish_rf_freq(int32_t scale_tenths, const char *unit)
     double hz = value * 10.0;
     if (hz < TUNE_MIN_HZ || hz > TUNE_MAX_HZ)
         return;
+    if (tx.group == GROUP_AF)
+        tx.group = GROUP_NONE;
     put_text(put_text(tx.manual_text, tx.entry), unit);
     tx.manual = 1;
     tune_receiver(hz);
@@ -1719,6 +1721,11 @@ uint8_t tx_key(uint8_t code)
             tx.manual = 0;
             tx.retune_left = RETUNE_READINGS;
         }
+        /* FREQ means the transmitter again, as after entering the test. */
+        tx.group = GROUP_NONE;
+        tx.field = FIELD_NONE;
+        tx.entering_inc = 0;
+        entry_clear();
         break;
     case KEY_RF_GEN:
         tx.group = GROUP_RF;
@@ -1829,7 +1836,8 @@ uint8_t tx_key(uint8_t code)
             tx.entry[--tx.entry_len] = 0;
         break;
     case KEY_MHZ:
-        if (tx.field == FIELD_FREQ && tx.group != GROUP_AF && tx.entry_len)
+        /* After AF GEN too: the AF generator has no MHz, so the transmitter is meant. */
+        if (tx.field == FIELD_FREQ && !tx.audio && !tx.entering_inc && tx.entry_len)
             finish_rf_freq(100000L, "MHz");
         else if (tx.field == FIELD_LEVEL && tx.entry_len)
             finish_af_level(KEY_MHZ);
