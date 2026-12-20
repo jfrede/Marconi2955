@@ -84,6 +84,7 @@ own, because the character PROM is not part of this project.
 |---|---|
 | `app.c` | The receiver test screen, key handling, mode changes, store and recall |
 | `tx.c` | The transmitter test, and the transmitter half of DUPLEX |
+| `adc.c` | Starts ADC conversions and knows when they are over |
 | `meter.c` | The AF voltmeter, SINAD, S/N, distortion, range switching |
 | `level.c` | RF output level: attenuator and fine DAC |
 | `ham.c` | Amateur radio bands (the list for the `FREQ` arrows) and S units |

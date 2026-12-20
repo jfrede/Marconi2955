@@ -57,7 +57,10 @@ void tx_publish_settings(void);
 uint8_t tx_manual(void);
 uint8_t tx_filter(void);
 uint8_t tx_distortion_on(void);
+/* The RF socket, 1 for N. The receiver test and this one share the choice: the caller sets it before
+ * tx_enter and takes it back when it leaves. */
 uint8_t tx_input_select(void);
+void tx_set_input_select(uint8_t n_socket);
 uint8_t tx_mod_kind(void);  /* the demodulated kind: 1 AM, 2 FM, 3 PM */
 
 /* Copies the transmitter test settings to or from a stored settings record. */
@@ -67,6 +70,8 @@ void tx_set_settings(const instrument_settings *s);
 /* The self test measures with the DUPLEX cycle, without its screen. */
 void tx_selftest_begin(void);
 void tx_selftest_end(void);
+/* Tunes the receiver to the generator and starts a new count, once the generator is set. */
+void tx_selftest_measure(double hz);
 void tx_selftest_demod(uint8_t kind);
 double tx_selftest_power_mw(void);
 double tx_selftest_mod_level(void);

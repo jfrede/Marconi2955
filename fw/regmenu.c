@@ -1,5 +1,6 @@
 #include "regmenu.h"
 
+#include "adc.h"
 #include "control.h"
 #include "format.h"
 #include "hal.h"
@@ -22,7 +23,6 @@
 #define RETURN_POSITION 6u
 #define RETURN_WIDTH 6u
 #define LIVE_INTERVAL_MS 200u
-#define ADC_BASE 0xE800u
 #define ADC_CHANNELS 4u
 #define GPIB_SWITCHES 0xE040u
 #define STATUS_ROW_FIRST 4u
@@ -444,9 +444,9 @@ void regmenu_poll(void)
     if (!rm.active || rm.page != INPUTS_PAGE || (int32_t)(hal_millis() - rm.next_update) < 0)
         return;
     rm.next_update = hal_millis() + LIVE_INTERVAL_MS;
-    rm.adc[rm.adc_channel] = hal_read((uint16_t)(ADC_BASE + rm.adc_channel));
+    rm.adc[rm.adc_channel] = hal_read((uint16_t)(ADC_PEAK_POS + rm.adc_channel));
     rm.adc_channel = (uint8_t)((rm.adc_channel + 1u) % ADC_CHANNELS);
-    hal_write((uint16_t)(ADC_BASE + rm.adc_channel), 0);
+    adc_start((uint16_t)(ADC_PEAK_POS + rm.adc_channel));
     update_inputs();
 }
 

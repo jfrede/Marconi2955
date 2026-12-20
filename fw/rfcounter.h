@@ -7,6 +7,9 @@
 /* Programs the Am9513 timer chip; the AF counter and timebase depend on this as well. */
 void rfcounter_init(void);
 
+/* Starts a new measurement, whatever state the counter is in. */
+void rfcounter_start(void);
+
 /* Returns 1 and stores the frequency in Hz when a new measurement is complete. */
 uint8_t rfcounter_poll(double *hz);
 

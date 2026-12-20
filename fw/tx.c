@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "adc.h"
 #include "afcounter.h"
 #include "app.h"
 #include "bargraph.h"
@@ -128,10 +129,6 @@
 #define RF_CONTROL_POWER_RANGE 0x08u
 
 /* Measurement. */
-#define ADC_PEAK_POS 0xE800u
-#define ADC_PEAK_NEG 0xE801u
-#define ADC_POWER 0xE802u
-#define ADC_AUX 0xE803u
 #define STATUS_SETTLED 0x04u
 #define ONE_PORT_POWER_FACTOR 4.0 /* the shared socket path halves the power reading twice */
 #define AF_ATTENUATOR_ORIGINAL 200 /* 0.1 dB: the one accessory the original firmware knows */
@@ -147,6 +144,7 @@
 #define MW_PER_VOLT_SQUARED 20.0  /* power in mW into 50 ohms */
 #define POWER_RANGE_BOTTOM 1u
 #define POWER_RANGE_DEFAULT 6u
+#define POWER_RANGE_SELFTEST 3u  /* the highest one without the 20 dB pad */
 #define POWER_RANGE_TOP_N 8u
 #define POWER_RANGE_TOP_BNC 7u
 #define POWER_RANGE_LOW 4u       /* calibration tables have an extra set below this range */
@@ -249,13 +247,6 @@ static double smooth(smoother *f, double input)
     f->sum2 += f->out1 - f->out2;
     f->out2 = f->sum2 / 4.0;
     return f->out2;
-}
-
-static uint8_t read_and_start(uint16_t channel, uint16_t next)
-{
-    uint8_t value = hal_read(channel);
-    hal_write(next, 0);
-    return value;
 }
 
 static void entry_clear(void)
@@ -455,9 +446,11 @@ static void update_distortion(void)
 
 static void measurement_step(void)
 {
+    if (!adc_done())
+        return; /* nor may a step switch the path or the range while a conversion runs */
     switch (tx.step) {
     case STEP_PEAK_POS:
-        tx.peak_pos = read_and_start(ADC_PEAK_POS, ADC_PEAK_NEG);
+        tx.peak_pos = adc_read_and_start(ADC_PEAK_NEG);
         tx.peak_range = tx.pending_peak_range;
         update_modulation();
         tx.switching_done = 0;
@@ -480,7 +473,7 @@ static void measurement_step(void)
         }
         if (!settled())
             break;
-        tx.peak_neg = read_and_start(ADC_PEAK_NEG, ADC_POWER);
+        tx.peak_neg = adc_read_and_start(ADC_RMS);
         tx.switching_done = 0;
         tx.step = tx.dist_on ? STEP_DIST : STEP_POWER;
         break;
@@ -494,7 +487,7 @@ static void measurement_step(void)
             }
             if (!settled())
                 break;
-            tx.dist_volts_adc = read_and_start(ADC_POWER, ADC_POWER);
+            tx.dist_volts_adc = adc_read_and_start(ADC_RMS);
             tx.dist_volts_range = tx.dist_pending_volts;
             update_distortion();
             tx.dist_passes = DIST_NOTCH_PASSES;
@@ -508,7 +501,7 @@ static void measurement_step(void)
         }
         if (!settled())
             break;
-        tx.dist_notch_adc = read_and_start(ADC_POWER, ADC_POWER);
+        tx.dist_notch_adc = adc_read_and_start(ADC_RMS);
         tx.dist_notch_range = tx.dist_pending_notch;
         update_distortion();
         tx.dist_passes--;
@@ -520,7 +513,7 @@ static void measurement_step(void)
         meter_set_peak_hold(0);
         tx.pending_peak_range = meter_adjust_range(tx.peak_pos, tx.peak_range, mod_range_bottom(), MOD_RANGE_TOP);
         meter_select_range(tx.pending_peak_range);
-        tx.power_adc = read_and_start(ADC_POWER, ADC_AUX);
+        tx.power_adc = adc_read_and_start(ADC_AUX);
         tx.power_range = tx.pending_power_range;
         update_power();
         tx.step = STEP_AUX;
@@ -528,7 +521,7 @@ static void measurement_step(void)
     case STEP_AUX:
         if (!settled())
             break;
-        tx.aux = read_and_start(ADC_AUX, ADC_PEAK_POS);
+        tx.aux = adc_read_and_start(ADC_PEAK_POS);
         tx.step = STEP_PEAK_POS;
         break;
     }
@@ -1230,6 +1223,7 @@ uint8_t tx_manual(void) { return tx.manual; }
 uint8_t tx_filter(void) { return tx.filter; }
 uint8_t tx_distortion_on(void) { return tx.dist_on; }
 uint8_t tx_input_select(void) { return tx.sel; }
+void tx_set_input_select(uint8_t n_socket) { tx.sel = n_socket; }
 uint8_t tx_mod_kind(void) { return (uint8_t)tx.mod; }
 
 /* ---- public interface ---------------------------------------------------------------- */
@@ -1374,6 +1368,7 @@ void tx_enter(void)
 
     meter_set_filter((af_filter)tx.filter);
     meter_set_filter_extra(0x03u, tx.mod == MOD_AM ? 0x00u : (tx.mod == MOD_FM ? 0x02u : 0x01u));
+    rfcounter_start();
     if (tx.manual_recalled) {
         double hz = tx.tuned_hz;
         char *out = put_fixed(tx.manual_text, (uint32_t)(hz / 10.0 + 0.5), 5);
@@ -2039,9 +2034,11 @@ void tx_audio_draw(void)
 
 static uint8_t duplex_on_transmitter, duplex_passes;
 
-/* Manual tuning in DUPLEX must not disturb the transmitter test. */
+/* What the transmitter test finds again after DUPLEX or a self test. */
 static uint8_t duplex_running, saved_manual;
 static double saved_tuned_hz;
+static mod_kind saved_mod;
+static uint8_t saved_sel, saved_sideband, saved_dist_on;
 static char saved_manual_text[sizeof tx.manual_text];
 
 static void duplex_draw_mod_bars(void)
@@ -2133,7 +2130,7 @@ static void duplex_go_transmitter(void)
     duplex_passes = 0;
     meter_duplex_measure_transmitter(tx.pending_peak_range);
     tx.step = STEP_AUX;
-    hal_write(ADC_AUX, 0);
+    adc_start(ADC_AUX);
 }
 
 static void duplex_go_receiver(void)
@@ -2149,6 +2146,10 @@ void tx_duplex_begin(uint8_t mod_kind_value)
         duplex_running = 1;
         saved_manual = tx.manual;
         saved_tuned_hz = tx.tuned_hz;
+        saved_mod = tx.mod;
+        saved_sel = tx.sel;
+        saved_sideband = tx.sideband;
+        saved_dist_on = tx.dist_on;
         memcpy(saved_manual_text, tx.manual_text, sizeof saved_manual_text);
         tx.manual = 0;
     }
@@ -2169,6 +2170,7 @@ void tx_duplex_begin(uint8_t mod_kind_value)
     meter_set_scope_gain_following(0);
     meter_set_filter_extra(0x03u, duplex_filter());
     duplex_apply_af();
+    rfcounter_start();
     duplex_draw_static();
     duplex_draw_counter();
     duplex_go_receiver();
@@ -2179,12 +2181,22 @@ void tx_selftest_begin(void)
     tx.selftest = 1;
     tx_duplex_begin(2u);
     tx_duplex_set_one_port(1);
+    /* Without the 20 dB pad, which would keep the first signal from the RF counter. */
+    tx.power_range = tx.pending_power_range = POWER_RANGE_SELFTEST;
+    apply_power_range(POWER_RANGE_SELFTEST);
+    duplex_go_transmitter();
 }
 
 void tx_selftest_end(void)
 {
     tx.selftest = 0;
     tx_duplex_end();
+}
+
+void tx_selftest_measure(double hz)
+{
+    tune_receiver(hz);
+    rfcounter_start();
 }
 
 void tx_selftest_demod(uint8_t kind)
@@ -2220,8 +2232,12 @@ void tx_duplex_end(void)
     tx.manual = saved_manual;
     memcpy(tx.manual_text, saved_manual_text, sizeof saved_manual_text);
     tx.tuned_hz = saved_tuned_hz;
-    if (tx.manual)
-        tune_receiver(tx.tuned_hz);
+    if (tx.tuned_hz > 0.0)
+        tune_receiver(tx.tuned_hz); /* it stands where DUPLEX or the self test needed it */
+    tx.mod = saved_mod;
+    tx.sel = saved_sel;
+    tx.sideband = saved_sideband;
+    tx.dist_on = saved_dist_on;
     meter_set_scope_gain_following(1);
 }
 
@@ -2281,11 +2297,15 @@ uint8_t tx_duplex_poll(uint8_t update_display)
     if (duplex_on_transmitter) {
         uint8_t before = tx.step;
 
+        if (!tx.selftest)
+            tx.mod_filter.primed = 0; /* one reading per turn is too slow to smooth, as in the original */
         measurement_step();
         if (tx.new_readings && update_display)
             duplex_draw_readings();
         tx.new_readings = 0;
-        if (before != STEP_PEAK_POS && tx.step == STEP_PEAK_POS && ++duplex_passes == DUPLEX_CYCLES_PER_SIDE)
+        /* The self test has no receiver to measure, and its readings need the time to settle. */
+        if (before != STEP_PEAK_POS && tx.step == STEP_PEAK_POS && ++duplex_passes == DUPLEX_CYCLES_PER_SIDE
+            && !tx.selftest)
             duplex_go_receiver();
     } else {
         receiver_results = meter_poll();

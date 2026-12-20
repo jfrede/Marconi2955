@@ -323,6 +323,7 @@ static const char *sideband_name(uint8_t sideband)
 }
 
 static void gate_modulation(uint8_t enable);
+static void limit_rf_level(void);
 static void output_rf_level(void);
 static uint8_t entry_shown_in(group_t group, field_t field);
 static void draw_second_label(void);
@@ -501,7 +502,7 @@ static void update_leds(void)
         leds_set(LEDS_ALL, (uint8_t)((kind < sizeof mod_leds ? mod_leds[kind] : 0u) |
                                      (tx_input_select() ? LED_N : LED_BNC)));
     } else if (app.audio) {
-        leds_set(LEDS_MODULATION, 0); /* the socket LEDs stay as the previous mode left them */
+        leds_set(LEDS_ALL, app.bnc_selected ? LED_BNC : LED_N);
     } else {
         leds_set(LEDS_ALL, (uint8_t)(generator | (app.bnc_selected ? LED_BNC : LED_N)));
     }
@@ -1441,17 +1442,27 @@ static uint8_t next_am_sideband(void)
     return rf_freq_fits(app.rf_freq, next) ? next : SIDEBAND_NONE;
 }
 
-/* Switches the RF socket; a level outside the new range moves by the attenuator value. */
-static void toggle_socket(void)
+/* Selects the RF socket; a level outside its range moves by the attenuator value. The caller sets
+ * the level and the switch, with output_rf_level. */
+static void select_socket(uint8_t bnc)
 {
-    app.bnc_selected = !app.bnc_selected;
+    if (bnc == app.bnc_selected)
+        return;
+    app.bnc_selected = bnc;
     int16_t loss_difference = (int16_t)(level_socket_loss(0) - level_socket_loss(1));
     int16_t magnitude = loss_difference < 0 ? (int16_t)-loss_difference : loss_difference;
     int16_t shift = app.rf_level < level_min() ? magnitude : (app.rf_level > level_max() ? (int16_t)-magnitude : 0);
 
     if (level_is_voltage())
         app.level_offset = (int16_t)(app.level_offset + shift);
-    apply_level((int32_t)app.rf_level + shift);
+    app.rf_level = (int16_t)(app.rf_level + shift);
+    limit_rf_level();
+}
+
+static void toggle_socket(void)
+{
+    select_socket(!app.bnc_selected);
+    output_rf_level();
     if (!app.duplex)
         app_draw_external_attenuator(EXT_MARK_COL, EXT_MARK_ROW, app.bnc_selected);
 }
@@ -1572,6 +1583,7 @@ static void capture_settings(instrument_settings *s)
     if (app.transmit || app.audio) {
         tx_get_settings(s);
         if (app.audio) {
+            s->input_select = !app.bnc_selected;
             s->mod_kind = 0; /* this mode has no modulation */
             s->sideband = SIDEBAND_NONE;
         }
@@ -1694,12 +1706,19 @@ static void set_one_port(uint8_t one_port)
     output_rf_level();
 }
 
-static void enter_duplex(void)
+/* The receiver test goes on with the socket that SELECT chose in the transmitter test. */
+static void leave_transmit_if_active(void)
 {
     if (app.transmit) {
-        tx_leave();
         app.transmit = 0;
+        select_socket(!tx_input_select());
+        tx_leave();
     }
+}
+
+static void enter_duplex(void)
+{
+    leave_transmit_if_active();
     if (app.duplex)
         return;
     receiver_state = app;
@@ -1738,14 +1757,6 @@ static void leave_duplex(void)
     meter_prepare_transmit(0);
     meter_set_filter(app.filter);
     tx_duplex_end();
-}
-
-static void leave_transmit_if_active(void)
-{
-    if (app.transmit) {
-        app.transmit = 0;
-        tx_leave();
-    }
 }
 
 static void apply_settings(const instrument_settings *s);
@@ -2721,6 +2732,7 @@ static void key_action(uint8_t code)
         app.scope_shown = 0;
         meter_clear_scope_limits();
         readings_clear();
+        tx_set_input_select(!app.bnc_selected); /* one choice for both tests */
         tx_enter();
         return;
     case KEY_SCOPE:

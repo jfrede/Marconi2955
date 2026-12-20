@@ -2,19 +2,17 @@
 
 #include <math.h>
 
+#include "adc.h"
 #include "hal.h"
 #include "params.h"
 #include "regs.h"
 
-#define ADC_RMS 0xE802u
-#define ADC_HORIZONTAL 0xE803u
 #define STATUS_SETTLED 0x04u
 #define DUPLEX_E3E_TX_KEEP 0xC6u
 #define DUPLEX_E3E_TX_SET 0x10u
 #define DUPLEX_E3E_RX_KEEP 0xC7u
 #define DUPLEX_E3E_RX_SET 0x21u
 #define DUPLEX_E3B_CLEAR 0x30u
-#define ADC_AUX_CHANNEL 0xE803u
 #define DB_ABSOLUTE_REFERENCE_VOLTS 1.0
 #define DB_600_OHM_REFERENCE_VOLTS 0.7746
 
@@ -50,7 +48,7 @@
 #define DISTORTION_FACTOR 10.0  /* the notch path has 20 dB gain */
 #define DISTORTION_MAX_PERCENT 100.0
 #define DBV_FLOOR (-99.9)
-#define NOISE_CONVERSIONS 3u     /* the first conversions after the switch still settle */
+#define NOISE_SETTLE_MS 200u     /* from switching the modulation off to the noise reading */
 
 /* Volts per ADC count for each range. */
 static const double volts_per_count[RANGE_COUNT] = {
@@ -89,7 +87,8 @@ static struct {
     uint8_t notch_adc, notch_range;
     uint8_t conversion_range;   /* range of the conversion now running, without the notch step */
     uint8_t selected_range;     /* range just switched to, without the notch step */
-    uint8_t noise_adc, noise_range, noise_conversions;
+    uint8_t noise_adc, noise_range;
+    uint32_t noise_since;       /* when the modulation went off, in ms */
     measure_mode mode;
     uint8_t mod_off, mod_gated;
     void (*mod_gate)(uint8_t enable);
@@ -106,14 +105,6 @@ static struct {
 static uint8_t settled(void)
 {
     return (hal_read(REG_STATUS) & STATUS_SETTLED) != 0;
-}
-
-/* Returns the previous conversion and starts the next one on the given input. */
-static uint8_t read_and_start(uint16_t next_channel)
-{
-    uint8_t value = hal_read(ADC_RMS);
-    hal_write(next_channel, 0);
-    return value;
 }
 
 static uint8_t adjust_range(uint8_t adc, uint8_t range)
@@ -304,6 +295,7 @@ void meter_duplex_measure_transmitter(uint8_t range)
 {
     meter.e3e = (uint8_t)((meter.e3e & DUPLEX_E3E_TX_KEEP) | DUPLEX_E3E_TX_SET);
     hal_write(REG_RANGE_E3E, meter.e3e);
+    meter.e3d &= (uint8_t)~PATH_MASK; /* the first peaks too, not the notch path of the receiver half */
     meter_select_range(range);
 }
 
@@ -316,7 +308,7 @@ void meter_duplex_measure_receiver(void)
     meter.switching_done = 0;
     meter.state = STATE_HORIZONTAL_READ;
     select_path(PATH_VOLTS, meter.volts_range);
-    hal_write(ADC_AUX_CHANNEL, 0);
+    adc_start(ADC_AUX);
 }
 
 void meter_prepare_transmit(uint8_t transmit)
@@ -413,7 +405,7 @@ void meter_init(void)
     meter.e3b = 0; /* as at power-on: a device clear may come in the middle of a self test */
     meter.volts_adc = meter.notch_adc = 0;
     meter.volts_range = meter.notch_range = meter.conversion_range = 0;
-    meter.noise_adc = meter.noise_range = meter.noise_conversions = 0;
+    meter.noise_adc = meter.noise_range = 0;
     meter.mode = MEASURE_SINAD;
     meter.mod_off = meter.mod_gated = 0;
     meter.db_relative = 0;
@@ -424,7 +416,7 @@ void meter_init(void)
     hal_write(REG_RANGE_E3E, meter.e3e);
     hal_write(REG_RANGE_E3D, meter.e3d);
     meter_set_filter(AF_FILTER_BAND_PASS);
-    hal_write(ADC_RMS, 0);
+    adc_start(ADC_RMS);
 }
 
 void meter_debug(uint8_t values[4])
@@ -443,6 +435,8 @@ uint8_t meter_second_valid(void) { return meter.mode == MEASURE_DBV || !meter.mo
 uint8_t meter_poll(void)
 {
     meter.new_results = 0;
+    if (!adc_done())
+        return 0; /* nor may a step switch the path while a conversion runs */
     switch (meter.state) {
     case STATE_VOLTS_READ:
         if (!second_measurement_active()) {
@@ -455,7 +449,7 @@ uint8_t meter_poll(void)
             }
             if (!settled())
                 break;
-            meter.volts_adc = read_and_start(ADC_RMS);
+            meter.volts_adc = adc_read_and_start(ADC_RMS);
             meter.volts_range = meter.conversion_range; /* the reading came from this range */
             meter.conversion_range = meter.selected_range;
             update_results();
@@ -466,6 +460,7 @@ uint8_t meter_poll(void)
             /* The modulation goes off so that the same path measures the noise alone. */
             if (!meter.switching_done) {
                 gate_modulation(0);
+                meter.noise_since = hal_millis();
                 meter.noise_range = adjust_range(meter.noise_adc, meter.noise_range);
                 select_path(PATH_VOLTS, meter.noise_range);
                 meter.switching_done = 1;
@@ -473,8 +468,7 @@ uint8_t meter_poll(void)
             }
             if (!settled())
                 break;
-            meter.volts_adc = read_and_start(ADC_RMS);
-            meter.noise_conversions = 0;
+            meter.volts_adc = adc_read_and_start(ADC_RMS);
             meter.switching_done = 0;
             meter.state = STATE_NOISE_READ;
             break;
@@ -489,18 +483,18 @@ uint8_t meter_poll(void)
         }
         if (!settled())
             break;
-        meter.volts_adc = read_and_start(ADC_RMS); /* this conversion ran on the volts path */
+        meter.volts_adc = adc_read_and_start(ADC_RMS); /* this conversion ran on the volts path */
         meter.switching_done = 0;
         meter.state = STATE_NOTCH_READ;
         break;
     case STATE_NOTCH_READ:
-        meter.notch_adc = read_and_start(ADC_HORIZONTAL);
+        meter.notch_adc = adc_read_and_start(ADC_AUX);
         update_results();
         meter.state = STATE_HORIZONTAL_READ;
         break;
     case STATE_NOISE_READ:
-        meter.noise_adc = read_and_start(ADC_RMS);
-        if (++meter.noise_conversions < NOISE_CONVERSIONS)
+        meter.noise_adc = adc_read_and_start(ADC_RMS);
+        if ((uint32_t)(hal_millis() - meter.noise_since) < NOISE_SETTLE_MS)
             break;
         update_results();
         gate_modulation(1);
@@ -515,7 +509,7 @@ uint8_t meter_poll(void)
         }
         if (!settled())
             break;
-        (void)read_and_start(ADC_RMS);
+        (void)adc_read_and_start(ADC_RMS);
         meter.switching_done = 0;
         meter.state = STATE_VOLTS_READ;
         break;

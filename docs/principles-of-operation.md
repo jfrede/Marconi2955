@@ -89,6 +89,12 @@ and the GPIB command `PO` can write too. When one of these menus is left, the le
 In the transmitter and audio tests the generator is parked at 100 dB of attenuation, whatever
 the receiver test had. `SELECT` in the transmitter test changes only the socket switch.
 
+Both tests share the choice of the socket, the one the equipment is connected to. The switch itself
+moves with the test, because bit 4 of `E017` says where the generator goes: the receiver test sends it to
+the chosen socket, the transmitter test to the other one. If `SELECT` changed the socket in the
+transmitter test, the receiver test checks its level against the limits of the new socket before
+the generator leaves its parking level.
+
 ## Modulation of the RF generator
 
 An audio source drives the modulator. There are two sources:
@@ -121,7 +127,10 @@ There are ten ranges, from 0.5 mV to 0.5 V per count. If the ADC reaches full sc
 firmware moves up a range. If the reading is small, it moves down. The thresholds are different
 in each direction, so the range does not flip back and forth.
 
-After changing a switch, wait for the "settled" bit before trusting the next reading.
+After changing a switch, wait for the "settled" bit before trusting the next reading. The bit says
+nothing about the ADC. A conversion takes 0.3 ms, and until it is over a read gives the result of
+the one before, often of another input. So both measuring cycles do nothing at all, not even
+switch a path, until the conversion they started has had its time (`adc.c`).
 
 ## SINAD, S/N and distortion
 
@@ -136,7 +145,7 @@ distortion = notch volts / total volts * 10 %
 S/N        = 20 * log10(total volts / noise volts)
 ```
 
-For S/N, the firmware switches the modulation off for a moment and measures what is left.
+For S/N, the firmware switches the modulation off for 200 ms and then measures what is left.
 
 Because the notch is fixed, these readings only make sense with a 1 kHz tone.
 
@@ -253,6 +262,11 @@ The RF counter gives nine decimal digits, read one at a time. It starts with a c
 stable signal between 0.4 and 200 MHz, it moves to a fine gate. The fine gate counts 1 Hz or
 10 Hz, depending on a parameter.
 
+Every start sets the gate timer up from scratch, so the counter also recovers when the timer was left
+in an odd state. For the first millisecond after a start the firmware does not look at the status,
+which still says "done" from the time before. The transmitter test and DUPLEX start a new count when
+they begin.
+
 ### Measurement cycle
 
 The transmitter measurement repeats these steps, one per poll:
@@ -304,6 +318,8 @@ the receiver test. The measuring hardware is shared, so the firmware takes turns
 two transmitter cycles -> switch -> two receiver cycles -> switch -> ...
 ```
 
+Only one modulation reading comes out of each turn, so it is shown without smoothing.
+
 DUPLEX has its own settings, separate from RX and TX. Its generator step sizes come from RX.
 Modulation and AF generator frequency are fixed at 1 kHz.
 
@@ -330,6 +346,10 @@ tests one at a time with a `NEXT TEST` key.
 | 1.0 - 1.4 | RF counter against the generator at 20, 111, 218, 340 and 480 MHz | 50 Hz |
 | 2.0 - 2.3 | Power meter against the generator at 300, 849, 20 and 20 MHz | 2 dB |
 | 3.0 - 3.3 | Modulation meter: FM 400 Hz and 1 kHz, AM 1 kHz, PM 1 kHz, at 210 MHz | 10 %, and 1 Hz for the frequency |
+
+The measuring cycle is that of DUPLEX without the receiver's turns, so that the smoothed modulation
+reading has time to settle. It starts without the 20 dB pad, which would hide the generator from the RF
+counter. Each test tunes the receiver and starts a new count.
 
 A failure shows a two-digit code. The first digit is the test group. The operating manual has the
 list. The last failure code of each group is kept in the EEPROM. Each result also shows what was

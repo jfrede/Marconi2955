@@ -298,7 +298,8 @@ What the original shows:
 | DUPLEX one port | N |
 | HELP, TONES, HOLD DISPLAY, MOD ON/OFF | No change |
 
-TX and RX each keep their own socket selection, so the socket LED can change with the mode.
+In the original, TX and RX each keep their own socket selection, so the socket LED can change with
+the mode. In our firmware they share one, and AUDIO TEST shows it too.
 
 ## GPIB
 

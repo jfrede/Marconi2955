@@ -151,6 +151,7 @@ static void configure_generator(void)
     synth_set_frequency(mhz * MHZ_TO_10HZ);
     level_set_self_test(attenuation);
     modulation_apply(&mod);
+    tx_selftest_measure(mhz * 1.0e6);
 }
 
 static void draw_active_test(void)

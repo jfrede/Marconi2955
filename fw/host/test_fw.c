@@ -362,8 +362,8 @@ static void test_keys(void)
     m.key_row = m.key_col = -1;
 }
 
-/* Presses a key and checks the LEDs after the next main loop pass. Expected values are those
- * of the original firmware in the emulator. */
+/* Presses a key and checks the LEDs after the next main loop pass. Expected values are those of the
+ * original firmware in the emulator, except that RX and TX share the choice of the socket. */
 static void check_leds_after(int row, int col, uint8_t expected, const char *what)
 {
     if (row >= 0)
@@ -379,13 +379,13 @@ static void test_leds(void)
 {
     check_leds_after(-1, 0, 0x30, "RX at start (FM, N socket)");
     check_leds_after(1, 6, 0x28, "RX after SELECT (BNC socket)");
-    check_leds_after(0, 0, 0x30, "TX (FM, its own N socket)");
-    check_leds_after(4, 5, 0x50, "TX after PM");
-    check_leds_after(7, 5, 0x90, "TX after AM");
-    check_leds_after(1, 6, 0x88, "TX after SELECT");
-    check_leds_after(6, 0, 0x28, "back to RX");
-    check_leds_after(0, 1, 0x08, "AUDIO TEST (modulation LEDs off)");
-    check_leds_after(6, 0, 0x28, "RX after AUDIO TEST");
+    check_leds_after(0, 0, 0x28, "TX (FM, the socket of RX)");
+    check_leds_after(4, 5, 0x48, "TX after PM");
+    check_leds_after(7, 5, 0x88, "TX after AM");
+    check_leds_after(1, 6, 0x90, "TX after SELECT");
+    check_leds_after(6, 0, 0x30, "back to RX, the socket of TX");
+    check_leds_after(0, 1, 0x10, "AUDIO TEST (modulation LEDs off)");
+    check_leds_after(6, 0, 0x30, "RX after AUDIO TEST");
     check_leds_after(7, 0, 0x38, "DUPLEX two port");
     check_leds_after(1, 6, 0x30, "DUPLEX one port");
     check_leds_after(4, 5, 0x50, "DUPLEX after the PM key");
@@ -896,12 +896,12 @@ static void test_attenuator_order(void)
     /* The transmitter test parks the generator at 100 dB whatever the receiver test had; the
      * socket switch alone changes with SELECT. */
     CAPTURE_LEVEL(PRESS(KEY_TX));
-    check_level_steps("E017=D0 1400us E017=F0 1400us DAC 35ms", "TX: 100 dB, lower first");
+    check_level_steps("E017=D0 1400us E017=F0 1400us E017=E0 1400us DAC 35ms", "TX: 100 dB, lower first");
     CAPTURE_LEVEL(PRESS(KEY_SELECT));
-    check_level_steps("DAC E017=E0 1400us", "TX SELECT: only the socket, and the DAC as before");
+    check_level_steps("DAC E017=F0 1400us", "TX SELECT: only the socket, and the DAC as before");
     PRESS(KEY_SELECT);
     CAPTURE_LEVEL(PRESS(KEY_RX));
-    check_level_steps("DAC E017=70 1400us E017=50 1400us 35ms", "back to RX: lower first");
+    check_level_steps("DAC E017=F0 1400us E017=70 1400us E017=50 1400us 35ms", "back to RX: lower first");
     memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
     app_init();
 }
@@ -1617,6 +1617,8 @@ static void test_restore_screen(void)
     char before[SCREEN_ROWS][LINE_SIZE], after[SCREEN_ROWS][LINE_SIZE];
     char line[32], settings[16][200];
     int count = 0;
+
+    m.eeprom[PARAM_SN_DEFAULT - 0xF000] = 0; /* SINAD: S/N takes longer to come to rest */
 
     for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
         char setup[32], what[96];
@@ -3035,6 +3037,341 @@ static void test_realtime_firmware(void)
     end_realtime();
 }
 
+/* ---- waiting for the hardware --------------------------------------------------------------- */
+
+static void rt_key(uint8_t code)
+{
+    app_key(code);
+    run_us(1000);
+}
+
+static machine_state rt_state(void)
+{
+    machine_state state;
+
+    machine_get_state(&m, &state);
+    return state;
+}
+
+/* The number in a reading, in its base unit: "20.0mW" gives 0.02. */
+static double reading_value(uint8_t reading)
+{
+    const char *text = readings_get(reading);
+    char *unit;
+    double value = strtod(text, &unit);
+
+    if (unit == text)
+        return -1.0;
+    if (unit[0] == 'u')
+        return value * 1e-6;
+    if (unit[0] == 'm')
+        return value * 1e-3;
+    if (unit[0] == 'k')
+        return value * 1e3;
+    return unit[0] == 'M' ? value * 1e6 : value;
+}
+
+static void check_conversions(const char *what)
+{
+    realtime_counts counts = rt_state().counts;
+
+    check_value(counts.read_unfinished, 0, what);
+    check_value(counts.aborted + 10 * counts.switched, 0, what);
+}
+
+/* Each reading belongs to its own conversion, so SINAD, S/N, power and deviation are right. */
+static void test_adc_waits(void)
+{
+    static const double sinad[] = {6.0, 12.0, 20.0, 30.0, 40.0};
+
+    power_on_realtime(1);
+    run_us(200000);
+    machine_clear_counts(&m);
+    for (size_t i = 0; i < sizeof sinad / sizeof sinad[0]; i++) {
+        machine_set_af_receiver(&m, 0.5, sinad[i]);
+        run_us(6000000);
+        check_near(reading_value(READING_RX_SECOND), sinad[i], 0.11, "SINAD at the board's speed");
+    }
+    check_conversions("receiver test: conversions cut short");
+    end_realtime();
+
+    /* S/N: the noise is read 200 ms after the modulation went off. */
+    power_on_realtime(2);
+    machine_set_af_receiver(&m, 0.5, 30.0);
+    rt_key(KEY_SINAD_SN);
+    rt_key(KEY_SINAD_SN);
+    run_us(8000000);
+    check_value(meter_mode(), MEASURE_SN, "S/N selected");
+    check_near(reading_value(READING_RX_SECOND), 30.0, 0.15, "S/N at the board's speed");
+    end_realtime();
+}
+
+static void check_transmitter(double mw, int pad_in, const char *what)
+{
+    run_us(6000000);
+    check_near(reading_value(READING_POWER) * 1000.0 / mw, 1.0, 0.02, what);
+    check_near(tx_measured_hz(), 145.5e6, 20.0, what);
+    check_near(reading_value(READING_MOD_LEVEL), 3000.0, 100.0, what);
+    check_value(rt_state().receiver_tuned, 1, what);
+    check_value(rt_state().pad_in, pad_in, what);
+}
+
+/* The power range follows the power, not the deviation, and with it the 20 dB pad. */
+static void test_transmitter_waits(void)
+{
+    for (int manual = 0; manual < 2; manual++) {
+        power_on_realtime((uint32_t)(3 + manual));
+        machine_set_noise(&m, 24.0);
+        rt_key(KEY_TX);
+        run_us(1000000);
+        machine_clear_counts(&m);
+        if (manual) {
+            static const uint8_t keys[] = {KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_MHZ};
+            for (size_t i = 0; i < sizeof keys; i++)
+                rt_key(keys[i]);
+        }
+        machine_set_rf_modulation(&m, 3.0, 1000.0);
+        machine_set_rf_input(&m, 145500000u, 5.0, false);
+        check_transmitter(5.0, 0, "transmitter test: 5 mW");
+        machine_set_rf_input(&m, 145500000u, 5000.0, false);
+        check_transmitter(5000.0, 1, "transmitter test: 5 W");
+        machine_set_rf_input(&m, 145500000u, 50000.0, false);
+        check_transmitter(50000.0, 1, "transmitter test: 50 W");
+        machine_set_rf_input(&m, 145500000u, 20.0, false);
+        check_transmitter(20.0, 0, "transmitter test: 20 mW after 50 W");
+        check_conversions("transmitter test: conversions cut short");
+        end_realtime();
+    }
+}
+
+/* DUPLEX: the transmitter's deviation does not come through the receiver's notch path. */
+static void test_duplex_deviation(void)
+{
+    power_on_realtime(5);
+    machine_set_af_receiver(&m, 0.5, 20.0);
+    machine_set_rf_modulation(&m, 3.0, 1000.0);
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    rt_key(KEY_DUPLEX);
+    run_us(10000000);
+    check_near(reading_value(READING_MOD_LEVEL), 3000.0, 50.0, "DUPLEX: deviation, two sockets");
+    check_near(reading_value(READING_RX_SECOND), 20.0, 0.2, "DUPLEX: SINAD");
+    rt_key(KEY_SELECT);
+    run_us(10000000);
+    check_near(reading_value(READING_MOD_LEVEL), 3000.0, 50.0, "DUPLEX: deviation, one socket");
+    check_value(rt_state().counts.read_unfinished, 0, "DUPLEX: conversions read too early");
+    end_realtime();
+}
+
+static void start_selftest(void)
+{
+    rt_key(KEY_HELP);
+    rt_key(KEY_SCOPE);
+    check_value(selftest_active(), 1, "self test started");
+}
+
+/* RF counter: never started while it runs, not even when no drawing takes time; and it gets going
+ * from whatever state its gate is in. */
+static void test_rf_counter_waits(void)
+{
+    power_on_realtime(6);
+    machine_set_rf_input(&m, 145500000u, 20.0, false);
+    rt_key(KEY_TX);
+    run_us(3000000);
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(5000000);
+    check_value(rt_state().counts.gate_restarts, 0, "transmitter test with HOLD: starts of the running counter");
+    check_near(tx_measured_hz(), 145.5e6, 20.0, "transmitter test with HOLD: counts");
+    rt_key(KEY_HOLD_DISPLAY);
+    rt_key(KEY_DUPLEX);
+    run_us(3000000);
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(5000000);
+    check_value(rt_state().counts.gate_restarts, 0, "DUPLEX with HOLD: starts of the running counter");
+    rt_key(KEY_HOLD_DISPLAY);
+
+    end_realtime();
+
+    power_on_realtime(6);
+    start_selftest();
+    check_value(rt_state().pad_in, 0, "self test: the 20 dB pad is out at once");
+    run_us(18500000); /* into test 3.0 */
+    check_value(rt_state().counts.gate_restarts, 0, "self test: starts of the running counter");
+    int elsewhere = 0;
+    for (int i = 0; i < 2000; i++) {
+        run_us(1000);
+        elsewhere += (m.io[REG_RANGE_E3E - IO_BASE] & 0x30u) != 0x10u;
+    }
+    check_value(elsewhere, 0, "self test: measures nothing but the transmitter side");
+    end_realtime();
+
+    power_on_realtime(8);
+    machine_set_rf_input(&m, 145500000u, 20.0, false);
+    run_us(300000);
+    machine_set_gate(&m, GATE_STOPPED_OPEN);
+    rt_key(KEY_DUPLEX);
+    run_us(3000000);
+    check_near(tx_measured_hz(), 145.5e6, 20.0, "DUPLEX: the RF counter counts after its gate stood open");
+    end_realtime();
+
+    for (int state = GATE_STOPPED_OPEN; state <= GATE_STOPPED_CLOSED; state++) {
+        for (uint32_t seed = 1; seed <= 3; seed++) {
+            power_on_realtime(seed);
+            machine_set_rf_input(&m, 145500000u, 20.0, false);
+            run_us(300000);
+            machine_set_gate(&m, (gate_state)state);
+            rt_key(KEY_TX);
+            run_us(1000000);
+            check_near(tx_measured_hz(), 145.5e6, 20.0, "the RF counter counts from any state of its gate");
+            end_realtime();
+        }
+    }
+}
+
+/* ---- one choice of the RF socket for both tests --------------------------------------------- */
+
+#define GENERATOR_AT_BNC 0x10u /* REG_ATTEN; the measuring side has the other socket */
+
+static void check_socket(int bnc, const char *what)
+{
+    poll_all();
+    check_value(app_input_select(), !bnc, what);
+    check_value(m.leds & (0x10u | 0x08u), bnc ? 0x08 : 0x10, what);
+    if (app_is_transmit())
+        check_value((m.io[REG_ATTEN - IO_BASE] & GENERATOR_AT_BNC) != 0, !bnc, what);
+    else if (!screen_has("AUDIO TEST"))
+        check_value((m.io[REG_ATTEN - IO_BASE] & GENERATOR_AT_BNC) != 0, bnc, what);
+}
+
+static void run_selftest(void)
+{
+    PRESS(KEY_HELP, KEY_SCOPE);
+    check_value(selftest_active(), 1, "self test started");
+    for (int i = 0; i < 60000; i++) /* into the modulation tests, the last ones measure PM */
+        poll_all();
+    for (int i = 0; i < 4 && (selftest_active() || help_active()); i++)
+        PRESS(KEY_HOLD_DISPLAY);
+    check_value(selftest_active() || help_active(), 0, "self test and HELP closed");
+}
+
+static void walk_through_tests(int bnc)
+{
+    check_socket(bnc, "socket: where it was selected");
+    PRESS(KEY_TX);
+    check_socket(bnc, "socket: transmitter test");
+    PRESS(KEY_RX);
+    check_socket(bnc, "socket: receiver test");
+    PRESS(KEY_AF_GEN);
+    check_socket(bnc, "socket: AUDIO TEST");
+    run_selftest();
+    check_socket(bnc, "socket: AUDIO TEST after the self test");
+    PRESS(KEY_TX);
+    check_socket(bnc, "socket: transmitter test after AUDIO TEST");
+    PRESS(KEY_DUPLEX, KEY_TX);
+    check_socket(bnc, "socket: transmitter test after DUPLEX");
+    PRESS(KEY_DUPLEX, KEY_SELECT, KEY_RX);
+    check_socket(bnc, "socket: receiver test after DUPLEX with one socket");
+    PRESS(KEY_TX);
+    run_selftest();
+    check_socket(bnc, "socket: transmitter test after the self test");
+    PRESS(KEY_RX);
+    run_selftest();
+    check_socket(bnc, "socket: receiver test after the self test");
+}
+
+static void test_shared_socket(void)
+{
+    uint8_t calibration[0x17];
+
+    app_init();
+    check_socket(0, "socket: N at power-on");
+    PRESS(KEY_SELECT);
+    walk_through_tests(1);
+    PRESS(KEY_TX, KEY_SELECT);
+    walk_through_tests(0);
+    PRESS(KEY_TX, KEY_SELECT);
+    walk_through_tests(1);
+
+    /* A level that the N socket cannot have moves as with SELECT in the receiver test, and no socket
+     * gets more than it had or will have. */
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration);
+    app_init();
+    PRESS(KEY_SELECT, KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_5, KEY_DBM);
+    worst_peak = 0;
+    press_watched("TX", KEY_TX, 0);
+    press_watched("SELECT", KEY_SELECT, 0);
+    press_watched("RX", KEY_RX, 0);
+    check_text(readings_get(READING_GEN_LEVEL), "-25.0dBm", "-5 dBm at BNC, then N selected in the transmitter test");
+    PRESS(KEY_LEVEL, KEY_MINUS, KEY_1, KEY_3, KEY_5, KEY_DBM);
+    press_watched("TX", KEY_TX, 0);
+    press_watched("SELECT", KEY_SELECT, 0);
+    press_watched("RX", KEY_RX, 0);
+    check_text(readings_get(READING_GEN_LEVEL), "-115.0dBm", "-135 dBm at N, then BNC selected in the transmitter test");
+    PRESS(KEY_LEVEL, KEY_MINUS, KEY_5, KEY_0, KEY_DBM);
+    press_watched("TX", KEY_TX, 0);
+    press_watched("SELECT", KEY_SELECT, 0);
+    press_watched("DUPLEX", KEY_DUPLEX, 0);
+    press_watched("RX", KEY_RX, 0);
+    check_text(readings_get(READING_GEN_LEVEL), "-50.0dBm", "a level both sockets can have stays");
+    check_value(worst_peak, 0, "no level peak when the socket changes between the tests");
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+
+    /* STORE and RECALL: a store of either test sets the choice for both. */
+    m.eeprom[0x6BB] = 0; /* storing allowed */
+    app_init();
+    PRESS(KEY_SELECT, KEY_TX, KEY_STORE, KEY_1, KEY_5, KEY_SELECT, KEY_RX);
+    check_socket(0, "socket: N before RECALL");
+    PRESS(KEY_RECALL, KEY_1, KEY_5);
+    check_socket(1, "socket: transmitter test recalled with BNC");
+    PRESS(KEY_RX);
+    check_socket(1, "socket: receiver test after that RECALL");
+    app_init();
+    poll_all();
+}
+
+/* DUPLEX and the self test leave the transmitter test as it was. */
+static void test_transmitter_settings_kept(void)
+{
+    for (int selftest = 0; selftest < 2; selftest++) {
+        const char *what = selftest ? "transmitter settings after the self test" : "transmitter settings after DUPLEX";
+
+        app_init();
+        PRESS(KEY_TX, KEY_AM_PERCENT);
+        tx_am_key_again(); /* USB */
+        PRESS(KEY_DISTORTION);
+        instrument_settings before, after;
+        memset(&before, 0, sizeof before);
+        tx_get_settings(&before);
+        check_value(before.sideband, SIDEBAND_USB, "USB selected");
+        if (selftest)
+            run_selftest();
+        else
+            PRESS(KEY_DUPLEX, KEY_FM, KEY_TX);
+        memset(&after, 0, sizeof after);
+        tx_get_settings(&after);
+        check_value(after.mod_kind, before.mod_kind, what);
+        check_value(after.sideband, before.sideband, what);
+        check_value(after.distortion, 1, what);
+        check_value(after.input_select, before.input_select, what);
+    }
+
+    /* Without a typed frequency too, the receiver goes back to the transmitter. */
+    power_on_realtime(7);
+    machine_set_rf_modulation(&m, 3.0, 1000.0);
+    machine_set_rf_input(&m, 145500000u, 20.0, false);
+    rt_key(KEY_TX);
+    run_us(4000000);
+    check_value(rt_state().receiver_tuned, 1, "receiver tuned before the self test");
+    start_selftest();
+    run_us(3000000);
+    rt_key(KEY_HOLD_DISPLAY);
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(200000);
+    check_value(app_is_transmit(), 1, "transmitter test after the self test");
+    check_value(rt_state().receiver_tuned, 1, "receiver tuned again after the self test");
+    end_realtime();
+}
+
 static void read_screen_lines(FILE *f, char lines[][LINE_SIZE], int count)
 {
     for (int i = 0; i < count; i++) {
@@ -3473,6 +3810,12 @@ int main(int argc, char **argv)
         test_model_keys();
         test_realtime_clock();
         test_realtime_firmware();
+        test_adc_waits();
+        test_transmitter_waits();
+        test_duplex_deviation();
+        test_rf_counter_waits();
+        test_shared_socket();
+        test_transmitter_settings_kept();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

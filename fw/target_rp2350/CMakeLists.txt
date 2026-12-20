@@ -54,7 +54,7 @@ add_program(bustest)
 if(PICO_BOARD STREQUAL "marconi2955_cpu")
     add_executable(marconi2955
         ${CMAKE_CURRENT_LIST_DIR}/main.c ${CMAKE_CURRENT_LIST_DIR}/serial.c
-        ${FW}/afcounter.c ${FW}/ar488.c ${FW}/app.c ${FW}/bargraph.c ${FW}/control.c ${FW}/format.c
+        ${FW}/adc.c ${FW}/afcounter.c ${FW}/ar488.c ${FW}/app.c ${FW}/bargraph.c ${FW}/control.c ${FW}/format.c
         ${FW}/gpib.c ${FW}/ham.c ${FW}/help.c ${FW}/keys.c ${FW}/leds.c ${FW}/level.c ${FW}/meter.c
         ${FW}/modulation.c ${FW}/overload.c ${FW}/params.c ${FW}/readings.c
         ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c ${FW}/sensitivity.c
