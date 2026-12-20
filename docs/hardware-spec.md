@@ -334,6 +334,11 @@ A NEC uPD7210 at `E048`-`E04F`. The address switches read from `E040`, inverted.
 | `E04E` | | Address |
 | `E04F` | | End-of-string byte |
 
+The chip asks for a data byte (status 1, bit 1) when it may send, and again after it has sent the
+last byte of an answer. That last request must be dropped when the instrument is no longer the
+talker. Otherwise the first byte of the next answer is written while the controller still sends
+commands, and it never reaches the bus.
+
 The GPIB interface is an option. The firmware checks whether the chip answers.
 
 ## Non-volatile memory

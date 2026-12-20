@@ -1124,9 +1124,12 @@ static void poll_bus(void)
     if (BUS.line_ready)
         run_line(PORT_BUS);
 
-    /* Only an addressed talker may send, otherwise the byte would wait in the chip. */
-    if (gpib.data_out_ready && BUS.output_tail != BUS.output_head
-        && (gpib.talk_only || (hal_read(REG_ADDR_MODE) & ADDR_TALKER))) {
+    /* Only an addressed talker may send, otherwise the byte would wait in the chip. The chip also asks for a byte
+     * after the last one of an answer. That request ends with the addressing: a byte written for it at the start of
+     * the next answer, before the bus is free, would be lost. */
+    if (!gpib.talk_only && !(hal_read(REG_ADDR_MODE) & ADDR_TALKER)) {
+        gpib.data_out_ready = 0;
+    } else if (gpib.data_out_ready && BUS.output_tail != BUS.output_head) {
         gpib.data_out_ready = 0;
         hal_write(REG_DATA, BUS.output[BUS.output_tail]);
         BUS.output_tail = (uint16_t)((BUS.output_tail + 1u) % OUTPUT_SIZE);

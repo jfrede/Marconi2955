@@ -360,12 +360,18 @@ static void mem_write(void *ctx, uint16_t a, uint8_t v)
             m->key_irq = false;
         break;
     case REG_GPIB_DATA:
+        /* Addressed, but the controller still holds ATN: the first byte of the transfer goes lost, because the
+         * chip asks for one as soon as it may send, and that one takes its place. */
+        if ((m->gpib_addr_status & GPIB_STATUS_TALK) && m->gpib_out_len == 0 && m->gpib_do_at)
+            break;
         if (m->gpib_out_len < GPIB_BUFFER)
             m->gpib_out[m->gpib_out_len++] = v;
-        if (v == '\n')
+        if (v == '\n') {
             m->gpib_line_done = true;
-        else if (m->gpib_addr_status & GPIB_STATUS_TALK)
+            m->gpib_isr1 |= GPIB_DO; /* it asks for the next byte after the last one too */
+        } else if (m->gpib_addr_status & GPIB_STATUS_TALK) {
             m->gpib_do_at = m->cpu.cycles + GPIB_BYTE_DELAY;
+        }
         break;
     case REG_TIMER_DATA:
         if (m->timer_pointer == TIMER_POINT_GATE)
