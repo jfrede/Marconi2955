@@ -1,0 +1,54 @@
+# Transmitter test, TONES: a transmitter sends the CCIR tones 1 to 5 without pauses, first with 70 ms per
+# tone, then with 40 ms. Each must be received once.
+realtime 1
+ideal
+adc 3 128
+run 10000000
+rfin 145500000 1000 0
+# TX
+key 0 0
+run 10000000
+# TONES, CCIR (the key RX beside its arrow)
+key 3 0
+run 2500000
+key 6 0
+run 2500000
+rfin 145500000 1000 0 3 1124
+run 175000
+rfin 145500000 1000 0 3 1197
+run 175000
+rfin 145500000 1000 0 3 1275
+run 175000
+rfin 145500000 1000 0 3 1358
+run 175000
+rfin 145500000 1000 0 3 1446
+run 175000
+rfin 145500000 1000 0
+run 5000000
+screen
+expect 8 1.124kHz +-0.005
+expect 10 1.197kHz +-0.005
+expect 12 1.275kHz +-0.005
+expect 14 1.358kHz +-0.005
+expect 16 1.446kHz +-0.005
+# RESET (the key DUPLEX beside its arrow)
+key 7 0
+run 2500000
+rfin 145500000 1000 0 3 1124
+run 100000
+rfin 145500000 1000 0 3 1197
+run 100000
+rfin 145500000 1000 0 3 1275
+run 100000
+rfin 145500000 1000 0 3 1358
+run 100000
+rfin 145500000 1000 0 3 1446
+run 100000
+rfin 145500000 1000 0
+run 5000000
+screen
+expect 8 1.124kHz +-0.005
+expect 10 1.197kHz +-0.005
+expect 12 1.275kHz +-0.005
+expect 14 1.358kHz +-0.005
+expect 16 1.446kHz +-0.005

@@ -1,0 +1,51 @@
+# Transmitter test with 3.6 kHz FM: a large reading of the deviation must not be taken for power.
+realtime 1
+ideal
+adc 3 128
+# Little noise without a carrier: the receiver finds the transmitter whatever the power meter says
+noise 5
+run 10000000
+rfin 167389250 20 0
+# TX
+key 0 0
+run 18750000
+screen
+expect 2 TX FREQ : 167.38925MHz
+expect 4 POWER: 20.0mW +-0.2
+expect state receiver: tuned
+# The modulation is switched on
+rfin 167389250 20 0 3.6 1000
+run 18750000
+state
+screen
+expect 2 TX FREQ : 167.38925MHz
+expect 4 POWER: 20.0mW +-0.2
+expect 8 LEVEL: 3.60kHz +-0.1
+expect state receiver: tuned
+# No transmitter and strong noise, then another transmitter: until the receiver is tuned to it, the
+# noise is all there is to measure
+rf off
+noise 18
+run 7500000
+rfin 145500000 20 0 3.6 1000
+run 18750000
+state
+screen
+expect 2 TX FREQ : 145.50000MHz
+expect 4 POWER: 20.0mW +-0.2
+expect 8 LEVEL: 3.60kHz +-0.1
+expect state receiver: tuned
+# The readings must stay
+run 1250000
+expect 2 TX FREQ : 145.50000MHz
+expect 4 POWER: 20.0mW +-0.2
+expect 8 LEVEL: 3.60kHz +-0.1
+run 1250000
+expect 2 TX FREQ : 145.50000MHz
+expect 4 POWER: 20.0mW +-0.2
+expect 8 LEVEL: 3.60kHz +-0.1
+run 1250000
+expect 2 TX FREQ : 145.50000MHz
+expect 4 POWER: 20.0mW +-0.2
+expect 8 LEVEL: 3.60kHz +-0.1
+screen

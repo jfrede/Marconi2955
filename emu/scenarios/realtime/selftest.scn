@@ -1,0 +1,32 @@
+# The whole self test of a healthy instrument, right after power-on: every test must pass. The
+# generator reaches the measuring side through the switches the firmware sets.
+realtime 1
+ideal
+adc 3 128
+run 10000000
+# HELP, then SELF TEST (the key SCOPE beside its arrow)
+key 2 0
+run 3000000
+key 1 0
+run 20000000
+state
+run 25000000
+state
+run 25000000
+state
+run 60000000
+state
+screen
+expect 4 PASSED
+expect 6 PASSED
+expect 8 PASSED
+expect 10 PASSED
+expect 12 PASSED
+expect 14 PASSED
+expect 16 PASSED
+expect 18 PASSED
+expect 20 PASSED
+expect 22 PASSED
+expect 24 PASSED
+expect 26 PASSED
+expect 28 PASSED

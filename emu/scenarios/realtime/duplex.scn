@@ -1,0 +1,28 @@
+# DUPLEX: the firmware measures a receiver and a transmitter in turn, so that every switch of the
+# measuring side changes hands twice per cycle. First with two sockets, then with one.
+realtime 1
+ideal
+adc 3 128
+run 10000000
+receiver 0.5 20
+rfin 145500000 1000 0 3 1000
+# DUPLEX
+key 7 0
+run 25000000
+state
+screen
+expect 3 FREQ: 145.50000MHz
+expect 5 POWER: 1.00W +-0.02
+expect 9 + LEVEL: 3.00kHz +-0.1
+expect 11 AUDIO: 0.500V +-0.005
+expect 13 SINAD: 20.0dB +-0.2
+# SELECT: one port
+key 1 6
+run 25000000
+state
+screen
+expect 3 FREQ: 145.50000MHz
+expect 5 POWER: 1.00W +-0.02
+expect 9 + LEVEL: 3.00kHz +-0.1
+expect 11 AUDIO: 0.500V +-0.005
+expect 13 SINAD: 20.0dB +-0.2

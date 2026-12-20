@@ -1,0 +1,29 @@
+# Transmitter test after a whole self test. The self test starts the RF counter's gate again and
+# again; if a start hits the running gate at the wrong moment, the gate stays open for good.
+realtime 1
+ideal
+adc 3 128
+run 10000000
+# HELP, SELF TEST
+key 2 0
+run 3000000
+key 1 0
+run 130000000
+state
+# RETURN, and back to the test that was shown before
+key 5 0
+run 2000000
+key 5 0
+run 2000000
+# TX
+key 0 0
+run 2500000
+# 20 mW at the N socket without modulation
+rfin 145500000 20 0
+run 12500000
+state
+screen
+expect 0 TRANSMITTER TEST
+expect 2 TX FREQ : 145.50000MHz
+expect 4 POWER: 20.0mW +-0.2
+expect state receiver: tuned

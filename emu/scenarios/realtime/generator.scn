@@ -1,0 +1,86 @@
+# Receiver test: the RF generator's frequency is changed again and again, and every time the dividers
+# must get all digits. The first expectation also needs the sequence that fills their FIFOs at power-on.
+realtime 1
+ideal
+adc 3 128
+run 10000000
+state
+expect state generator: locked, 300000000 Hz
+# RF GEN, FREQ, 145.5 MHz
+key 7 1
+run 1000000
+key 0 2
+run 1000000
+key 0 3
+run 1000000
+key 3 3
+run 1000000
+key 4 3
+run 1000000
+key 4 4
+run 1000000
+key 4 3
+run 1000000
+key 0 5
+run 1000000
+expect state generator: locked, 145500000 Hz
+# 25 kHz increment, then FREQ up twice and down once
+key 7 2
+run 1000000
+key 1 3
+run 1000000
+key 4 3
+run 1000000
+key 3 5
+run 1000000
+key 5 6
+run 1000000
+expect state generator: locked, 145525000 Hz
+key 5 6
+run 1000000
+expect state generator: locked, 145550000 Hz
+key 2 6
+run 1000000
+expect state generator: locked, 145525000 Hz
+# The VARIABLE knob, turned fast: eight steps of 50 Hz, one every 20 ms
+knob 1
+run 50000
+knob 1
+run 50000
+knob 1
+run 50000
+knob 1
+run 50000
+knob 1
+run 50000
+knob 1
+run 50000
+knob 1
+run 50000
+knob 1
+run 1000000
+expect state generator: locked, 145525400 Hz
+# FREQ, 849.9999 MHz: another band, and other digits in most places
+key 0 2
+run 1000000
+key 7 3
+run 1000000
+key 3 3
+run 1000000
+key 0 4
+run 1000000
+key 4 4
+run 1000000
+key 0 4
+run 1000000
+key 0 4
+run 1000000
+key 0 4
+run 1000000
+key 0 4
+run 1000000
+key 0 5
+run 1000000
+state
+expect state generator: locked, 849999900 Hz
+screen

@@ -1,0 +1,50 @@
+# Receiver test: a frequency typed with contacts that bounce for 10 ms when a key is pressed and when it
+# is released. Every key must count once.
+realtime 1
+ideal
+adc 3 128
+bounce 10
+run 10000000
+# RF GEN, FREQ, 145.145
+key 7 1
+run 1000000
+key 0 2
+run 1000000
+key 0 3
+run 1000000
+key 3 3
+run 1000000
+key 4 3
+run 1000000
+key 4 4
+run 1000000
+key 0 3
+run 1000000
+key 3 3
+run 1000000
+key 4 3
+run 1000000
+screen
+expect 2 gen freq: 145.145      INC:
+# FREQ, 433.334 MHz, with contacts that bounce for 20 ms
+bounce 20
+key 0 2
+run 1000000
+key 3 3
+run 1000000
+key 2 3
+run 1000000
+key 2 3
+run 1000000
+key 4 4
+run 1000000
+key 2 3
+run 1000000
+key 2 3
+run 1000000
+key 3 3
+run 1000000
+key 0 5
+run 1000000
+screen
+expect 2 gen freq: 433.33400MHz INC:
