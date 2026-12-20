@@ -7,7 +7,8 @@ Where we only inferred a meaning, the text says so.
 
 ## Overview
 
-- CPU: Intel 8085A at 5 MHz. All peripherals are memory-mapped.
+- CPU: Intel 8085A with a 5 MHz clock, which it halves: 0.4 us per T-state. All peripherals are
+  memory-mapped.
 - Screen: 40 columns by 32 rows of characters.
 - Keyboard: 8 by 8 matrix.
 - Knob: the VARIABLE control, which gives steps and a direction.
@@ -68,14 +69,15 @@ socket. (Inferred: both firmwares do this, and the socket LEDs follow.)
 | `E03B` | 7-6 | Power meter range |
 | | 3-2 | Audio filter: `01` band pass, `00` low pass (wide), `10` 300 Hz. Toggling bit 3 at audio rate makes the warning tone. |
 | | 1-0 | Demodulator: `00` AM, `10` FM, `01` PM |
-| `E03D` | 7-6 | `01` receiver test, `10` transmitter measurements |
+| `E03D` | 7-6 | Source of the scope and the audio counter: `01` AF INPUT (receiver test), `10` the signal behind the audio filters (transmitter measurements) |
 | | 5-4 | Scope and trigger gain |
 | | 3-2 | Voltmeter range |
 | | 1-0 | Path: `00` volts or peak, `01` through the notch filter, `10` power |
 | `E03E` | 7, 1 | Voltmeter range |
 | | 6, 3, 1 | Scope and trigger gain |
+| | 5-4 | Source of the audio filters and the voltmeter: `10` AF INPUT, `01` the demodulated signal |
 | | 2 | AC coupling |
-| | 0 | Peak hold |
+| | 0 | Peak hold: the peak detectors are switched off and keep their value while the voltmeter measures power |
 
 The range and gain patterns are in the tables at the top of `fw/meter.c`.
 

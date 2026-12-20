@@ -145,6 +145,7 @@ The firmware only reaches the hardware through `hal.h`:
 | `hal_screen_wait()` | Wait until the screen memory can be written |
 | `hal_delay_ms(ms)`, `hal_delay_us(us)` | Wait, for example after an EEPROM write or for the warning tone |
 | `hal_millis()` | Milliseconds since start, for timing calling tones |
+| `hal_micros()` | Microseconds since start, for waits that do not block. `hal.h` has the rules: what was just written may still be on its way to the hardware. |
 | `hal_serial_read()`, `hal_serial_write()` | The serial port for the GPIB commands. Never wait. A target without one returns -1 and takes everything. |
 | `hal_serial_session()` | 0 while the serial port is closed, otherwise a number that changes each time a program opens it |
 | `hal_debug_output(on)` | Debug messages on the serial port on or off (GPIB `DG`) |
@@ -188,7 +189,7 @@ the same output. Run a script on both and compare:
 
 ```
 key 7 1            # press a key: row, column
-run 12000000       # let it run for this many CPU cycles
+run 12000000       # let it run for this many CPU T-states, 0.4 us each
 peek E017          # print a register
 rawscreen 0 31     # print screen rows as character codes
 ```
@@ -199,7 +200,8 @@ those over several samples.
 
 With `LEVEL_TRACE=1` in the environment, the script mode also prints each write to the attenuator,
 the fine level DAC and the 10 dB pad, and each wait, in the order the firmware makes them. The
-emulator's `--trace FILE` gives the writes of the original firmware with their cycle counts.
+emulator's `--trace FILE` gives the I/O writes of the original firmware with their cycle counts,
+`TRACE=FILE` in the environment those of the new one in the script mode.
 
 `emu/run_scenarios.sh` plays the stored key sequences in `emu/scenarios`.
 
@@ -242,6 +244,110 @@ off and puts a notice on the screen. Then the firmware lets the queued bus cycle
 switches the level translators off. The screen keeps the notice; the GPIB board stays in reset
 and nothing reads the keys. If the main loop has not acted within 2 s, the reboot happens
 anyway, without these steps. Until the main loop runs, and in `bustest`, requests act at once.
+
+## The real-time model
+
+In these comparisons the emulated hardware finishes everything at once. That hides one kind of
+fault completely: the RP2350 board is much faster than the 8085, so a firmware that forgets to wait
+for the hardware passes every test and then fails in the instrument. The real-time model,
+`emu/realtime.c`, lets the hardware take its time, and makes the generator and the measuring
+receiver follow what the firmware really programmed. It is off by default, so that the older
+comparisons stay as they are.
+
+| Part | What the model does |
+|---|---|
+| ADC | A conversion takes 0.29 ms and converts what was there at its start. Another start before the end aborts it, and the result of the conversion before stays. |
+| `EE00` bit 2 | Set 65 ms after the last access to `E030`-`E03F`. |
+| Voltmeter | Gets what `E03E` bits 5-4 and `E03D` bits 1-0 connect. The RMS converter settles with a time constant of 5.9 ms. The peak detectors rise within milliseconds and fall with a time constant of 0.89 s, so that a reading soon after a larger one is too high. `E03E` bit 0 disconnects them. |
+| RF counter | Counter 2 of the Am9513 makes the gate, with a clock of 10 kHz. The gate opens two or three clocks after the start, and until then the status still says "done". A start while the counter runs sets its sequence back; during the overflow that opens the gate, this ends with the gate open for good. Digit F clears the count. |
+| RF generator, `E001` | Two FIFOs with random contents at power-on, and dividers that fetch seven digits from each after an enable, paced by a 5 kHz clock. The frequency comes from the digits that arrived. If they are no frequency, the oscillator stands at its upper stop. |
+| AF generator | Its PLL needs seven words after power-on (`E010`, taken over by `E017` bit 2), else every frequency is wrong. |
+| Measuring receiver | Its oscillator follows the words for its PLL (`E005`, taken over by `E006` bit 0). Modulation and power appear only with an IF near 110 kHz and enough signal; otherwise there is noise, and no power. |
+| 20 dB pad, `E006` bit 3 | It takes the signal from the RF counter and the receiver too. Without it, the counter needs about 5 mW at the N socket. |
+| AF counter | Gets what `E03D` bits 7-6 connect. Counter 3 runs through 1, 2, 3 after every edge. Without edges it stands at 2. |
+| Keys | The latch behind RST 6.5, several keys at once, contacts that bounce. |
+
+With the splitter for one-port duplex (`E017` bit 3 clear) the generator reaches the measuring side.
+That is how the self test measures it, so it needs no signal from outside.
+
+Assumed, not measured: the width of the IF, the levels that the counter and the receiver need, the
+noise without a signal (peaks of up to 18 kHz deviation unless a script changes it), the loss
+between generator and receiver in the self test, 8 us for a line of the divider chain, 5 ms for the
+rise of the peak detectors, where an oscillator without lock stops, and the frequencies at which the
+AF counter changes its clock. Left out are the audio filters, the lock times of the PLLs, the attack
+of the key latch and the time the EEPROM needs for a write.
+
+### Time
+
+A T-state of the 8085 is 0.4 us, because it halves its 5 MHz clock. The original firmware runs in
+its own time. In `test_fw`, with the model on, a bus access takes 3.6 us as on the RP2350 board, a
+write returns while up to three accesses still wait for the bus, and the waits of `hal.h` take as
+long as they say. Without the model, accesses and waits take no time there, and every pass of the
+main loop 0.4 ms.
+
+### Scripts
+
+`realtime 1` switches the model on, in `emu2955 --script` and in `test_fw script` alike. It must
+come before the first `run`, so that the model sees what the firmware writes at power-on. For
+example:
+
+```
+realtime 1
+ideal
+run 10000000
+# 20 mW at the N socket with 3 kHz FM, 1 kHz tone, then the TX key
+rfin 145500000 20 0 3 1000
+key 0 0
+run 12500000
+expect 2 TX FREQ : 145.50000MHz
+expect 4 POWER: 20.0mW +-0.2
+state
+expect state receiver: tuned
+```
+
+`state` prints what the hardware makes of the registers: the generator's frequency from the digits
+in its dividers, the receiver's IF, the gate and how often it was started while it was running, and
+the conversions that were aborted or read too early. `expect` looks for a text in a screen row, or
+in the lines of `state`; a number may have a tolerance. The text has 20 ms to appear, because the
+firmware may be drawing the row at that moment. When an expectation fails, the program returns an
+error at the end. `noise`, `receiver`, `counter2` and `bounce` set the noise, a receiver under test
+at AF INPUT, the state of the RF counter's gate and the bounce of the keys. The top of `emu/main.c`
+describes all commands.
+
+The scenarios in `emu/scenarios/realtime` check themselves this way:
+
+| Scenario | What it does |
+|---|---|
+| `generator.scn` | Changes the generator's frequency by digits, by the arrow keys and fast with the knob |
+| `keys.scn` | Types frequencies with contacts that bounce for 10 and 20 ms |
+| `rx_sinad.scn` | SINAD from 6 to 40 dB, and S/N |
+| `selftest.scn` | The whole self test |
+| `tx_power_on.scn` | Transmitter test after power-on: no signal, then 0.1 mW to 50 W |
+| `tx_after_selftest.scn` | Transmitter test after a self test |
+| `tx_fm.scn` | Transmitter test with FM switched on, and with strong noise before |
+| `tx_tones.scn` | Receives five CCIR tones of 70 ms, then of 40 ms |
+| `duplex.scn` | Measures a receiver and a transmitter in turn, with two sockets and with one |
+
+```
+emu/build/emu2955 --rom ROM_FILE --script emu/scenarios/realtime/tx_fm.scn
+fw/build/test_fw script - < emu/scenarios/realtime/tx_fm.scn      # "-": no EEPROM image
+```
+
+The original firmware passes all of them. The new one, which was written without this model, does
+not yet.
+
+### Tests
+
+`test_fw` without arguments also tests the model itself, register by register. Tests of the firmware
+in `fw/host/test_fw.c` use these functions:
+
+| Function | Purpose |
+|---|---|
+| `power_on_realtime(seed)` | Switches the instrument on with the model. The seed varies what is random at power-on. |
+| `run_us(us)` | Runs the main loop for that many microseconds, at the speed of the board |
+| `machine_press_key(&m, row, col, ticks(us))` | Holds a key for that long |
+| `machine_get_state(&m, &state)` | The values that `state` prints |
+| `end_realtime()` | Back to the hardware that finishes at once, for the tests that follow |
 
 ## Where to read next
 
