@@ -3342,6 +3342,37 @@ static void test_tx_freq_group(void)
         check_value(app_tx_manual(), 1, ways[i].what);
         check_value(screen_has("145.5MHz"), 1, ways[i].what);
     }
+    /* RF GEN or FREQ is enough to select the field: label in reverse field, cursor below the first digit. */
+    static const uint8_t direct[] = {KEY_RF_GEN, KEY_FREQ};
+
+    for (size_t i = 0; i < sizeof direct; i++) {
+        power_on_realtime(2);
+        machine_set_rf_input(&m, 145500000u, 20.0, false);
+        rt_key(KEY_TX);
+        run_us(4000000);
+        check_value(m.screen[2][1], 'T', "TX FREQ: not selected at first");
+        check_value(m.screen[3][11], '2', "TX FREQ: the band is shown");
+        rt_key(direct[i]);
+        run_us(3000000); /* the count goes on and is shown, the cursor stays */
+        check_value(m.screen[2][1], 'T' + 32, "TX FREQ: selected at once");
+        check_value(m.screen[3][11], SCREEN_CURSOR, "TX FREQ: cursor at once");
+        rt_key(KEY_4);
+        rt_key(KEY_3);
+        run_us(3000000);
+        check_value(m.screen[3][13], SCREEN_CURSOR, "TX FREQ: the cursor follows the digits and stays");
+        rt_key(KEY_3);
+        rt_key(KEY_MHZ);
+        run_us(500000);
+        check_text(screen_has("433MHz") ? "433MHz" : "", "433MHz", "TX FREQ: typed right after the key");
+        check_value(m.screen[2][1], 'T', "TX FREQ: no longer selected after the entry");
+        rt_key(KEY_AF_GEN);
+        rt_key(KEY_FREQ);
+        run_us(100000);
+        check_value(m.screen[2][1], 'T', "TX FREQ: FREQ after AF GEN does not select it");
+        end_realtime();
+    }
+    app_init();
+    PRESS(KEY_TX, KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_MHZ);
     PRESS(KEY_AF_GEN, KEY_FREQ, KEY_3, KEY_KHZ);
     check_near(strtod(readings_get(READING_AF_GEN_FREQ), NULL), 3.0, 0.001, "AF GEN, FREQ is still the AF generator");
     check_value(screen_has("145.5MHz"), 1, "and leaves the transmitter's frequency alone");

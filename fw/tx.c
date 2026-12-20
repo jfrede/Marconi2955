@@ -839,16 +839,22 @@ static void draw_offset(void)
     readings_set(READING_RF_COUNTER, text);
 }
 
+/* The next digits go to the transmitter's frequency. */
+static uint8_t rf_selected(void)
+{
+    return tx.group != GROUP_AF && tx.field == FIELD_FREQ;
+}
+
 static uint8_t rf_entry_active(void)
 {
-    return tx.group != GROUP_AF && tx.field == FIELD_FREQ && tx.entry_len;
+    return rf_selected() && tx.entry_len;
 }
 
 static void draw_rf_label(void)
 {
     for (uint8_t col = 1; col <= 7; col++)
         screen_put(col, 1, ' ');
-    if (tx.group == GROUP_RF || rf_entry_active()) {
+    if (rf_selected()) {
         screen_print_reverse(1, 2, "TX");
         screen_print_reverse(4, 2, "FREQ");
     } else {
@@ -860,7 +866,7 @@ static void draw_frequency(void)
 {
     char text[20];
     double band_hz = tx.manual ? tx.tuned_hz : (tx.have_measurement ? carrier_hz() : 0.0);
-    const char *band = band_hz > 0.0 && !rf_entry_active() ? ham_band_name((uint32_t)(band_hz / 10.0 + 0.5)) : 0;
+    const char *band = band_hz > 0.0 && !rf_selected() ? ham_band_name((uint32_t)(band_hz / 10.0 + 0.5)) : 0;
 
     print_field(VALUE_COL, BAND_ROW, band ? band : "", BAND_WIDTH);
     if (rf_entry_active()) {
@@ -985,7 +991,7 @@ static void draw_cursor(void)
     if (tx.cursor_shown)
         screen_put(tx.cursor_col, tx.cursor_row, ' ');
     tx.cursor_shown = 0;
-    if (!tx.entry_len)
+    if (!tx.entry_len && !rf_selected())
         return;
     if (tx.entering_inc) {
         tx.cursor_col = tx.field == FIELD_FREQ ? AF_INC_FREQ_COL : AF_INC_LEVEL_COL;
@@ -1429,6 +1435,7 @@ void tx_poll(uint8_t update_display)
         }
         if (update_display) {
             draw_frequency();
+            draw_cursor(); /* shares its row with the band */
             draw_offset();
         }
     }
@@ -1455,14 +1462,12 @@ static void finish_rf_freq(int32_t scale_tenths, const char *unit)
     double hz = value * 10.0;
     if (hz < TUNE_MIN_HZ || hz > TUNE_MAX_HZ)
         return;
-    if (tx.group == GROUP_AF)
-        tx.group = GROUP_NONE;
+    tx.group = GROUP_NONE;
+    tx.field = FIELD_NONE;
     put_text(put_text(tx.manual_text, tx.entry), unit);
     tx.manual = 1;
     tune_receiver(hz);
     entry_clear();
-    if (tx.group == GROUP_NONE)
-        tx.field = FIELD_NONE;
 }
 
 static void finish_af_freq(int32_t scale, const char *unit)
@@ -1729,7 +1734,7 @@ uint8_t tx_key(uint8_t code)
         break;
     case KEY_RF_GEN:
         tx.group = GROUP_RF;
-        tx.field = FIELD_NONE;
+        tx.field = FIELD_FREQ; /* the only one it has here */
         tx.entering_inc = 0;
         entry_clear();
         break;

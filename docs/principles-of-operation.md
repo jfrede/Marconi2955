@@ -444,8 +444,8 @@ Most settings follow one pattern:
 
 A value out of range stays on the screen and is not used.
 
-In the transmitter test, `FREQ` without a group is the transmitter's frequency, and so it is after
-`RF GEN`. After `AF GEN` it is the AF generator's, until `TX` is pressed. A value that ends with `MHz`
+In the transmitter test, `FREQ` or `RF GEN` alone selects the transmitter's frequency. After
+`AF GEN`, `FREQ` is the AF generator's, until `TX` or `RF GEN` is pressed. A value that ends with `MHz`
 always goes to the transmitter.
 
 `INCR` before the digits sets a step size for the arrow keys. The knob changes the value by
