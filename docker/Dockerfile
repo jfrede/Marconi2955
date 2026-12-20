@@ -1,6 +1,6 @@
 # The browser front panel of the new firmware: one static program in an otherwise empty image.
 # Build from the repository root:  docker build -f docker/Dockerfile -t marconi2955-panel .
-# Add --build-arg FIRMWARE_VERSION="1.0.$(git rev-list --count HEAD)-$(git rev-parse --short=7 HEAD)" to show the
+# Add --build-arg FIRMWARE_VERSION="1.0.$(git rev-list --count HEAD)" to show the
 # version on the HELP page.
 # The build only sees what .dockerignore lets through, so no ROM and no EEPROM data.
 
