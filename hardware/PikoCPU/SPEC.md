@@ -11,9 +11,11 @@ This document is the specification for the schematic and the layout. The firmwar
 Status: board v1.0 is laid out (`Marconi_2955_PikoCPU.kicad_pro`, Gerber files in
 `Marconi_2955_PikoCPU-v1.0.zip`)
 and the first one is built. Tested so far, on USB power and outside the instrument: flashing, the
-USB console, waiting for /RESET IN, and the reboot into BOOTSEL with `picotool load -f` and with
-1200 baud. The level translators and the bus cycles are not tested yet. Points still to be
-measured are listed at the end.
+USB console, waiting for /RESET IN, the reboot into BOOTSEL with `picotool load -f` and with
+1200 baud, all address, data and input lines, and the times of the bus strobes. In the
+instrument it reads the original ROM and the EEPROM without errors, and the firmware runs with
+screen, keys and VARIABLE knob working. The measuring functions are not checked there yet. Points
+still to be measured are listed at the end.
 
 ## Board v1.0 as built
 
@@ -43,7 +45,9 @@ in a few points:
   instead.
 - Test pads: TP1 3.3 V, TP2 /BUS_OE, TP3-TP5 on U5 1B6-1B8 (GPIO 22, 30, 31).
 - GPIO 35-37 are not connected; U5 2B6-2B8 have 10 k pull-downs and 2A6-2A8 are open.
-- Outline 55 x 64 mm, checked on the instrument. The cutout for LK1 and the test points starts
+- Outline 55 x 64 mm. It fits the instrument in a socket, but is about 1.5 mm too long at the
+  bottom edge; make the next revision shorter there. Instead of the three spacers, a 1.5 mm rubber
+  pad on the IC under the board is enough. The cutout for LK1 and the test points starts
   23 mm from the left edge, is 7 mm deep and runs to the right edge.
 - Four layers (In1 ground, In2 3.3 V), JLCPCB stackup JLC04101H-3313A, 0.97 mm. USB D+ and D-
   are routed as a 90 ohm differential pair, 0.26 mm wide with 0.20 mm spacing, on that stackup.
@@ -222,9 +226,9 @@ They are meant to be longer than those of the 8085A with the instrument's 5 MHz 
 (2.5 MHz internal clock, 400 ns per T state). Between two data accesses a real 8085 always
 fetches at least one opcode, which takes 4 T states (1.6 us); the gap keeps slow chips such as
 the Am9513 at their usual pace. The original 8085 cannot be probed in the instrument, as
-there is too little room above it. The times are therefore to be checked on this board, with
-`bustest` and a logic analyzer, against the 8085A data sheet. They can be changed in
-`fw/target_rp2350/bus.pio`.
+there is too little room above it. Measured on the first board with `bustest` and a logic analyzer
+(24 MHz, so 42 ns per sample): ALE high 208 ns, /RD low 792 ns, /WR low 708 ns, and at least 2.0 us
+from the end of a strobe to the next ALE. The times can be changed in `fw/target_rp2350/bus.pio`.
 
 ## Parts
 
@@ -378,7 +382,6 @@ Heights above AB4:
 
 ## Still to be measured
 
-- This board's bus timing with `bustest` and a logic analyzer, outside the instrument.
 - The clearance above AB4 over the area of the board.
 - The position of pin 1 relative to the outline (v1.0: 3.9 mm from the left edge, 2.6 mm from the top edge).
 - Where AB3's solder tails lie over the board's outline.
