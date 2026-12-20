@@ -26,26 +26,37 @@ uint8_t keys_scan(void)
     while (rows & (1u << row))
         row++;
 
-    /* Raising only the held key's column releases its row. */
+    /* Raising only the held key's column releases its row. All columns are tried: a worn contact can read
+     * open for a moment while another column is raised, and the first column that seems to release the row
+     * would then be a key to the left. The answer counts only when exactly one column releases it. */
+    uint8_t releasing = 0;
+
     for (uint8_t col = 0; col < 8; col++) {
         hal_write(REG_KEY_COLS, (uint8_t)(1u << col));
         if (hal_read(REG_KEY_ROWS) == NO_ROW) {
             code = (uint8_t)(row * 8u + col + 1u);
-            break;
+            releasing++;
         }
     }
     hal_write(REG_KEY_COLS, 0x00);
-    return code ? code : KEYS_MULTIPLE; /* no column releases the row: several keys */
+    if (releasing > 1u)
+        return KEYS_UNSURE;
+    return releasing ? code : KEYS_MULTIPLE; /* no column releases the row: several keys */
 }
 
 uint8_t keys_read(void)
 {
-    uint8_t code = keys_scan();
+    uint8_t code;
+
+    while ((code = keys_scan()) == KEYS_UNSURE)
+        ;
     uint32_t since = hal_micros();
 
     while ((uint32_t)(hal_micros() - since) < POWER_ON_STABLE_US) {
         uint8_t again = keys_scan();
 
+        if (again == KEYS_UNSURE)
+            continue;
         if (again != code) {
             code = again;
             since = hal_micros();
@@ -80,6 +91,10 @@ uint8_t keys_poll(uint8_t latched)
 
     uint8_t code = keys_scan();
 
+    if (code == KEYS_UNSURE) {
+        poll.last_seen = now; /* a key is down, which one is not clear: wait for the next scan */
+        return 0;
+    }
     if (code != 0 && code != KEYS_MULTIPLE)
         poll.last_seen = now;
     if (code == KEYS_MULTIPLE) {

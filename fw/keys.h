@@ -73,7 +73,11 @@
 /* keys_scan returns this when more than one key is held. It is neither a press nor a release. */
 #define KEYS_MULTIPLE 0xFFu
 
-/* Returns 0 when no key is held, KEYS_MULTIPLE for several, otherwise row * 8 + column + 1 (1-64). */
+/* keys_scan returns this when a key is held but more than one column seemed to release its row: a contact
+ * that flickered during the scan. It says nothing; the next scan will tell. */
+#define KEYS_UNSURE 0xFEu
+
+/* Returns 0 when no key is held, KEYS_MULTIPLE for several, KEYS_UNSURE for a flickering contact, otherwise row * 8 + column + 1 (1-64). */
 uint8_t keys_scan(void);
 
 /* Call it in every pass of the main loop, with the state of the key-pressed signal (RST 6.5). It

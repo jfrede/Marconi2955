@@ -4125,6 +4125,20 @@ static void test_key_polling(void)
                 poll_keys_for(400000, pass_us);
                 expect_keys("a second key while the first is held", a_b, 2);
             }
+
+    /* A worn contact reads open now and then during the scan: never the key beside it. */
+    static const uint8_t db[] = {KEY_DB, KEY_DB, KEY_DB, KEY_DB, KEY_DB};
+
+    power_on_realtime(1);
+    machine_set_key_worn(&m, true);
+    poll_keys_for(20000, 0);
+    polled_count = 0;
+    for (int i = 0; i < 5; i++) {
+        machine_press_key(&m, 5, 5, ticks(80000 + i * 7000));
+        poll_keys_for(250000, i & 1 ? 1000u : 0u);
+    }
+    expect_keys("a worn contact: the key pressed, not one beside it", db, 5);
+    machine_set_key_worn(&m, false);
     end_realtime();
 }
 

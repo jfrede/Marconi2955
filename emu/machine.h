@@ -145,6 +145,7 @@ void machine_set_noise(machine *m, double khz);
 void machine_set_af_receiver(machine *m, double volts, double sinad_db);
 /* Key contacts open and close at random for this long after a key is pressed and after it is released. */
 void machine_set_key_bounce(machine *m, double ms);
+void machine_set_key_worn(machine *m, bool worn);
 
 /* States of Am9513 counter 2 from which the firmware has to get the RF counter running. */
 typedef enum {
