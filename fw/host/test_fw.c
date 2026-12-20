@@ -1927,19 +1927,21 @@ static void test_device_clear_in_menus(void)
 {
     static const struct {
         const char *name;
-        uint8_t keys[6];
+        uint8_t keys[8];
         uint8_t count;
         uint8_t menu;
+        uint8_t (*open)(void); /* what must be open before the device clear, if it is known */
     } cases[] = {
-        {"HELP", {KEY_HELP}, 1, 1},
-        {"self test", {KEY_HELP, KEY_SCOPE}, 2, 1},
-        {"calibration data menu", {KEY_HELP, KEY_BAR_CHART, KEY_2, KEY_9, KEY_5}, 5, 1},
-        {"register menu", {KEY_HELP, KEY_BAR_CHART, KEY_2, KEY_9, KEY_5, KEY_TONES}, 6, 1},
-        {"TONES", {KEY_TONES}, 1, 1},
-        {"transmitter test", {KEY_TX}, 1, 0},
-        {"audio test", {KEY_AF_GEN}, 1, 0},
-        {"DUPLEX", {KEY_DUPLEX}, 1, 0},
-        {"transmitter test, self test", {KEY_TX, KEY_HELP, KEY_SCOPE}, 3, 1},
+        {"HELP", {KEY_HELP}, 1, 1, help_active},
+        {"self test", {KEY_HELP, KEY_SCOPE}, 2, 1, selftest_active},
+        /* The access keys work on the second parameter page, HELP again on it opens the menu. */
+        {"calibration data menu", {KEY_HELP, KEY_BAR_CHART, KEY_HELP, KEY_2, KEY_9, KEY_5}, 6, 1, service_active},
+        {"register menu", {KEY_HELP, KEY_BAR_CHART, KEY_HELP, KEY_2, KEY_9, KEY_5, KEY_TONES}, 7, 1, regmenu_active},
+        {"TONES", {KEY_TONES}, 1, 1, tones_active},
+        {"transmitter test", {KEY_TX}, 1, 0, NULL},
+        {"audio test", {KEY_AF_GEN}, 1, 0, NULL},
+        {"DUPLEX", {KEY_DUPLEX}, 1, 0, NULL},
+        {"transmitter test, self test", {KEY_TX, KEY_HELP, KEY_SCOPE}, 3, 1, selftest_active},
     };
     uint8_t fresh[sizeof mode_registers / sizeof mode_registers[0]];
     char what[96];
@@ -1957,6 +1959,10 @@ static void test_device_clear_in_menus(void)
         if (cases[i].menu) {
             snprintf(what, sizeof what, "%s: open", cases[i].name);
             check_value(help_active() || tones_active(), 1, what);
+        }
+        if (cases[i].open) {
+            snprintf(what, sizeof what, "%s: the menu itself is open", cases[i].name);
+            check_value(cases[i].open(), 1, what);
         }
         app_init(); /* a device clear */
         poll_all();
