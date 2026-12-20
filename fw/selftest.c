@@ -38,9 +38,11 @@
 #define POWER_TOLERANCE 1.585   /* 2 dB */
 #define LEVEL_TOLERANCE 0.1
 #define AF_TOLERANCE_HZ 1.0
-#define RF_LOOP_MS 2000u
-#define POWER_LOOP_MS 2000u
-#define MOD_LOOP_MS 3000u
+#define RF_SETTLE_MS 3000u   /* the generator drifts into place for seconds; the original rates a count that ends after 3.2 s */
+#define RF_LOOP_MS 5000u     /* at the latest; the first count after settling ends the test */
+#define POWER_LOOP_MS 1500u  /* as the original: the detector creeps up for seconds */
+#define FM_LOOP_MS 6700u     /* both as the original, for the smoothing of the reading */
+#define AM_PM_LOOP_MS 3800u
 
 /* Output attenuation in 0.1 dB, from the generator's strongest setting. */
 #define ATTENUATION_RF 0
@@ -80,12 +82,17 @@ static struct {
     uint8_t single_step;
     uint8_t group, index;
     uint32_t started;
+    uint8_t counting; /* RF counter tests: settled, the count that is rated runs */
     char measured[MEASURED_SIZE];
 } st;
 
 static uint32_t duration_ms(void)
 {
-    return st.group == 0u ? RF_LOOP_MS : (st.group == 1u ? POWER_LOOP_MS : MOD_LOOP_MS);
+    if (st.group == 0u)
+        return RF_LOOP_MS;
+    if (st.group == 1u)
+        return POWER_LOOP_MS;
+    return st.index < 2u ? FM_LOOP_MS : AM_PM_LOOP_MS;
 }
 
 static uint8_t test_row(void)
@@ -173,6 +180,7 @@ static void begin_test(void)
     print_field(COL_MEASURED, test_row(), "", MEASURED_WIDTH);
     configure_generator();
     st.phase = PHASE_RUNNING;
+    st.counting = 0;
     st.started = hal_millis();
 }
 
@@ -342,7 +350,14 @@ void selftest_poll(void)
     if (st.phase != PHASE_RUNNING)
         return;
     tx_duplex_poll(0);
-    if ((uint32_t)(hal_millis() - st.started) < duration_ms())
+
+    uint32_t elapsed = hal_millis() - st.started;
+
+    if (st.group == 0u && !st.counting && elapsed >= RF_SETTLE_MS) {
+        st.counting = 1;
+        tx_selftest_count();
+    }
+    if (elapsed < duration_ms() && !(st.counting && tx_measured_hz() > 0.0))
         return;
     show_result(evaluate());
     advance();

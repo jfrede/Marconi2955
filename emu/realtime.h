@@ -101,6 +101,9 @@ typedef struct {
     double rf_count;                 /* since it was cleared */
     rf_signal signal;                /* what is measured now */
     bool signal_valid;               /* false: work it out again */
+    bool signal_from_generator;
+    double generator_set_hz;         /* where the generator drifts to, and since when */
+    uint64_t generator_set_at;
 
     divider_chain chain;
     uint8_t receiver_pll[8], af_pll[8]; /* latches of the two MC145145 */

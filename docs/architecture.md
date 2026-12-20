@@ -270,7 +270,8 @@ comparisons stay as they are.
 | Keys | The latch behind RST 6.5, several keys at once, contacts that bounce. A scan of two keys at once reads as `KEYS_MULTIPLE` and counts as neither a press nor a release. |
 
 With the splitter for one-port duplex (`E017` bit 3 clear) the generator reaches the measuring side.
-That is how the self test measures it, so it needs no signal from outside.
+That is how the self test measures it, so it needs no signal from outside. After a change of frequency
+the generator drifts into place for about 3 s, so a count that ends earlier is wrong.
 
 Assumed, not measured: the width of the IF, the levels that the counter and the receiver need, the
 noise without a signal (peaks of up to 18 kHz deviation unless a script changes it), the loss

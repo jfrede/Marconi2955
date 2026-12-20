@@ -72,6 +72,8 @@ void tx_selftest_begin(void);
 void tx_selftest_end(void);
 /* Tunes the receiver to the generator and starts a new count, once the generator is set. */
 void tx_selftest_measure(double hz);
+/* Drops the RF counter's reading and starts a new count. tx_measured_hz() is 0 until it ends. */
+void tx_selftest_count(void);
 void tx_selftest_demod(uint8_t kind);
 double tx_selftest_power_mw(void);
 double tx_selftest_mod_level(void);

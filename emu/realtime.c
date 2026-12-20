@@ -245,6 +245,10 @@ static double af_generator_hz(const machine *m)
     return count * step * af_oscillator_hz(m) / AF_OSCILLATOR_HZ;
 }
 
+/* After a change the generator drifts into place: still about +80 Hz after 2 s at the instrument. */
+#define DRIFT_HZ 1500.0
+#define DRIFT_T TICKS(700000)
+
 /* The frequency at the output. Not locked, the oscillator stands at one of its stops. */
 static double generator_hz(const machine *m, bool *locked)
 {
@@ -358,6 +362,7 @@ static const rf_signal *measured_signal(machine *m)
     if (rt->signal_valid)
         return s;
     rt->signal_valid = true;
+    rt->signal_from_generator = false;
     *s = (rf_signal){0};
     if (!m->rf_model) {
         s->hz = m->rf_present ? (double)m->rf_hz : 0.0;
@@ -376,6 +381,11 @@ static const rf_signal *measured_signal(machine *m)
 
             s->mw = mw;
             s->hz = generator_hz(m, &locked);
+            rt->signal_from_generator = true;
+            if (s->hz != rt->generator_set_hz) {
+                rt->generator_set_hz = s->hz;
+                rt->generator_set_at = m->cpu.cycles;
+            }
             generator_modulation(m, s);
         }
     }
@@ -815,11 +825,15 @@ static void gate_command(realtime_model *rt, uint8_t command)
 }
 
 /* Counts per T-state while the gate is open; a prescaler of 4 works in the coarse range. */
-static double rf_count_rate(machine *m)
+static double rf_count_rate(machine *m, uint64_t at)
 {
+    double hz = measured_signal(m)->hz;
+
     if (counter_mw(m) < COUNTER_NEEDS_MW || reg(m, REG_RF_SELECT) >> 4 == SELECT_CLEAR)
         return 0.0;
-    return measured_signal(m)->hz / MACHINE_CPU_HZ * (reg(m, REG_RF_CONTROL) & RF_CONTROL_FINE ? 1.0 : 0.25);
+    if (m->rt.signal_from_generator && at > m->rt.generator_set_at)
+        hz += DRIFT_HZ * exp(-(double)(at - m->rt.generator_set_at) / DRIFT_T);
+    return hz / MACHINE_CPU_HZ * (reg(m, REG_RF_CONTROL) & RF_CONTROL_FINE ? 1.0 : 0.25);
 }
 
 /* FOUT falls at every multiple of its period; that edge reaches the counter while EE00 bit 0 is set. */
@@ -832,7 +846,7 @@ static void gate_run(machine *m)
         uint64_t edge = (c->at / FOUT_T + 1u) * FOUT_T, to = edge < now ? edge : now;
 
         if (!c->out)
-            m->rt.rf_count += rf_count_rate(m) * (double)(to - c->at);
+            m->rt.rf_count += rf_count_rate(m, c->at) * (double)(to - c->at);
         c->at = to;
         if (to == edge && c->clock_enabled && m->rt.timer_master == TIMER_MASTER)
             gate_clock(c);

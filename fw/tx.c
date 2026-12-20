@@ -2203,6 +2203,12 @@ void tx_selftest_measure(double hz)
     rfcounter_start();
 }
 
+void tx_selftest_count(void)
+{
+    tx.have_measurement = 0;
+    rfcounter_start();
+}
+
 void tx_selftest_demod(uint8_t kind)
 {
     static const mod_kind kinds[] = {MOD_FM, MOD_AM, MOD_PM};

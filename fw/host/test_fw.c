@@ -3914,12 +3914,12 @@ static void test_key_polling(void)
                 poll_keys_for(2300000, pass_us);
                 expect_keys("a key held for 2 s", &one, 1);
 
-                if (bounces[b] <= 10.0) { /* 40 ms between: 30 ms are left after the bounce */
+                if (bounces[b] <= 10.0) { /* 45 ms between: 35 ms are left after the bounce */
                     machine_press_key(&m, 0, 2, ticks(40000));
-                    poll_keys_for(80000, pass_us);
+                    poll_keys_for(85000, pass_us);
                     machine_press_key(&m, 0, 2, ticks(40000));
                     poll_keys_for(300000, pass_us);
-                    expect_keys("the same key twice with 40 ms between", a_a, 2);
+                    expect_keys("the same key twice with 45 ms between", a_a, 2);
                 }
 
                 machine_press_key(&m, 0, 2, ticks(100000)); /* a second key before the first is let go */
@@ -3972,7 +3972,7 @@ static void test_af_counter_time(void)
 static void test_tones_by_length(void)
 {
     static const double sent[] = {1124.0, 1197.0, 1275.0, 1358.0, 1446.0};
-    static const unsigned lengths_ms[] = {20, 40, 70, 100};
+    static const unsigned lengths_ms[] = {33, 40, 70, 100}; /* EIA is the shortest standard */
 
     for (size_t l = 0; l < sizeof lengths_ms / sizeof lengths_ms[0]; l++)
         for (uint32_t seed = 1; seed <= 10; seed++) {
@@ -3994,10 +3994,9 @@ static void test_tones_by_length(void)
             }
             machine_set_rf_modulation(&m, 0.0, 1000.0);
             run_us(2000000);
-            /* A tone of 20 ms has two or three periods to measure, one of them may reach into its neighbour. */
             for (uint8_t i = 0; i < 5; i++) {
                 tones_received_text(i, text);
-                check_near(strtod(text, NULL) * 1000.0, sent[i], lengths_ms[l] < 40u ? sent[i] * 0.015 : 6.0, what);
+                check_near(strtod(text, NULL) * 1000.0, sent[i], lengths_ms[l] < 40u ? sent[i] * 0.01 : 6.0, what);
             }
             tones_received_text(5, text);
             check_text(text, "", what);

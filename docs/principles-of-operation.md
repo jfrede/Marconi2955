@@ -349,7 +349,9 @@ tests one at a time with a `NEXT TEST` key.
 
 The measuring cycle is that of DUPLEX without the receiver's turns, so that the smoothed modulation
 reading has time to settle. It starts without the 20 dB pad, which would hide the generator from the RF
-counter. Each test tunes the receiver and starts a new count.
+counter. Each test tunes the receiver. The generator needs about 3 s to settle within a few hertz after a
+change of frequency, so the RF counter tests wait 3 s and rate the count that starts then. The power
+tests read after 1.5 s, like the original, because the detector creeps up for some seconds.
 
 A failure shows a two-digit code. The first digit is the test group. The operating manual has the
 list. The last failure code of each group is kept in the EEPROM. Each result also shows what was

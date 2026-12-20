@@ -63,6 +63,7 @@
 #define DECODE_TOLERANCE 0.025
 #define DECODE_MIN_TONE_MS 10u
 #define DECODE_MIN_PAUSE_MS 25u
+#define DECODE_SPLIT_MS 10u
 #define DECODE_END_PAUSE_MS 800u
 #define DECODE_MIN_TONE_SAMPLES 2u /* a single period can be a mix of two tones */
 #define DECODE_TRIM_FROM_SAMPLES 3u /* from this many periods on, the lowest and the highest do not count */
@@ -132,6 +133,7 @@ static struct {
     double candidate_sum, candidate_min, candidate_max;
     uint16_t candidate_samples;
     uint32_t candidate_start, silent_since, polled_at;
+    uint32_t last_start, last_end; /* of the last tone in received[] */
     uint8_t signal_present, candidate_valid;
     uint8_t report_numbers; /* GPIB reads tone numbers and errors rather than frequencies */
 } t;
@@ -370,7 +372,25 @@ static void close_candidate(uint32_t now)
         sum -= t.candidate_min + t.candidate_max;
         samples -= 2u;
     }
-    add_received(sum / samples, (uint16_t)ms, 0);
+    double hz = sum / samples;
+
+    /* The same tone right after it: a wrong period had split it. */
+    if (t.received_count && !t.received[t.received_count - 1u].pause
+        && t.candidate_start - t.last_end <= DECODE_SPLIT_MS) {
+        received_tone *last = &t.received[t.received_count - 1u];
+        double difference = hz > last->hz ? hz - last->hz : last->hz - hz;
+
+        if (difference <= last->hz * DECODE_TOLERANCE) {
+            if (ms > last->ms)
+                last->hz = hz;
+            last->ms = (uint16_t)(now - t.last_start);
+            t.last_end = now;
+            return;
+        }
+    }
+    add_received(hz, (uint16_t)ms, 0);
+    t.last_start = t.candidate_start;
+    t.last_end = now;
 }
 
 static void start_candidate(double hz, uint32_t now)
