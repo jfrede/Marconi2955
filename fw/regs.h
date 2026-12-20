@@ -12,7 +12,7 @@
 #define REG_ROUTING 0xE016u     /* write: routing and switching, low bits follow the RF band */
 #define REG_MOD_TRACKING 0xE018u  /* write: modulation tracking DAC */
 #define REG_IF_CORRECTION 0xE019u /* write: IF correction DAC */
-#define REG_ATTEN 0xE017u       /* write: coarse attenuator (bits 7-5) and input switching */
+#define REG_ATTEN 0xE017u       /* write: coarse attenuator (bits 7-5), input switching, AF generator (bits 2-0) */
 #define REG_LEVEL_DAC_LOW 0xE01Au  /* write: fine level DAC bits 1-0 in bits 7-6 */
 #define REG_LEVEL_DAC_HIGH 0xE01Bu /* write: fine level DAC bits 9-2 */
 #define REG_RANGE_E3D 0xE03Du   /* write: voltmeter range and measurement path */

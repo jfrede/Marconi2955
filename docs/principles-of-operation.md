@@ -378,7 +378,8 @@ last page shows the inputs live.
 The control registers cannot be read back, so the page shows the last value written, or `--` if
 there was none. Measurements stop while the menu is open, so a value stays set. A label saying
 `MAYBE` or `UNKNOWN` means we are not sure about that bit. Fields marked `LOCK` are strobes, where
-a single change would only clock rubbish into the circuit.
+a single change would only clock rubbish into the circuit. After a write to the synthesizer data
+register the firmware loads the generator's frequency again.
 
 ## Audio test
 

@@ -654,6 +654,7 @@ static void format_af_level(char *out, double tenths_mv)
 
 /* The generator's DAC: 10, 2.5 or 1 mV per count in ranges 0, 1 and 2, levels in 0.1 mV. */
 static const int32_t af_tenths_per_count[3] = {100L, 25L, 10L};
+static const uint8_t af_range_bits[3] = {0x10u, 0x20u, 0x30u}; /* for synth_set_af_range */
 
 static uint8_t af_dac_range(int32_t tenths_mv)
 {
@@ -1253,6 +1254,11 @@ void tx_init(void)
     for (uint8_t i = 0; i < sizeof tuner_setup; i++)
         strobe_tuning_word(tuner_setup[i]);
     tune_receiver(STARTUP_TUNE_HZ);
+
+    /* AF GEN OUTPUT carries the fixed 1 kHz source in the receiver test too. */
+    uint8_t range = af_dac_range(tx.af_level);
+    synth_set_af_range(af_range_bits[range]);
+    hal_write(REG_AF_RANGE_DAC, af_dac_count(tx.af_level, range));
 }
 
 static void apply_scope_gain(void);
@@ -1263,7 +1269,6 @@ static void apply_af_freq(void);
 static void apply_af_level(void)
 {
     static const uint8_t range_nibbles[3] = {4u, 2u, 6u};
-    static const uint8_t range_bits[3] = {0x10u, 0x20u, 0x30u};
     uint8_t range = af_dac_range(tx.af_level);
     uint8_t dac = af_dac_count(tx.af_level, range);
 
@@ -1272,17 +1277,17 @@ static void apply_af_level(void)
         hal_write(REG_AF_LEVEL, dac);
         hal_write(REG_AF_RANGE_DAC, dac);
         modulation_set_transmit_nibble(range_nibbles[range]);
-        synth_set_af_range(range_bits[range]);
+        synth_set_af_range(af_range_bits[range]);
     } else if (tx.af_freq == AF_FREQ_FIXED) {
         hal_write(REG_AF_LEVEL, 0);
         hal_write(REG_AF_RANGE_DAC, dac);
         modulation_set_transmit_nibble(AF_TRANSMIT_NIBBLE_OFF);
-        synth_set_af_range(range_bits[range]);
+        synth_set_af_range(af_range_bits[range]);
     } else {
         hal_write(REG_AF_LEVEL, dac);
         hal_write(REG_AF_RANGE_DAC, 0);
         modulation_set_transmit_nibble(range_nibbles[range]);
-        synth_set_af_range(range_bits[0]);
+        synth_set_af_range(af_range_bits[0]);
     }
     apply_af_freq();
 }
@@ -2116,12 +2121,11 @@ void tx_duplex_set_modulation(uint8_t kind_value)
 
 static void duplex_apply_af(void)
 {
-    static const uint8_t range_bits[3] = {0x10u, 0x20u, 0x30u};
     uint8_t range = af_dac_range(tx.af_level);
 
     hal_write(REG_AF_LEVEL, 0);
     hal_write(REG_AF_RANGE_DAC, af_dac_count(tx.af_level, range));
-    synth_set_af_range(range_bits[range]);
+    synth_set_af_range(af_range_bits[range]);
 }
 
 static void duplex_go_transmitter(void)

@@ -28,6 +28,10 @@ typedef struct {
 #define SAT_FREQ_MAX 200000u   /* 20 kHz */
 #define SAT_LEVEL_MAX 25500u   /* 0.1 Hz of deviation, or 0.0001 rad */
 
+/* Programs the PLL that clocks the variable oscillator, at power-on and on a device clear. Uses the
+ * register of the AF count, so modulation_apply must follow. */
+void modulation_init(void);
+
 void modulation_apply(const modulation_state *state);
 
 /* Modulation off and every audio source at zero, the AF generator output too. */

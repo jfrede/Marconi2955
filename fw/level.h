@@ -49,6 +49,14 @@ uint8_t level_step_position(void);
 /* Sets the low nibble of the shared level DAC register (modulation output mode). */
 void level_set_output_mode(uint8_t mode);
 
+/* The attenuator register also holds two things of the AF generator: the range of its count, and the
+ * strobe that takes a word over into its PLL. Neither moves the RF level or the sockets. */
+#define LEVEL_AF_RANGE_TENTHS 3u /* 0.1 Hz per count */
+#define LEVEL_AF_RANGE_HERTZ 2u  /* 1 Hz per count, up to 10 kHz */
+#define LEVEL_AF_RANGE_HIGH 0u   /* 1 Hz per count, above 10 kHz */
+void level_set_af_range(uint8_t range);
+void level_strobe_af_pll(void);
+
 /* While the transmitter power is measured its range drives bit 3 of the attenuator register. */
 void level_set_power_range_bit(uint8_t on);
 

@@ -14,6 +14,7 @@
 #include "tones.h"
 #include "screen.h"
 #include "settings.h"
+#include "synth.h"
 #include "tx.h"
 
 #define REG_DATA 0xE048u
@@ -546,7 +547,7 @@ static void read_memory(void)
 static void poke_memory(uint8_t max_bytes)
 {
     uint16_t address, value;
-    uint8_t count = 0;
+    uint8_t count = 0, synth_written = 0;
 
     if (hal_read(PARAM_STORE_DISABLE) || !read_number(&address)) {
         report_error(ERROR_DATA);
@@ -558,12 +559,16 @@ static void poke_memory(uint8_t max_bytes)
             gpib.settings_received = 1;
         } else {
             hal_write(address, (uint8_t)value);
+            if (address == REG_SYNTH_DATA)
+                synth_written = 1;
         }
         if (address >= EEPROM_START && address < EEPROM_END)
             hal_delay_ms(EEPROM_WRITE_MS);
         address++;
         count++;
     }
+    if (synth_written)
+        synth_recover();
 }
 
 static void write_screen(void)

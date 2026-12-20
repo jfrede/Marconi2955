@@ -21,6 +21,21 @@
 #define FINE_FILL_HIGH 0xBu /* constant digit of the fine block */
 #define FINE_TOP_DIGIT 0xAu /* constant top digit of the fine block */
 #define DIGITS_PER_BLOCK 7
+#define COARSE_TOP_DIGIT 1u
+
+/*
+ * Timing of the divider chain, the same as in the original. The shift lines are slow (open
+ * collector, 2k7 and 1 nF). The enable must meet an edge of the 5 kHz clock, so more than 200 us, and
+ * must be over before the seven digits are read, so less than 1.4 ms: a second reading would put
+ * every later frequency out of step. Reading takes up to 1.6 ms, which the next 14 digits and their
+ * enable outlast.
+ */
+#define DIGIT_SETUP_US 13u
+#define DIGIT_SHIFT_US 78u
+#define ENABLE_US 500u
+#define FIFO_DRAIN_MS 10u
+#define FIFO_REST_MS 10u
+#define START_SETTLE_US 300u
 
 #define ROUTING_FIXED_BITS 0x30u /* other functions sharing REG_ROUTING */
 #define ROUTING_TRANSMIT 0x40u
@@ -68,7 +83,7 @@ static const track_table track_tables[] = {
     {0xF77A, 45, 800000000.0, 6000000.0},
 };
 
-static int16_t last_band = -1;
+static int32_t last_freq; /* as set, in 10 Hz units; 0 before the first one */
 static const synth_band *current_band = bands;
 static double current_synth_hz;
 static uint8_t am_selected;
@@ -103,7 +118,44 @@ static void load_digit(uint8_t strobe, uint8_t digit)
     uint8_t aux = aux_bit();
 
     hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_DATA | aux | digit));
+    hal_delay_us(DIGIT_SETUP_US);
     hal_write(REG_SYNTH_DATA, (uint8_t)(strobe | aux | digit));
+    hal_delay_us(DIGIT_SHIFT_US);
+}
+
+/* The dividers read seven digits each. */
+static void enable_dividers(void)
+{
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_START | aux_bit()));
+    hal_delay_us(ENABLE_US);
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_END | aux_bit()));
+}
+
+/*
+ * Empties the FIFOs in front of the dividers, whatever they hold, and leaves the one digit at their
+ * outputs that every later frequency needs there: the last one of a block, so one more than is read.
+ */
+void synth_init(void)
+{
+    uint8_t i;
+
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_START | aux_bit()));
+    hal_delay_ms(FIFO_DRAIN_MS);
+    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_END | aux_bit()));
+    hal_delay_ms(FIFO_REST_MS);
+    for (i = 0; i < DIGITS_PER_BLOCK + 1; i++)
+        load_digit(SYNTH_STROBE_COARSE, COARSE_TOP_DIGIT);
+    for (i = 0; i < DIGITS_PER_BLOCK + 1; i++)
+        load_digit(SYNTH_STROBE_FINE, FINE_TOP_DIGIT);
+    enable_dividers();
+    hal_delay_us(START_SETTLE_US);
+}
+
+void synth_recover(void)
+{
+    synth_init();
+    if (last_freq)
+        synth_set_frequency(last_freq);
 }
 
 /* Interpolates a tracking DAC value from an EEPROM table. */
@@ -164,13 +216,11 @@ void synth_set_frequency(int32_t freq_10hz)
     uint8_t fine[DIGITS_PER_BLOCK] = {0, 0, FINE_FILL_HIGH, 0, 0, 0, FINE_TOP_DIGIT};
     uint8_t i;
 
+    last_freq = freq_10hz;
     while (freq_10hz >= b->limit)
         b++;
 
-    if (b->band != last_band) {
-        hal_write(REG_SYNTH_BAND, b->band);
-        last_band = b->band;
-    }
+    hal_write(REG_SYNTH_BAND, b->band); /* every time: PO and the register menu write it too */
 
     /* Synthesizer frequency above 1000 MHz, in 100 Hz units. */
     int32_t f = (b->offset_mhz - 1000) * 10000L + freq_10hz * b->multiplier / 10;
@@ -188,14 +238,13 @@ void synth_set_frequency(int32_t freq_10hz)
         f /= 10;
     }
     coarse[5] = (uint8_t)f; /* the hundreds digit counts up to 10 */
-    coarse[6] = 1;
+    coarse[6] = COARSE_TOP_DIGIT;
 
     for (i = 0; i < DIGITS_PER_BLOCK; i++)
         load_digit(SYNTH_STROBE_COARSE, coarse[i]);
     for (i = 0; i < DIGITS_PER_BLOCK; i++)
         load_digit(SYNTH_STROBE_FINE, fine[i]);
-    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_START | aux_bit()));
-    hal_write(REG_SYNTH_DATA, (uint8_t)(SYNTH_LOAD_END | aux_bit()));
+    enable_dividers();
 
     if (!am_selected)
         hal_write(REG_IF_CORRECTION, (uint8_t)(synth_hz / IF_CORRECTION_STEP_HZ));

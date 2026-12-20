@@ -4,7 +4,15 @@
 
 #include <stdint.h>
 
-/* Programs the synthesizer for an RF frequency given in 10 Hz units. */
+/* Prepares the dividers for the first frequency, at power-on and on a device clear. Takes 23 ms, in
+ * which the generator's frequency is undefined, so set the level before. */
+void synth_init(void);
+
+/* After something else wrote to the synthesizer data register (GPIB command PO, the register menu):
+ * prepares the dividers again and loads the frequency set last. Keeps the attenuator pad in bit 7. */
+void synth_recover(void);
+
+/* Programs the synthesizer for an RF frequency given in 10 Hz units. Takes 1.8 ms. */
 void synth_set_frequency(int32_t freq_10hz);
 
 /* Sets bit 7 of the synthesizer data register, which drives an attenuator pad. */

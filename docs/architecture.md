@@ -335,8 +335,8 @@ emu/build/emu2955 --rom ROM_FILE --script emu/scenarios/realtime/tx_fm.scn
 fw/build/test_fw script - < emu/scenarios/realtime/tx_fm.scn      # "-": no EEPROM image
 ```
 
-The original firmware passes all of them. The new one, which was written without this model, does
-not yet.
+The original firmware passes all of them. The new one does not yet pass `keys.scn` and `tx_tones.scn`,
+and with some seeds its AF counter fails a step of `selftest.scn`.
 
 ### Tests
 
