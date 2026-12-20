@@ -81,11 +81,11 @@ diagrams were checked with a meter on the instrument.
 | 9 | RST 5.5 | GPIB interrupt, 15 k pull-down | Input, U2 2B1, GPIO 24 |
 | 10 | INTR | Grounded by a wire link to pin 20 | NC |
 | 11 | /INTA | Not connected | NC |
-| 12-19 | AD0-AD7 | Data bus and 74LS373 address latch (IC2) | Both ways, U1 1B1-1B8, GPIO 0-7 |
+| 12-19 | AD0-AD7 | Data bus and address latch (IC2) | Both ways, U1 1B1-1B8, GPIO 0-7 |
 | 20 | VSS | Ground | GND |
 | 21-28 | A8-A15 | Address bus | Output, U1 2B1-2B8, GPIO 8-15 |
 | 29 | S0 | Not connected | NC |
-| 30 | ALE | Address latch IC2, ADC control IC24 | Output, U2 1B1, GPIO 16; 10 k pull-down |
+| 30 | ALE | Address latch IC2 | Output, U2 1B1, GPIO 16; 10 k pull-down |
 | 31 | /WR | Write strobe | Output, U2 1B3, GPIO 18; 4.7 k pull-up to 5 V |
 | 32 | /RD | Read strobe | Output, U2 1B2, GPIO 17; 4.7 k pull-up to 5 V |
 | 33 | S1 | Not connected | NC |

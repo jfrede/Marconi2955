@@ -7,7 +7,8 @@ Where we only inferred a meaning, the text says so.
 
 ## Overview
 
-- CPU: Intel 8085A at 5 MHz. All peripherals are memory-mapped.
+- CPU: Intel 8085A with a 5 MHz crystal, which gives a 2.5 MHz clock (0.4 us per T-state). All
+  peripherals are memory-mapped.
 - Screen: 40 columns by 32 rows of characters.
 - Keyboard: 8 by 8 matrix.
 - Knob: the VARIABLE control, which gives steps and a direction.
@@ -36,9 +37,9 @@ Where we only inferred a meaning, the text says so.
 | Register | Direction | Use |
 |---|---|---|
 | `E000` | write | Synthesizer band and divider |
-| `E001` | write | Serial data to the synthesizer. Bits 6-4 strobe, bits 3-0 data. Bit 7 is one attenuator step. |
+| `E001` | write | Digits for the synthesizer, see below. Bit 7 is one attenuator step. |
 | `E016` | write | Routing: low bits follow the RF band; AM, FM (bit 3) or PM (bit 2); transmit bit; AF generator range |
-| `E017` | write | Coarse attenuator (bits 7-5), socket changeover (bit 4, see below), power range (bit 3) |
+| `E017` | write | Coarse attenuator (bits 7-5), socket changeover (bit 4, see below), power range (bit 3), strobe of the audio clock PLL (bit 2) |
 | `E018` | write | Modulation tracking DAC |
 | `E019` | write | IF correction DAC |
 | `E01A` | write | Fine level DAC low bits (bits 7-6), output mode (low nibble) |
@@ -51,6 +52,33 @@ socket feeds the measuring receiver, power meter and RF counter. Clear: the othe
 So the receiver test sets it for the BNC socket and the transmitter test sets it for the N
 socket. (Inferred: both firmwares do this, and the socket LEDs follow.)
 
+### Loading the synthesizer
+
+The synthesizer has two dividers (HEF4751V), one for the coarse and one for the fine digits. Each
+takes its seven digits from a FIFO (40105), which the firmware fills through `E001`:
+
+| Bit | Use |
+|---|---|
+| 7 | One attenuator step. Not part of the synthesizer, so keep it. |
+| 6 | Low: the dividers read their digits |
+| 5 | Low: shifts the digit into the FIFO of the fine divider |
+| 4 | Low: shifts the digit into the FIFO of the coarse divider |
+| 3-0 | Digit |
+
+Reading works with the 5 kHz reference, so the length of the low pulse on bit 6 matters:
+
+- Shorter than one period (200 us), and it can fall between two edges. The dividers then read
+  nothing and the FIFOs fill up.
+- Longer than 1.4 ms, and a second reading starts, which finds too few digits. From then on every
+  frequency is wrong, because the digits are out of step.
+
+After reading, the last digit stays at the output of the FIFO. So there must always be one digit
+more than the dividers take, and it has to be put there once after switching on: hold bit 6 low for
+10 ms to empty the FIFOs, shift eight digits into each instead of seven (1 for the coarse divider,
+10 for the fine one, the digits that end every frequency), and give one reading pulse. Without this,
+or after a pulse that was too long, every frequency is off by a digit. The same sequence puts it
+right again.
+
 ## Audio generator and modulation
 
 | Register | Direction | Use |
@@ -60,6 +88,13 @@ socket. (Inferred: both firmwares do this, and the socket LEDs follow.)
 | `E013` | write | Fixed 1 kHz source level, for modulation |
 | `E014` | write | Fixed 1 kHz source level, for the AF generator output |
 | `E015` | write | Audio filter band and level range |
+
+The clock of the audio generator (6.5536 MHz) comes from a PLL that must be programmed once after
+switching on. It shares `E010`: write a word there, then set bit 2 of `E017` and clear it again. The
+high nibble of a word is the register, the low nibble the data, as in an MC145145. The divider is
+2048 (registers 0 to 3) and the reference divider 3125 (registers 4 to 6), so the words are `00`,
+`10`, `28`, `30`, `45`, `53` and `6C`, and 10 MHz / 3125 x 2048 gives the clock. Write the audio
+frequency again afterwards.
 
 ## Measurement switching
 
@@ -84,6 +119,10 @@ The range and gain patterns are in the tables at the top of `fw/meter.c`.
 An ADC0809 with four inputs. Writing to an address starts a conversion on that input.
 Reading returns the result of the last conversion.
 
+A conversion takes 0.3 ms, and no status bit shows its end. A read before that returns the old
+result, which often belongs to another input. Starting a conversion breaks off the one that is
+running. The input must not be switched to another path during that time either.
+
 | Address | Input |
 |---|---|
 | `E800` | Positive peak |
@@ -97,9 +136,9 @@ Reading:
 
 | Bit | Meaning |
 |---|---|
-| 7 | Screen can be written |
+| 7 | Screen can be written. Follows the line sync of the screen, one line is 64 us. |
 | 4-3 | Prescaler chosen by the hardware for the audio counter |
-| 2 | Analog circuits have settled, measurement is ready |
+| 2 | Analog circuits have settled. Goes to 0 with every access to `E030`-`E03F` and back to 1 65 ms after the last one. It does not say that an ADC conversion is finished. |
 | 0 | RF overload: BNC input tripped or the N socket pad is too hot. One input for both. |
 
 Writing (other functions share this register, so keep a copy; the default is `3D`):
@@ -120,13 +159,42 @@ An AMD Am9513 timer chip: data at `EA00`, command at `EA01`.
 | 3 | Period of the audio signal |
 | 5 | Scope timebase |
 
+Counter 2 is a one-shot: a start command opens the gate after 0.2 to 0.3 ms and closes it when the
+gate time is over. Bit 2 of the status (read `EA01`) is 0 while the gate is open and 1 when it is
+done. Two traps:
+
+- Right after the start the bit still says "done" from the time before.
+- Never start the counter again while it runs. The command resets the logic that chooses its reload
+  register, and the gate can stay open for ever. Disarm it, load it twice and set its output to 1 to
+  get out of this: commands `C2`, `42`, `42`, `EA`.
+
 RF counter registers:
 
 | Register | Use |
 |---|---|
 | `E004` | Read one decimal digit (low nibble) |
-| `E005` | Digit number in the high nibble. Also receiver tuning data. |
+| `E005` | Digit number in the high nibble. Digit `F` clears the counter. Also receiver tuning data. |
 | `E006` | Bit 0 tuning strobe, bit 1 low band, bit 2 fine resolution, bit 3 power range, bit 4 run |
+
+## Timing
+
+On the 8085 at least a few microseconds pass between two accesses without any effort, and many
+waiting times are hidden in slow code. A faster processor has to wait on purpose. The second column
+is what the original firmware leaves, from traces in the emulator, the last what the hardware needs.
+
+| What | Original | Needed |
+|---|---|---|
+| ADC: start a conversion, then read it or switch the path | 1.5 ms or more | 0.3 ms (ADC0809 at 250 kHz) |
+| Analog circuits after a change of path, range or filter | waits for `EE00` bit 2 | 65 ms |
+| RF counter: start, then look at "gate done" | 10 ms or more | 0.3 ms |
+| RF counter: select a digit, then read it | 83 us | not known; 3.4 us worked on one instrument |
+| RF counter: clear pulse | 84 us | not known; 3.4 us worked on one instrument |
+| Am9513: between two writes | | 1 us |
+| Synthesizer: digit before its shift pulse, shift pulse | 13 us, 78 us | pulse of 75 us (service manual) |
+| Synthesizer: reading pulse | 500 us | more than 200 us, less than 1.4 ms |
+| Synthesizer: from one reading pulse to the next | 1.8 ms | 1.7 ms |
+| Receiver oscillator: strobe | 106 us | 30 ns (MC145145) |
+| Key: contact must stay the same | 40 ms | depends on how long the contacts bounce |
 
 ## Screen
 
