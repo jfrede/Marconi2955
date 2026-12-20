@@ -2,7 +2,11 @@
 
 ## Test status
 
-**The new firmware has never run on the real instrument.** There is no hardware target yet.
+Since 20 December 2026 the new firmware runs in a real instrument, on the
+[PikoCPU](../hardware/PikoCPU/SPEC.md) board. Screen, keys and the VARIABLE control work. The first
+tests there showed places where it did not wait long enough for the hardware, which the emulator of
+that time could not show (see "Timing" in the [hardware specification](hardware-spec.md)). The
+measurements are being checked again since.
 
 The checks so far are:
 
@@ -88,4 +92,3 @@ These can change a displayed value in the last digit.
 | Some GPIB commands | See [gpib.md](gpib.md) |
 | RF directional power head | Forward and reflected power, VSWR, PEP. Rare accessory, left out for now. |
 | Psophometric filter accessory | The original selects it automatically. Rare accessory, left out for now. |
-| Hardware target | RP2350 planned, with level shifting between 5 V and 3.3 V |
