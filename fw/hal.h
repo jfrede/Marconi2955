@@ -17,8 +17,10 @@ void hal_poke(uint16_t addr, uint8_t value);
 uint8_t hal_last_written(uint16_t addr, uint8_t *value);
 #endif
 
-/* Waits until the screen memory may be written. */
+/* Waits until the screen memory may be written. Interrupts stay off until hal_screen_done(), because
+ * a character that is written late lands at another place. */
 void hal_screen_wait(void);
+void hal_screen_done(void);
 void hal_delay_ms(uint16_t ms);
 void hal_delay_us(uint16_t us);
 

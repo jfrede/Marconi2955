@@ -126,6 +126,8 @@ void hal_screen_wait(void)
         ;
 }
 
+void hal_screen_done(void) {}
+
 static int log_synth;
 /* Synthesizer writes collected while capture_synth is set. */
 static char synth_writes[2048];

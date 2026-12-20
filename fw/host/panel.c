@@ -125,6 +125,7 @@ static int held_row = -1, held_col = -1; /* the key held down while switching on
 uint8_t hal_read(uint16_t addr) { return ours.cpu.read(&ours, addr); }
 void hal_poke(uint16_t addr, uint8_t value) { ours.cpu.write(&ours, addr, value); }
 void hal_screen_wait(void) {}
+void hal_screen_done(void) {}
 void hal_delay_us(uint16_t us) { ours.cpu.cycles += (uint64_t)us * CPU_HZ / 1000000u; }
 void hal_delay_ms(uint16_t ms) { ours.cpu.cycles += ms * (CPU_HZ / 1000u); }
 uint32_t hal_millis(void) { return (uint32_t)(ours.cpu.cycles / (CPU_HZ / 1000u)); }

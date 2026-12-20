@@ -74,6 +74,7 @@ static void flush(uint32_t budget_us)
         hal_write(REG_SCREEN_ROW, (uint8_t)(cell / SCREEN_COLS));
         hal_write(REG_SCREEN_COL, (uint8_t)(cell % SCREEN_COLS));
         hal_write(REG_SCREEN_CHAR, wanted[cell]);
+        hal_screen_done();
         sent[cell] = wanted[cell];
         if (budget_us && (uint32_t)(hal_micros() - start) >= budget_us)
             return; /* goes on with the next call, which looks at every cell again */

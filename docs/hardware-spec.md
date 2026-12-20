@@ -219,7 +219,8 @@ is what the original firmware leaves, from traces in the emulator, the last what
 | `E026` | Column, 0-39 |
 | `E027` | Row, 0-31 |
 
-Wait for `EE00` bit 7 before writing. The screen memory cannot be read back.
+Wait for `EE00` bit 7 to rise and fall, then write row, column and character at once, with interrupts
+off: a character written later can land at another place. The screen memory cannot be read back.
 
 The scope trace does **not** go through the CPU. It comes from the analog board directly into
 the video signal. The firmware only draws the grid and the labels.
