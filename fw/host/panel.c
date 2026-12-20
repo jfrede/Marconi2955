@@ -60,6 +60,7 @@
 #include "../hal.h"
 #include "../keys.h"
 #include "../regs.h"
+#include "../screen.h"
 #include "../settings.h"
 
 #define DEFAULT_ADDRESS "127.0.0.1"
@@ -215,6 +216,7 @@ static void run_slice(void)
         if (!in_boot_loader) {
             feed_receiver(&ours);
             app_poll();
+            screen_flush_all(); /* the page reads the screen memory */
         }
         ours.cpu.cycles += POLL_CYCLES;
         machine_tick(&ours);

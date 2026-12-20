@@ -37,7 +37,7 @@ void tx_poll(uint8_t update_display);
 void tx_refresh(void);
 
 /* Handles one step of the VARIABLE control. */
-void tx_knob(int8_t direction);
+void tx_knob(int32_t steps); /* the sum of the steps since the last pass, negative for down */
 
 /* Returns 1 if the key was used. */
 uint8_t tx_key(uint8_t code);
@@ -92,7 +92,7 @@ void tx_duplex_set_modulation(uint8_t mod_kind);
 /* A recalled generator level in 0.1 mV; a damaged one gives the start level of 10 mV. */
 void tx_duplex_set_af_level_value(int32_t tenths_mv);
 int32_t tx_duplex_af_level(void);
-uint8_t tx_duplex_knob_af_level(int8_t direction);
+uint8_t tx_duplex_knob_af_level(int32_t steps);
 double tx_measured_hz(void);
 
 #endif

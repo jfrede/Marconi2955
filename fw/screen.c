@@ -18,10 +18,83 @@ static uint8_t to_screen_code(char c)
     }
 }
 
+#define SCREEN_CELLS (SCREEN_COLS * SCREEN_ROWS)
+#define UNKNOWN 0x100u /* what is in the screen memory is not known: it cannot be read back */
+#define FLUSH_STEP_US 500u /* short against the 1 ms between two looks at the counters while TONES decodes */
+
+/*
+ * The screen memory cannot be read back and takes a character every 64 us. Drawing goes to a copy
+ * (wanted), and the flush sends the cells that differ from what was sent last. What is erased and
+ * written again within one pass of the main loop thus never reaches the screen.
+ */
+static uint8_t wanted[SCREEN_CELLS];
+static uint16_t sent[SCREEN_CELLS];
+static uint16_t scan;    /* where the next flush goes on */
+static uint8_t pending;  /* wanted and sent may differ */
+static uint8_t ready;
 static uint8_t output_off;
+
+/* What the screen memory holds is not known: after power-on, or once another writer has used it. */
+static void invalidate(void)
+{
+    for (uint16_t i = 0; i < SCREEN_CELLS; i++)
+        sent[i] = UNKNOWN;
+    scan = 0;
+    pending = 1;
+}
+
+void screen_reset(void)
+{
+    for (uint16_t i = 0; i < SCREEN_CELLS; i++)
+        wanted[i] = ' ';
+    invalidate();
+    ready = 1;
+}
+
+void screen_register_written(uint16_t address)
+{
+    if (address >= REG_SCREEN_CHAR && address <= REG_SCREEN_ROW)
+        invalidate();
+}
+
+static void flush(uint32_t budget_us)
+{
+    uint32_t start;
+
+    if (!pending)
+        return;
+    start = hal_micros();
+    for (uint16_t n = 0; n < SCREEN_CELLS; n++) {
+        uint16_t cell = scan;
+
+        scan = (uint16_t)(scan + 1u == SCREEN_CELLS ? 0u : scan + 1u);
+        if (sent[cell] == wanted[cell])
+            continue;
+        hal_screen_wait();
+        hal_write(REG_SCREEN_ROW, (uint8_t)(cell / SCREEN_COLS));
+        hal_write(REG_SCREEN_COL, (uint8_t)(cell % SCREEN_COLS));
+        hal_write(REG_SCREEN_CHAR, wanted[cell]);
+        sent[cell] = wanted[cell];
+        if (budget_us && (uint32_t)(hal_micros() - start) >= budget_us)
+            return; /* goes on with the next call, which looks at every cell again */
+    }
+    pending = 0;
+}
+
+void screen_flush(void)
+{
+    flush(FLUSH_STEP_US);
+}
+
+void screen_flush_all(void)
+{
+    flush(0);
+}
 
 void screen_set_output(uint8_t on)
 {
+    if (!on && !output_off)
+        screen_flush_all(); /* what is drawn while it is off is lost */
     output_off = !on;
 }
 
@@ -32,19 +105,22 @@ uint8_t screen_output(void)
 
 void screen_put(uint8_t col, uint8_t row, uint8_t code)
 {
-    if (output_off)
+    if (output_off || col >= SCREEN_COLS || row >= SCREEN_ROWS)
         return;
-    hal_screen_wait();
-    hal_write(REG_SCREEN_ROW, row);
-    hal_write(REG_SCREEN_COL, col);
-    hal_write(REG_SCREEN_CHAR, code);
+    if (!ready)
+        screen_reset();
+    uint16_t cell = (uint16_t)(row * SCREEN_COLS + col);
+
+    wanted[cell] = code;
+    if (sent[cell] != code)
+        pending = 1;
 }
 
 void screen_clear(void)
 {
-    for (uint8_t row = 0; row < SCREEN_ROWS; row++)
-        for (uint8_t col = 0; col < SCREEN_COLS; col++)
-            screen_put(col, row, ' ');
+    if (output_off)
+        return;
+    screen_reset(); /* the memory may have been written to from outside, so all of it is sent again */
 }
 
 /* Reverse-field letters follow the alphabet; the digits are scattered in the character set. */

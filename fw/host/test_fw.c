@@ -34,6 +34,7 @@
 #include "../regmenu.h"
 #include "../regs.h"
 #include "../selftest.h"
+#include "../screen.h"
 #include "../sensitivity.h"
 #include "../service.h"
 #include "../settings.h"
@@ -42,6 +43,9 @@
 #include "../tones.h"
 #include "../params.h"
 #include "../tx.h"
+
+/* The tests read the screen memory of the machine: send what the firmware still holds back. */
+#define machine_print_screen(machine, out) (screen_flush_all(), (machine_print_screen)(machine, out))
 
 #define LINE_SIZE 64
 
@@ -191,6 +195,7 @@ static void note_peaks(void)
         if (socket_level(bnc) > socket_peak[bnc])
             socket_peak[bnc] = socket_level(bnc);
 }
+static unsigned screen_char_writes; /* characters sent to the screen memory */
 void hal_poke(uint16_t addr, uint8_t value)
 {
     if (level_trace)
@@ -202,6 +207,8 @@ void hal_poke(uint16_t addr, uint8_t value)
     if (capture_synth && (addr == REG_SYNTH_BAND || addr == REG_SYNTH_DATA) && synth_writes_len + 9 < sizeof synth_writes)
         synth_writes_len += (size_t)snprintf(synth_writes + synth_writes_len, sizeof synth_writes - synth_writes_len,
                                              "%04X=%02X ", addr, value);
+    if (addr == REG_SCREEN_CHAR)
+        screen_char_writes++;
     if (m.rt.on)
         bus_cycle();
     m.cpu.write(&m, addr, value);
@@ -305,7 +312,10 @@ void hal_boot_loader(void)
     boot_loader_notice = !memcmp(&m.screen[2][12], "firmware update", 15);
 }
 
-/* One pass of the main loop in target_rp2350/main.c, at its speed. Knob steps go to app_knob. */
+/* The steps of the VARIABLE control that have come in; the interrupt of the board counts them. */
+static int32_t knob_pending;
+
+/* One pass of the main loop in target_rp2350/main.c, at its speed. */
 static void main_loop_pass(void)
 {
     app_poll();
@@ -313,6 +323,13 @@ static void main_loop_pass(void)
 
     if (code)
         app_key(code);
+    if (knob_pending) {
+        int32_t steps = knob_pending;
+
+        knob_pending = 0;
+        app_knob_steps(steps);
+    }
+    screen_flush();
     pass_time(PASS_T);
     machine_tick(&m);
 }
@@ -336,6 +353,7 @@ static void poll_all(void)
         return;
     }
     app_poll();
+    screen_flush_all();
     if (m.rf_gate_at)
         m.rf_gate_at = m.cpu.cycles; /* the gate ends at the next tick */
     /* Whatever the emulator would have timed since the last poll. */
@@ -3824,8 +3842,11 @@ static int play_script(const char *eeprom, const char *settings)
         unsigned addr;
         bool starts_model = !strncmp(line, "realtime", 8) || line[strspn(line, " \t\r\n")] == 0 || line[0] == '#';
 
-        if (!m.rt.on && !starts_model)
-            script_power_on();
+        if (!m.rt.on) {
+            screen_flush_all();
+            if (!starts_model)
+                script_power_on();
+        }
         if (level_trace && strncmp(line, "run", 3))
             printf("# %s", line);
         script_result result = script_run_line(&m, line, run_script);
@@ -4005,6 +4026,469 @@ static void test_tones_by_length(void)
     end_realtime();
 }
 
+/*
+ * ---- the screen buffer and the VARIABLE control ----------------------------------------------
+ */
+
+/* Every cell of the screen as the instrument holds it, after what the firmware still keeps back is sent. */
+static void screen_snapshot(uint8_t out[SCREEN_ROWS][SCREEN_COLS])
+{
+    screen_flush_all();
+    memcpy(out, m.screen, sizeof m.screen);
+}
+
+static unsigned screen_cells_differing(uint8_t a[SCREEN_ROWS][SCREEN_COLS], uint8_t b[SCREEN_ROWS][SCREEN_COLS])
+{
+    unsigned count = 0;
+
+    for (int row = 0; row < SCREEN_ROWS; row++)
+        for (int col = 0; col < SCREEN_COLS; col++)
+            count += a[row][col] != b[row][col];
+    return count;
+}
+
+/* The screens a knob turns the settings on, as keys reach them. */
+static const struct {
+    const char *name;
+    uint8_t keys[5];
+    uint8_t count;
+} knob_screens[] = {
+    {"RX, GEN FREQ", {KEY_RF_GEN, KEY_FREQ}, 2},
+    {"RX, GEN LEVEL", {KEY_RF_GEN, KEY_LEVEL}, 2},
+    {"RX, MOD FREQ", {KEY_SET_MOD, KEY_FREQ}, 2},
+    {"RX, MOD LEVEL", {KEY_SET_MOD, KEY_LEVEL}, 2},
+    {"TX, AF GEN FREQ", {KEY_TX, KEY_AF_GEN, KEY_FREQ}, 3},
+    {"TX, AF GEN LEVEL", {KEY_TX, KEY_AF_GEN, KEY_LEVEL}, 3},
+    {"DUPLEX, GEN FREQ", {KEY_DUPLEX, KEY_RF_GEN, KEY_FREQ}, 3},
+    {"DUPLEX, GEN LEVEL", {KEY_DUPLEX, KEY_RF_GEN, KEY_LEVEL}, 3},
+    {"DUPLEX, AF GEN LEVEL", {KEY_DUPLEX, KEY_AF_GEN, KEY_LEVEL}, 3},
+};
+
+static void open_knob_screen(size_t index)
+{
+    app_init();
+    poll_all();
+    press(knob_screens[index].keys, knob_screens[index].count);
+    for (int i = 0; i < 300; i++)
+        poll_all(); /* readings settle */
+}
+
+/* A step of the knob sends only the cells that end up different, and a screen at rest sends nothing. */
+static void test_screen_sends_changes_only(void)
+{
+    static uint8_t before[SCREEN_ROWS][SCREEN_COLS], after[SCREEN_ROWS][SCREEN_COLS];
+
+    for (size_t i = 0; i < sizeof knob_screens / sizeof knob_screens[0]; i++) {
+        char what[64];
+        unsigned written, changed;
+
+        open_knob_screen(i);
+        screen_snapshot(before);
+        screen_char_writes = 0;
+        for (int n = 0; n < 1000; n++)
+            poll_all();
+        snprintf(what, sizeof what, "%s: characters sent in 1000 passes at rest", knob_screens[i].name);
+        check_value((int)screen_char_writes, 0, what);
+
+        screen_snapshot(before);
+        screen_char_writes = 0;
+        app_knob(1);
+        poll_all();
+        screen_snapshot(after);
+        written = screen_char_writes;
+        changed = screen_cells_differing(before, after);
+        snprintf(what, sizeof what, "%s: a step changes something", knob_screens[i].name);
+        check_value(changed > 0, 1, what);
+        snprintf(what, sizeof what, "%s: characters sent for one step", knob_screens[i].name);
+        check_value((int)written, (int)changed, what);
+    }
+}
+
+/* What is sent is taken from the copy: a wrong character in the screen memory is put right by a clear. */
+static void test_screen_heals(void)
+{
+    static uint8_t good[SCREEN_ROWS][SCREEN_COLS], now[SCREEN_ROWS][SCREEN_COLS];
+
+    m.eeprom[0x6BB] = 0; /* PO allowed */
+    app_init();
+    machine_gpib_set_remote(&m, true);
+    for (int i = 0; i < 50; i++)
+        poll_all();
+    screen_snapshot(good);
+
+    /* Not through the firmware: the cell holds something else, as after power-on or a noisy bus. */
+    m.screen[5][7] = good[5][7] ^ 0x15u;
+    screen_snapshot(now);
+    check_value(screen_cells_differing(good, now), 1, "a changed cell stays until something draws it again");
+    gpib_send_line("RS");
+    for (int i = 0; i < 5; i++)
+        poll_all();
+    screen_snapshot(now);
+    check_value(screen_cells_differing(good, now), 0, "RS puts a wrong character right");
+
+    app_init(); /* a device clear */
+    for (int i = 0; i < 50; i++)
+        poll_all();
+    screen_snapshot(good);
+    m.screen[20][30] = good[20][30] ^ 0x2Au;
+    app_init();
+    for (int i = 0; i < 50; i++)
+        poll_all();
+    screen_snapshot(now);
+    check_value(screen_cells_differing(good, now), 0, "a device clear puts a wrong character right");
+
+    /* PO to the screen memory: the cell it wrote is drawn again from the copy. */
+    screen_snapshot(good);
+    screen_char_writes = 0;
+    gpib_send_line("PO57381,90"); /* a character, at the position the firmware left */
+    for (int i = 0; i < 5; i++)
+        poll_all();
+    screen_snapshot(now);
+    check_value(screen_char_writes >= SCREEN_ROWS * SCREEN_COLS, 1, "PO to the screen memory: all of it sent again");
+    /* The indicators of the bus come and go with the commands; the rows above them are the test's. */
+    check_value(memcmp(good, now, 12u * SCREEN_COLS), 0, "a cell written with PO is put right");
+    machine_gpib_set_remote(&m, false);
+}
+
+/* A screen is sent in parts of a fraction of a millisecond, so that the measurements go on. */
+static void test_screen_sent_in_parts(void)
+{
+    static uint8_t wanted[SCREEN_ROWS][SCREEN_COLS], got[SCREEN_ROWS][SCREEN_COLS];
+    uint32_t longest = 0;
+    int calls = 0;
+
+    power_on_realtime(1);
+    run_us(300000);
+    screen_flush_all();
+    screen_clear();
+    screen_print(3, 4, "A WHOLE NEW SCREEN");
+    for (uint8_t row = 6; row < SCREEN_ROWS; row++)
+        screen_print(0, row, "1234567890123456789012345678901234567890");
+    screen_char_writes = 0;
+    while (screen_char_writes < SCREEN_ROWS * SCREEN_COLS && calls < 1000) {
+        uint32_t start = hal_micros();
+
+        screen_flush();
+        hal_read(REG_KEY_ROWS); /* the writes have reached the screen */
+        if (hal_micros() - start > longest)
+            longest = hal_micros() - start;
+        calls++;
+    }
+    check_value(longest < 1000u, 1, "one part of a screen takes less than 1 ms");
+    check_value(calls > 20, 1, "a whole screen needs many parts");
+    check_value((int)screen_char_writes, SCREEN_ROWS * SCREEN_COLS, "every character of a new screen is sent once");
+    screen_flush();
+    check_value((int)screen_char_writes, SCREEN_ROWS * SCREEN_COLS, "nothing more after the last part");
+
+    memcpy(wanted, m.screen, sizeof wanted);
+    screen_reset(); /* what the firmware wants is blank again, everything is sent again */
+    screen_flush_all();
+    memcpy(got, m.screen, sizeof got);
+    check_value(screen_cells_differing(wanted, got) > 100, 1, "a reset blanks the screen");
+    end_realtime();
+}
+
+/* At the first wait of the overload warning: the warning is on the screen, the hint under the letters too. */
+static void check_overload_screen(void)
+{
+    int found = 0;
+
+    for (int row = 0; row < SCREEN_ROWS; row++)
+        for (int col = 0; col + 3 <= SCREEN_COLS; col++)
+            found |= !memcmp(&m.screen[row][col], "PAD", 3) || !memcmp(&m.screen[row][col], "BNC", 3);
+    check_value(found, 1, "the overload warning is on the screen before it waits");
+}
+
+/* Before the waits of the overload warning the warning is on the screen whole, though the screen
+ * is sent in parts: the waits stop the main loop. */
+static void test_screen_before_overload_wait(void)
+{
+    power_on_realtime(1);
+    run_us(300000);
+    delay_hook = check_overload_screen;
+    machine_set_overheat(&m, true);
+    run_us(300000);
+    check_value(delay_hook == 0, 1, "the overload warning waits");
+    delay_hook = 0;
+    machine_set_overheat(&m, false);
+    run_us(300000);
+    end_realtime();
+}
+
+/* DS stops the drawing: what was drawn before is sent, what comes after is lost. */
+static void test_screen_output_off(void)
+{
+    app_init();
+    poll_all();
+    screen_put(30, 20, 'Q');
+    screen_set_output(0);
+    check_value(m.screen[20][30], 'Q', "what was drawn before DS is on the screen");
+    screen_put(30, 20, 'R');
+    screen_set_output(1);
+    screen_flush_all();
+    check_value(m.screen[20][30], 'Q', "what is drawn while the output is off is lost");
+    app_init();
+    poll_all();
+}
+
+/* The state after a number of knob steps: the settings, the registers and what is on the screen. */
+typedef struct {
+    instrument_settings settings;
+    uint8_t io[IO_SIZE];
+    uint8_t screen[SCREEN_ROWS][SCREEN_COLS];
+    int level[2];
+} knob_result;
+
+static void take_knob_result(knob_result *out)
+{
+    screen_flush_all();
+    memset(out, 0, sizeof *out);
+    app_get_settings(&out->settings);
+    memcpy(out->io, m.io, sizeof out->io);
+    memcpy(out->screen, m.screen, sizeof out->screen);
+    out->level[0] = socket_level(0);
+    out->level[1] = socket_level(1);
+}
+
+/* The settings and the screen only: the level pads may differ in how they are put in (hysteresis). */
+static int knob_results_differ(const knob_result *a, const knob_result *b, int with_registers)
+{
+    if (memcmp(&a->settings, &b->settings, sizeof a->settings) || memcmp(a->screen, b->screen, sizeof a->screen)
+        || a->level[0] != b->level[0] || a->level[1] != b->level[1])
+        return 1;
+    return with_registers && memcmp(a->io, b->io, sizeof a->io);
+}
+
+/* Several steps in one go end where single steps end: limits, step sizes and DAC steps included. */
+static void test_knob_steps_at_once(void)
+{
+    static const int counts[] = {1, 7, -3, 37, -120, 200, 1500, -1500};
+    static knob_result single, together;
+    uint8_t calibration[0x17];
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration); /* levels read off the registers */
+    for (size_t i = 0; i < sizeof knob_screens / sizeof knob_screens[0]; i++) {
+        for (size_t c = 0; c < sizeof counts / sizeof counts[0]; c++) {
+            char what[96];
+            int steps = counts[c];
+
+            open_knob_screen(i);
+            for (int n = 0; n < (steps < 0 ? -steps : steps); n++)
+                app_knob(steps < 0 ? -1 : 1);
+            poll_all();
+            take_knob_result(&single);
+
+            open_knob_screen(i);
+            app_knob_steps(steps);
+            poll_all();
+            take_knob_result(&together);
+            snprintf(what, sizeof what, "%s: %d steps at once", knob_screens[i].name, steps);
+            check_value(knob_results_differ(&single, &together, strstr(knob_screens[i].name, "LEVEL") == NULL), 0, what);
+        }
+    }
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+    poll_all();
+}
+
+/* The hardware is set once for all the steps of a pass, not once for each. */
+static void test_knob_steps_set_hardware_once(void)
+{
+    static const size_t screens[] = {0, 2, 4, 6}; /* the frequencies: they load the generator dividers */
+    char one[sizeof synth_writes];
+
+    for (size_t k = 0; k < sizeof screens / sizeof screens[0]; k++) {
+        char what[96];
+
+        open_knob_screen(screens[k]);
+        CAPTURE_SYNTH(app_knob(1));
+        snprintf(one, sizeof one, "%s", synth_writes);
+        size_t one_len = synth_writes_len;
+        open_knob_screen(screens[k]);
+        CAPTURE_SYNTH(app_knob_steps(200));
+        snprintf(what, sizeof what, "%s: generator writes for 200 steps at once", knob_screens[screens[k]].name);
+        if (knob_screens[screens[k]].keys[0] == KEY_RF_GEN || knob_screens[screens[k]].keys[0] == KEY_DUPLEX)
+            check_value((int)synth_writes_len, (int)one_len, what);
+        else
+            check_value(synth_writes_len <= one_len, 1, what); /* the modulation frequency is not in the dividers */
+    }
+}
+
+/* The level goes to the end of a turn in one change, with no socket above the higher of both levels. */
+static void test_knob_steps_no_level_peaks(void)
+{
+    static const int counts[] = {1, 50, -50, 400, -400, 3000, -3000};
+    uint8_t calibration[0x17];
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration);
+    worst_peak = level_moves = 0;
+    for (int bnc = 0; bnc < 2; bnc++) {
+        app_init();
+        PRESS(KEY_RF_GEN, KEY_LEVEL);
+        if (bnc)
+            PRESS(KEY_SELECT);
+        for (int round = 0; round < 3; round++)
+            for (size_t c = 0; c < sizeof counts / sizeof counts[0]; c++) {
+                int before[2];
+
+                for (int s = 0; s < 2; s++)
+                    before[s] = socket_peak[s] = socket_level(s);
+                watch_peaks = 1;
+                app_knob_steps(counts[c]);
+                watch_peaks = 0;
+                for (int s = 0; s < 2; s++) {
+                    int after = socket_level(s), over = socket_peak[s] - (after > before[s] ? after : before[s]);
+
+                    level_moves += after != before[s];
+                    if (over > worst_peak)
+                        worst_peak = over;
+                }
+            }
+    }
+    if (worst_peak || level_moves < 10) {
+        printf("FAIL: level peak of %d.%d dB with several knob steps at once, %d level changes\n", worst_peak / 10,
+               worst_peak % 10, level_moves);
+        failures++;
+    }
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+    poll_all();
+}
+
+/* In the menus the steps add up the same way: the field of the register menu, an attenuator in HELP. */
+static void test_knob_steps_in_menus(void)
+{
+    static const int counts[] = {1, 5, -3, 50, -77, 400};
+    static const struct {
+        const char *name;
+        uint8_t keys[8];
+        uint8_t count;
+    } menus[] = {
+        {"register menu", {KEY_HELP, KEY_BAR_CHART, KEY_HELP, KEY_2, KEY_9, KEY_5, KEY_TONES}, 7},
+        {"attenuator in HELP", {KEY_HELP, KEY_BAR_CHART, KEY_DUPLEX}, 3},
+    };
+    static uint8_t single[SCREEN_ROWS][SCREEN_COLS], together[SCREEN_ROWS][SCREEN_COLS];
+    static uint8_t eeprom[sizeof m.eeprom];
+
+    memcpy(eeprom, m.eeprom, sizeof eeprom);
+    for (size_t i = 0; i < sizeof menus / sizeof menus[0]; i++)
+        for (size_t c = 0; c < sizeof counts / sizeof counts[0]; c++) {
+            char what[96];
+            int steps = counts[c];
+
+            memcpy(m.eeprom, eeprom, sizeof eeprom);
+            app_init();
+            poll_all();
+            press(menus[i].keys, menus[i].count);
+            poll_all();
+            for (int n = 0; n < (steps < 0 ? -steps : steps); n++)
+                app_knob(steps < 0 ? -1 : 1);
+            poll_all();
+            screen_snapshot(single);
+
+            memcpy(m.eeprom, eeprom, sizeof eeprom);
+            app_init();
+            poll_all();
+            press(menus[i].keys, menus[i].count);
+            poll_all();
+            app_knob_steps(steps);
+            poll_all();
+            screen_snapshot(together);
+            snprintf(what, sizeof what, "%s: %d steps at once", menus[i].name, steps);
+            check_value(screen_cells_differing(single, together), 0, what);
+            check_value(regmenu_active() || help_active(), 1, what);
+
+        }
+    memcpy(m.eeprom, eeprom, sizeof eeprom);
+    app_init();
+    poll_all();
+}
+
+/* The RV reading adds up all the steps, however they arrive. */
+static void test_knob_steps_counted_for_gpib(void)
+{
+    char line[32];
+
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    PRESS(KEY_RF_GEN, KEY_FREQ);
+    gpib_send_line("RV"); /* resets the count */
+    gpib_read_line(line, sizeof line);
+    app_knob_steps(40);
+    app_knob(-1);
+    app_knob_steps(-9);
+    gpib_send_line("RV");
+    gpib_read_line(line, sizeof line);
+    check_text(line, "30", "RV: 40 and 10 steps back");
+    machine_gpib_set_remote(&m, false);
+}
+
+/* The turn of the knob in the real-time model: one step every 2.5 ms for half a second. */
+typedef struct {
+    machine_state hardware;
+    instrument_settings settings;
+    uint8_t screen[SCREEN_ROWS][SCREEN_COLS];
+    uint64_t turning_us; /* from the first step to the last, as the instrument lived it */
+} turn_result;
+
+static turn_result turn_knob(size_t screen_index, int steps, int spaced)
+{
+    turn_result result;
+
+    power_on_realtime(1);
+    machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+    run_us(1000000);
+    for (uint8_t n = 0; n < knob_screens[screen_index].count; n++) {
+        machine_press_key(&m, (knob_screens[screen_index].keys[n] - 1) / 8, (knob_screens[screen_index].keys[n] - 1) % 8,
+                          KEY_HOLD_CYCLES);
+        run_us(200000);
+    }
+    uint32_t start = hal_micros();
+
+    for (int i = 0; i < steps; i++) {
+        knob_pending++;
+        run_us(spaced ? 200000 : 2500);
+    }
+    result.turning_us = hal_micros() - start;
+    run_us(50000);
+    result.hardware = rt_state();
+    memset(&result.settings, 0, sizeof result.settings);
+    app_get_settings(&result.settings);
+    screen_flush_all();
+    memcpy(result.screen, m.screen, sizeof result.screen);
+    end_realtime();
+    return result;
+}
+
+/* 200 steps in half a second: 50 ms after the last one the display and the hardware stand where
+ * single steps, each waited for, would have put them. */
+static void test_knob_follows_the_turn(void)
+{
+    static const size_t screens[] = {0, 1, 6, 7, 4, 5, 8};
+
+    for (size_t k = 0; k < sizeof screens / sizeof screens[0]; k++) {
+        char what[96];
+        turn_result fast = turn_knob(screens[k], 200, 0);
+        turn_result slow = turn_knob(screens[k], 200, 1);
+
+        snprintf(what, sizeof what, "%s: 200 steps in 0.5 s take less than 0.7 s", knob_screens[screens[k]].name);
+        check_value(fast.turning_us < 700000u, 1, what); /* a queue of steps would take seconds */
+        snprintf(what, sizeof what, "%s: screen 50 ms after 200 steps", knob_screens[screens[k]].name);
+        check_value(memcmp(fast.screen, slow.screen, 6u * SCREEN_COLS), 0, what); /* the settings, not the readings */
+        snprintf(what, sizeof what, "%s: settings 50 ms after 200 steps", knob_screens[screens[k]].name);
+        check_value(memcmp(&fast.settings, &slow.settings, sizeof fast.settings), 0, what);
+        snprintf(what, sizeof what, "%s: generator frequency 50 ms after 200 steps", knob_screens[screens[k]].name);
+        check_near(fast.hardware.generator_hz, slow.hardware.generator_hz, 0.001, what);
+        snprintf(what, sizeof what, "%s: generator level 50 ms after 200 steps", knob_screens[screens[k]].name);
+        check_near(fast.hardware.generator_dbm, slow.hardware.generator_dbm, 0.06, what);
+        snprintf(what, sizeof what, "%s: AF generator 50 ms after 200 steps", knob_screens[screens[k]].name);
+        check_near(fast.hardware.af_generator_hz, slow.hardware.af_generator_hz, 0.001, what);
+    }
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -4097,6 +4581,7 @@ int main(int argc, char **argv)
         for (int r = 11; r <= 19; r += 2)
             printf("%s\n", rows[r]);
         printf("E03D=%02X E03E=%02X\n", m.io[0xE03D - IO_BASE], m.io[0xE03E - IO_BASE]);
+        screen_flush_all();
         for (int row = 13; row < SCREEN_ROWS; row++) {
             printf("%2d|", row);
             for (int col = 0; col < SCREEN_COLS; col++)
@@ -4141,6 +4626,7 @@ int main(int argc, char **argv)
             m.af_notch_volts = notch;
             for (int i = 0; i < 2000; i++)
                 app_poll();
+            screen_flush_all();
             for (int row = 11; row < SCREEN_ROWS; row++) {
                 printf("%2d|", row);
                 for (int col = 0; col < SCREEN_COLS; col++)
@@ -4250,6 +4736,17 @@ int main(int argc, char **argv)
         test_key_polling();
         test_af_counter_time();
         test_tones_by_length();
+        test_screen_sends_changes_only();
+        test_screen_heals();
+        test_screen_sent_in_parts();
+        test_screen_before_overload_wait();
+        test_screen_output_off();
+        test_knob_steps_at_once();
+        test_knob_steps_set_hardware_once();
+        test_knob_steps_no_level_peaks();
+        test_knob_steps_in_menus();
+        test_knob_steps_counted_for_gpib();
+        test_knob_follows_the_turn();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

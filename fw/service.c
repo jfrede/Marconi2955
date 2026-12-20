@@ -180,6 +180,7 @@ static void write_byte(void)
     char text[DATA_DIGITS + 1u];
 
     hal_write(sv.address, (uint8_t)value);
+    screen_register_written(sv.address);
     if (sv.address == REG_SYNTH_DATA)
         synth_recover();
     end_entry();

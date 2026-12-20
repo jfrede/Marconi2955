@@ -4,6 +4,7 @@
 #include "../app.h"
 #include "../hal.h"
 #include "../keys.h"
+#include "../screen.h"
 #include "board.h"
 
 int main(void)
@@ -19,6 +20,7 @@ int main(void)
         if (reboot != BOARD_REBOOT_NONE) {
             if (reboot == BOARD_REBOOT_BOOT_LOADER)
                 app_firmware_update();
+            screen_flush_all();
             board_reboot(reboot);
         }
 
@@ -28,7 +30,11 @@ int main(void)
         if (code)
             app_key(code);
 
-        for (int32_t steps = board_take_knob_steps(); steps != 0; steps += steps > 0 ? -1 : 1)
-            app_knob(steps > 0 ? 1 : -1);
+        /* All the steps since the last pass at once: one setting of the hardware, one drawing. */
+        int32_t steps = board_take_knob_steps();
+        if (steps)
+            app_knob_steps(steps);
+
+        screen_flush(); /* a part of the changes each pass, so that a new screen does not hold up the rest */
     }
 }

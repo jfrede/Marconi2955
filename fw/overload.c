@@ -103,6 +103,7 @@ static void show_warning(void)
     draw_word(12, "RF");
     draw_word(21, "INPUT");
     screen_print((uint8_t)((SCREEN_COLS - text_length(hint)) / 2u), HINT_ROW, hint);
+    screen_flush_all(); /* the waits that follow stop the main loop */
 }
 
 static void sound_tone(uint8_t half_period)

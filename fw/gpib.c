@@ -353,9 +353,11 @@ static void draw_boxes(uint8_t pattern, uint8_t length)
         screen_print(text_col, BX_RETURN_POSITION * ROW_PER_BOX + 1u, "RETURN");
 }
 
-void gpib_note_knob(int8_t direction)
+void gpib_note_knob(int32_t steps)
 {
-    gpib.knob_count = (int16_t)(gpib.knob_count + direction);
+    int32_t count = gpib.knob_count + steps;
+
+    gpib.knob_count = (int16_t)(count > INT16_MAX ? INT16_MAX : (count < INT16_MIN ? INT16_MIN : count));
 }
 
 static void put_number(uint16_t value)
@@ -559,6 +561,7 @@ static void poke_memory(uint8_t max_bytes)
             gpib.settings_received = 1;
         } else {
             hal_write(address, (uint8_t)value);
+            screen_register_written(address);
             if (address == REG_SYNTH_DATA)
                 synth_written = 1;
         }

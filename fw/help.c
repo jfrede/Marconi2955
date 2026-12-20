@@ -592,14 +592,19 @@ static void params_2_key(uint8_t code)
  * and each further step changes it by 1 dB, within 0 (off) to 40 dB (30 dB after AF GEN). As
  * a typed value, it is stored with dB or dBm.
  */
-void help_knob(int8_t direction)
+void help_knob(int32_t steps)
 {
+    int8_t direction = steps < 0 ? -1 : 1;
+    uint32_t count = steps < 0 ? (uint32_t)-steps : (uint32_t)steps;
+
     if (view != VIEW_PARAMS_2 || !atten_entry_row || service_active() || selftest_active())
         return;
     if (!atten_knob_used) {
         atten_knob_value = attenuator_at(atten_entry_row);
         atten_knob_used = 1;
-    } else {
+        count--;
+    }
+    for (; count; count--) {
         atten_knob_value = (int16_t)(atten_knob_value + direction * ATTEN_KNOB_STEP);
         if (atten_knob_value < 0)
             atten_knob_value = 0;
