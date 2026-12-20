@@ -32,7 +32,8 @@
 #define OFFSET_VALUE_COL 32
 #define OFFSET_ROW 3
 #define OFFSET_VALUE_WIDTH 8
-#define BAND_ROW 3     /* the amateur band below the TX frequency, in the row of the entry cursor */
+#define BAND_COL 25    /* the amateur band beside the TX frequency, above OFFSET */
+#define BAND_ROW 2
 #define BAND_WIDTH 4
 #define SIDEBAND_OFFSET 5 /* USB or LSB from VALUE_COL: three spaces after 0 %, one after 100 % */
 #define FILTER_LABEL_COL 21
@@ -868,9 +869,9 @@ static void draw_frequency(void)
 {
     char text[20];
     double band_hz = tx.manual ? tx.tuned_hz : (tx.have_measurement ? carrier_hz() : 0.0);
-    const char *band = band_hz > 0.0 && !rf_selected() ? ham_band_name((uint32_t)(band_hz / 10.0 + 0.5)) : 0;
+    const char *band = band_hz > 0.0 && !rf_entry_active() ? ham_band_name((uint32_t)(band_hz / 10.0 + 0.5)) : 0;
 
-    print_field(VALUE_COL, BAND_ROW, band ? band : "", BAND_WIDTH);
+    print_field(BAND_COL, BAND_ROW, band ? band : "", BAND_WIDTH);
     if (rf_entry_active()) {
         print_field(VALUE_COL, 2, tx.entry, VALUE_WIDTH);
     } else if (tx.manual) {
@@ -1438,7 +1439,6 @@ void tx_poll(uint8_t update_display)
         }
         if (update_display) {
             draw_frequency();
-            draw_cursor(); /* shares its row with the band */
             draw_offset();
         }
     }

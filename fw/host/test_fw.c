@@ -754,7 +754,16 @@ static void test_band_and_s_steps(void)
     PRESS(KEY_FREQ_UP);
     poll_all();
     check_row(2, "18.11800MHz", "TX FREQ up from 14.2 MHz");
-    check_row(3, "17M", "band below the TX frequency");
+    check_row(2, "18.11800MHz   17M", "band beside the TX frequency");
+    check_row_has(3, "17M", 0, "no band below the TX frequency");
+    PRESS(KEY_FREQ, KEY_7);
+    poll_all();
+    check_row_has(2, "17M", 0, "no band while a TX frequency is typed");
+    PRESS(KEY_POINT, KEY_1, KEY_MHZ);
+    poll_all();
+    check_row(2, "40M", "band of the typed TX frequency");
+    PRESS(KEY_FREQ, KEY_1, KEY_8, KEY_POINT, KEY_1, KEY_MHZ);
+    poll_all();
     PRESS(KEY_FREQ_DOWN, KEY_FREQ_DOWN);
     poll_all();
     check_row(2, "10.12500MHz", "TX FREQ down twice");
@@ -3362,7 +3371,7 @@ static void test_tx_freq_group(void)
         rt_key(KEY_TX);
         run_us(4000000);
         check_value(m.screen[2][1], 'T', "TX FREQ: not selected at first");
-        check_value(m.screen[3][11], '2', "TX FREQ: the band is shown");
+        check_value(m.screen[2][25], '2', "TX FREQ: the band is shown");
         rt_key(direct[i]);
         run_us(3000000); /* the count goes on and is shown, the cursor stays */
         check_value(m.screen[2][1], 'T' + 32, "TX FREQ: selected at once");
@@ -3831,25 +3840,28 @@ static void read_screen_lines(FILE *f, char lines[][LINE_SIZE], int count)
     }
 }
 
-/* Our firmware shows the amateur band below the frequency (row 3 from column 11), where the
- * original leaves the row empty. That addition is not counted as a difference. */
-#define BAND_ROW 3
-#define BAND_FROM (3u + 11u) /* "NN|" comes before the columns */
+/* Our firmware shows the amateur band below the generator frequency (row 3 from column 11) or beside
+ * the TX frequency (row 2 from column 25), where the original leaves the place empty. That addition
+ * is not counted as a difference. */
+#define BAND_ROW_RX 3
+#define BAND_ROW_TX 2
+#define BAND_FROM_RX (3u + 11u) /* "NN|" comes before the columns */
+#define BAND_FROM_TX (3u + 25u)
 #define BAND_WIDTH 4u
 
-static void hide_band_name(char *ours, const char *theirs)
+static void hide_band_name(char *ours, const char *theirs, size_t from)
 {
     size_t ours_len = strlen(ours), theirs_len = strlen(theirs);
     bool name = false;
 
-    for (size_t i = BAND_FROM; i < BAND_FROM + BAND_WIDTH && i < ours_len; i++) {
+    for (size_t i = from; i < from + BAND_WIDTH && i < ours_len; i++) {
         if (!strchr("0123456789MC ", ours[i]) || (i < theirs_len && theirs[i] != ' '))
             return;
         name |= ours[i] != ' ';
     }
     if (!name)
         return;
-    for (size_t i = BAND_FROM; i < BAND_FROM + BAND_WIDTH && i < ours_len; i++)
+    for (size_t i = from; i < from + BAND_WIDTH && i < ours_len; i++)
         ours[i] = ' ';
     while (ours_len > 3u && ours[ours_len - 1] == ' ')
         ours[--ours_len] = 0;
@@ -3869,8 +3881,10 @@ static void compare_screen(FILE *reference, int checkpoint)
 
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
         const char *a = ours[rows[i]], *b = theirs[rows[i]];
-        if (rows[i] == BAND_ROW)
-            hide_band_name(ours[rows[i]], b);
+        if (rows[i] == BAND_ROW_RX)
+            hide_band_name(ours[rows[i]], b, BAND_FROM_RX);
+        if (rows[i] == BAND_ROW_TX)
+            hide_band_name(ours[rows[i]], b, BAND_FROM_TX);
         if (strcmp(a, b)) {
             printf("FAIL: checkpoint %d row %d\n  reference: %s\n  firmware:  %s\n", checkpoint, rows[i], b, a);
             failures++;

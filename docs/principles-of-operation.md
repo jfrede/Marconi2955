@@ -467,7 +467,7 @@ In the receiver test, with no frequency step size set, the `FREQ` arrows move th
 the middle of the next amateur band up or down: 160 m to 70 cm, as listed in `fw/ham.c`. The
 band the generator frequency lies in is shown below it. In the transmitter test, with no AF
 frequency step size, the `FREQ` arrows tune the receiver to the middle of the next band, as a
-typed TX frequency would; the band of the TX frequency is shown below it too.
+typed TX frequency would; the band is shown beside the TX frequency.
 
 In the receiver test, with no level step size set, the `LEVEL` arrows move the generator level
 to the next S step: S0 to S9 in steps of one S unit (6 dB), then S9+10 dB to S9+60 dB in steps
