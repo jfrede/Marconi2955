@@ -63,12 +63,27 @@
 #define KEY_FREQ_UP KEY_CODE(5, 6)
 #define KEY_FREQ_DOWN KEY_CODE(2, 6)
 
-/* Returns 0 when no key is held, otherwise row * 8 + column + 1 (1-64). */
+/* How a key press is told from contact bounce, in microseconds. keys_poll counts a key once it has
+ * read the same for KEYS_PRESS_STABLE_US, and ignores every key until none was seen for
+ * KEYS_RELEASE_QUIET_US. A shorter press is lost, a longer bounce counts twice. */
+#define KEYS_PRESS_STABLE_US 5000u
+#define KEYS_RELEASE_QUIET_US 30000u
+#define KEYS_SCAN_INTERVAL_US 500u /* between two scans of the matrix while a key is down */
+
+/* keys_scan returns this when more than one key is held. It is neither a press nor a release. */
+#define KEYS_MULTIPLE 0xFFu
+
+/* Returns 0 when no key is held, KEYS_MULTIPLE for several, otherwise row * 8 + column + 1 (1-64). */
 uint8_t keys_scan(void);
 
-/* For a target that sees the key-pressed signal (RST 6.5): when it goes high, call keys_read,
- * pass a non-zero code to app_key, then call keys_rearm so the next key press is latched. */
-uint8_t keys_read(void);  /* waits until the matrix reads the same many times in a row */
+/* Call it in every pass of the main loop, with the state of the key-pressed signal (RST 6.5). It
+ * never waits. Returns the code of a key that has just been pressed, else 0: pass a non-zero code to
+ * app_key. It clears the key-pressed latch itself when the keys have been let go. */
+uint8_t keys_poll(uint8_t latched);
+
+/* Waits until the matrix reads the same for 40 ms and returns the key, or 0. Only for the keys held at
+ * power-on; it blocks. */
+uint8_t keys_read(void);
 void keys_rearm(void);    /* clears the key-pressed latch */
 
 #endif

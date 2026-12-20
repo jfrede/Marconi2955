@@ -38,6 +38,7 @@
 #include "../service.h"
 #include "../settings.h"
 #include "../synth.h"
+#include "../afcounter.h"
 #include "../tones.h"
 #include "../params.h"
 #include "../tx.h"
@@ -308,13 +309,10 @@ void hal_boot_loader(void)
 static void main_loop_pass(void)
 {
     app_poll();
-    if (m.key_irq) {
-        uint8_t code = keys_read();
+    uint8_t code = keys_poll(m.key_irq);
 
-        if (code)
-            app_key(code);
-        keys_rearm();
-    }
+    if (code)
+        app_key(code);
     pass_time(PASS_T);
     machine_tick(&m);
 }
@@ -3857,6 +3855,156 @@ static int play_script(const char *eeprom, const char *settings)
     return status;
 }
 
+/* ---- keys, AF counter and TONES by time, at the board's speed -------------------------------- */
+
+static uint8_t polled_keys[32];
+static int polled_count;
+
+/* Polls the keys as the main loop does, for a time, and collects what keys_poll reports. A pass takes
+ * pass_us on top of the bus cycles. */
+static void poll_keys_for(uint64_t us, uint64_t pass_us)
+{
+    uint64_t end = m.cpu.cycles + ticks(us);
+
+    while (m.cpu.cycles < end) {
+        uint8_t code = keys_poll(m.key_irq);
+
+        if (code && polled_count < (int)sizeof polled_keys)
+            polled_keys[polled_count++] = code;
+        pass_time(pass_us ? ticks(pass_us) : PASS_T);
+        machine_tick(&m);
+    }
+}
+
+static void expect_keys(const char *what, const uint8_t *codes, int count)
+{
+    if (polled_count != count || memcmp(polled_keys, codes, (size_t)count)) {
+        printf("FAIL: %s: %d keys counted, expected %d (first %u)\n", what, polled_count, count, polled_keys[0]);
+        failures++;
+    }
+    polled_count = 0;
+}
+
+static void test_key_polling(void)
+{
+    static const uint8_t a_a[] = {KEY_FREQ, KEY_FREQ}, a_b[] = {KEY_FREQ, KEY_LEVEL};
+    static const double bounces[] = {0.0, 10.0, 20.0};
+
+    for (uint32_t seed = 1; seed <= 3; seed++)
+        for (int pass = 0; pass < 2; pass++)
+            for (size_t b = 0; b < sizeof bounces / sizeof bounces[0]; b++) {
+                uint64_t pass_us = pass ? 1000u : 0u; /* a quick pass, and a pass that draws */
+                const uint8_t one = KEY_FREQ;
+
+                power_on_realtime(seed);
+                machine_set_key_bounce(&m, bounces[b]);
+                poll_keys_for(20000 + seed * 777, pass_us);
+                polled_count = 0;
+
+                if (bounces[b] == 0.0) { /* a short touch counts */
+                    machine_press_key(&m, 0, 2, ticks(10000));
+                    poll_keys_for(100000, pass_us);
+                    expect_keys("a contact of 10 ms", &one, 1);
+                }
+                machine_press_key(&m, 0, 2, ticks(100000));
+                poll_keys_for(300000, pass_us);
+                expect_keys("a key that bounces when it is pressed and let go", &one, 1);
+
+                machine_press_key(&m, 0, 2, ticks(2000000));
+                poll_keys_for(2300000, pass_us);
+                expect_keys("a key held for 2 s", &one, 1);
+
+                if (bounces[b] <= 10.0) { /* 40 ms between: 30 ms are left after the bounce */
+                    machine_press_key(&m, 0, 2, ticks(40000));
+                    poll_keys_for(80000, pass_us);
+                    machine_press_key(&m, 0, 2, ticks(40000));
+                    poll_keys_for(300000, pass_us);
+                    expect_keys("the same key twice with 40 ms between", a_a, 2);
+                }
+
+                machine_press_key(&m, 0, 2, ticks(100000)); /* a second key before the first is let go */
+                poll_keys_for(40000, pass_us);
+                machine_press_key(&m, 6, 2, ticks(100000));
+                poll_keys_for(400000, pass_us);
+                expect_keys("a second key while the first is held", a_b, 2);
+            }
+    end_realtime();
+}
+
+/* The reading of the AF counter, as the main loop leaves it, after a time. */
+static void test_af_counter_time(void)
+{
+    static const double hz[] = {20.0, 400.0, 1000.0, 15000.0};
+
+    for (size_t i = 0; i < sizeof hz / sizeof hz[0]; i++) {
+        double low = 1e9, high = 0.0;
+        int readings = 0;
+
+        power_on_realtime(3);
+        machine_set_af_input(&m, 0.5, hz[i], 20.0);
+        run_us(1500000);
+        /* Only the counter, polled at the speed of the main loop. */
+        for (uint64_t end = m.cpu.cycles + ticks(2000000); m.cpu.cycles < end;) {
+            if (afcounter_poll()) {
+                double now = afcounter_hz();
+
+                low = now < low ? now : low;
+                high = now > high ? now : high;
+                readings++;
+            }
+            pass_time(PASS_T);
+            machine_tick(&m);
+        }
+        check_near(low, hz[i], hz[i] * 0.01, "AF counter, lowest reading");
+        check_near(high, hz[i], hz[i] * 0.01, "AF counter, highest reading");
+        check_value(readings >= 7 && readings <= 9, 1, "AF counter renews its reading every quarter second");
+
+        machine_set_af_input(&m, 0.0, hz[i], 20.0);
+        run_us(300000);
+        check_value(afcounter_hz() > 0.0, 1, "AF counter 0.3 s after the signal is gone: still the last reading");
+        run_us(700000);
+        check_near(afcounter_hz(), 0.0, 0.0, "AF counter 1 s after the signal is gone");
+    }
+    end_realtime();
+}
+
+/* A sequence of the five CCIR tones with the same length each, without pauses, as the transmitter test sends. */
+static void test_tones_by_length(void)
+{
+    static const double sent[] = {1124.0, 1197.0, 1275.0, 1358.0, 1446.0};
+    static const unsigned lengths_ms[] = {20, 40, 70, 100};
+
+    for (size_t l = 0; l < sizeof lengths_ms / sizeof lengths_ms[0]; l++)
+        for (uint32_t seed = 1; seed <= 10; seed++) {
+            char what[64];
+            char text[32];
+
+            snprintf(what, sizeof what, "TONES of %u ms, seed %u", lengths_ms[l], seed);
+            power_on_realtime(seed);
+            machine_set_rf_input(&m, 145500000u, 1000.0, false);
+            rt_key(KEY_TX);
+            run_us(1000000);
+            rt_key(KEY_TONES);
+            run_us(250000);
+            rt_key(KEY_RX); /* CCIR */
+            run_us(250000);
+            for (size_t i = 0; i < 5; i++) {
+                machine_set_rf_modulation(&m, 3.0, sent[i]);
+                run_us(lengths_ms[l] * 1000u);
+            }
+            machine_set_rf_modulation(&m, 0.0, 1000.0);
+            run_us(2000000);
+            /* A tone of 20 ms has two or three periods to measure, one of them may reach into its neighbour. */
+            for (uint8_t i = 0; i < 5; i++) {
+                tones_received_text(i, text);
+                check_near(strtod(text, NULL) * 1000.0, sent[i], lengths_ms[l] < 40u ? sent[i] * 0.015 : 6.0, what);
+            }
+            tones_received_text(5, text);
+            check_text(text, "", what);
+        }
+    end_realtime();
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -4099,6 +4247,9 @@ int main(int argc, char **argv)
         test_af_generator();
         test_af_output_at_power_on();
         test_level_with_generators();
+        test_key_polling();
+        test_af_counter_time();
+        test_tones_by_length();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

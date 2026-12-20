@@ -24,12 +24,9 @@ int main(void)
 
         app_poll();
 
-        if (board_key_pressed()) {
-            uint8_t code = keys_read();
-            if (code)
-                app_key(code);
-            keys_rearm();
-        }
+        uint8_t code = keys_poll(board_key_pressed());
+        if (code)
+            app_key(code);
 
         for (int32_t steps = board_take_knob_steps(); steps != 0; steps += steps > 0 ? -1 : 1)
             app_knob(steps > 0 ? 1 : -1);

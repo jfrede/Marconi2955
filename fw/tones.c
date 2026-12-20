@@ -61,9 +61,12 @@
 #define DECODE_MIN_HZ 280.0
 #define DECODE_MAX_HZ 3600.0
 #define DECODE_TOLERANCE 0.025
-#define DECODE_MIN_TONE_MS 20u
+#define DECODE_MIN_TONE_MS 10u
 #define DECODE_MIN_PAUSE_MS 25u
 #define DECODE_END_PAUSE_MS 800u
+#define DECODE_MIN_TONE_SAMPLES 2u /* a single period can be a mix of two tones */
+#define DECODE_TRIM_FROM_SAMPLES 3u /* from this many periods on, the lowest and the highest do not count */
+#define DECODE_POLL_US 1000u /* between two looks at the counter: short against the shortest tone */
 #define MATCH_LIMIT_PERCENT 5.0
 #define ERROR_WARN_PERCENT 2.0
 
@@ -126,9 +129,9 @@ static struct {
     decode_state decode;
     received_tone received[RECEIVED_TONES_MAX];
     uint8_t received_count;
-    double candidate_sum;
+    double candidate_sum, candidate_min, candidate_max;
     uint16_t candidate_samples;
-    uint32_t candidate_start, silent_since;
+    uint32_t candidate_start, silent_since, polled_at;
     uint8_t signal_present, candidate_valid;
     uint8_t report_numbers; /* GPIB reads tone numbers and errors rather than frequencies */
 } t;
@@ -357,14 +360,23 @@ static void close_candidate(uint32_t now)
     t.candidate_valid = 0;
     uint32_t ms = now - t.candidate_start;
 
-    if (ms >= DECODE_MIN_TONE_MS && t.candidate_samples)
-        add_received(t.candidate_sum / t.candidate_samples, (uint16_t)ms, 0);
+    if (ms < DECODE_MIN_TONE_MS || t.candidate_samples < DECODE_MIN_TONE_SAMPLES)
+        return;
+    /* The first and the last period of a tone may reach into its neighbour: leave out the extremes. */
+    double sum = t.candidate_sum;
+    uint16_t samples = t.candidate_samples;
+
+    if (samples >= DECODE_TRIM_FROM_SAMPLES) {
+        sum -= t.candidate_min + t.candidate_max;
+        samples -= 2u;
+    }
+    add_received(sum / samples, (uint16_t)ms, 0);
 }
 
 static void start_candidate(double hz, uint32_t now)
 {
     t.candidate_valid = 1;
-    t.candidate_sum = hz;
+    t.candidate_sum = t.candidate_min = t.candidate_max = hz;
     t.candidate_samples = 1;
     t.candidate_start = now;
 }
@@ -451,9 +463,11 @@ static void decoder_poll(void)
 {
     double hz;
     uint32_t now = hal_millis();
+    uint32_t us = hal_micros();
 
-    if (t.decode == DECODE_DONE)
+    if (t.decode == DECODE_DONE || (uint32_t)(us - t.polled_at) < DECODE_POLL_US)
         return;
+    t.polled_at = us;
     if (!afcounter_sample(&hz)) {
         if (t.decode == DECODE_ACTIVE && !t.signal_present && now - t.silent_since >= DECODE_END_PAUSE_MS)
             decode_finish(now);
@@ -487,6 +501,10 @@ static void decoder_poll(void)
         if (difference <= mean * DECODE_TOLERANCE) {
             t.candidate_sum += hz;
             t.candidate_samples++;
+            if (hz < t.candidate_min)
+                t.candidate_min = hz;
+            if (hz > t.candidate_max)
+                t.candidate_max = hz;
         } else {
             close_candidate(now);
             start_candidate(hz, now);

@@ -5,7 +5,7 @@
 #include "regs.h"
 
 #define NO_ROW 0xFFu
-#define STABLE_SCANS 96u        /* identical scans in a row before a key counts, as in the original */
+#define POWER_ON_STABLE_US 40000u /* the same key for this long before a key held at power-on counts, as in the original */
 #define CONTROL_KEY_LATCH 0x20u  /* EE00 bit 5: a low pulse clears the key-pressed latch */
 
 uint8_t keys_scan(void)
@@ -17,6 +17,10 @@ uint8_t keys_scan(void)
     uint8_t rows = hal_read(REG_KEY_ROWS);
     if (rows == NO_ROW)
         return 0;
+
+    /* Two rows low: two keys in one column. */
+    if ((uint8_t)~rows & ((uint8_t)~rows - 1u))
+        return KEYS_MULTIPLE;
 
     uint8_t row = 0;
     while (rows & (1u << row))
@@ -31,20 +35,81 @@ uint8_t keys_scan(void)
         }
     }
     hal_write(REG_KEY_COLS, 0x00);
-    return code;
+    return code ? code : KEYS_MULTIPLE; /* no column releases the row: several keys */
 }
 
 uint8_t keys_read(void)
 {
-    uint8_t code;
-    uint8_t same;
+    uint8_t code = keys_scan();
+    uint32_t since = hal_micros();
 
-    do {
-        code = keys_scan();
-        for (same = 0; same < STABLE_SCANS; same++)
-            if (keys_scan() != code)
-                break;
-    } while (same < STABLE_SCANS);
+    while ((uint32_t)(hal_micros() - since) < POWER_ON_STABLE_US) {
+        uint8_t again = keys_scan();
+
+        if (again != code) {
+            code = again;
+            since = hal_micros();
+        }
+    }
+    return code == KEYS_MULTIPLE ? 0 : code;
+}
+
+/* Clears the latch. A key that went down just before is not missed: scanning it sets the latch again. */
+static void rearm_and_look(void)
+{
+    keys_rearm();
+    keys_scan();
+}
+
+/* Between a key press and 30 ms after it was let go: the key that counted, and when a key was last
+ * seen. */
+static struct {
+    uint8_t held, candidate;
+    uint32_t candidate_since, last_seen, last_scan;
+} poll;
+
+uint8_t keys_poll(uint8_t latched)
+{
+    uint32_t now = hal_micros();
+
+    if (!latched && !poll.held)
+        return 0; /* nothing pressed since the latch was cleared: do not scan */
+    if (poll.last_scan && (uint32_t)(now - poll.last_scan) < KEYS_SCAN_INTERVAL_US)
+        return 0;
+    poll.last_scan = now ? now : 1u;
+
+    uint8_t code = keys_scan();
+
+    if (code != 0 && code != KEYS_MULTIPLE)
+        poll.last_seen = now;
+    if (code == KEYS_MULTIPLE) {
+        poll.last_seen = now;
+        poll.candidate = 0; /* neither a press nor a release */
+        return 0;
+    }
+    if (code == 0) {
+        poll.candidate = 0;
+        if (!poll.held) {
+            rearm_and_look(); /* contact that bounced open: wait for the next one */
+            return 0;
+        }
+        if ((uint32_t)(now - poll.last_seen) >= KEYS_RELEASE_QUIET_US) {
+            poll.held = 0;
+            poll.last_scan = 0;
+            rearm_and_look();
+        }
+        return 0;
+    }
+    if (code == poll.held)
+        return 0; /* held, or bouncing after the press */
+    if (code != poll.candidate) {
+        poll.candidate = code;
+        poll.candidate_since = now;
+    }
+    if ((uint32_t)(now - poll.candidate_since) < KEYS_PRESS_STABLE_US)
+        return 0;
+    poll.held = code;
+    poll.candidate = 0;
     return code;
 }
 

@@ -163,7 +163,7 @@ because the firmware uses the instrument's own memory map.
 | `fw/target8085/` | Only measures code size |
 
 On the RP2350 a PIO state machine (`bus.pio`) makes the 8085's bus cycles. The main loop
-also watches the key-pressed line (RST 6.5) and calls `keys_read`, `app_key` and `keys_rearm`.
+also watches the key-pressed line (RST 6.5) and passes it to `keys_poll`, which returns a key that counts and calls no wait of its own; `main` hands it to `app_key`. `keys_read`, which waits 40 ms, is only for the keys held at power-on.
 An interrupt on RST 7.5 counts knob steps, with SID as the direction, and the main loop passes
 them to `app_knob`. `hal_poke` refuses writes to the calibration data in the EEPROM, also those
 from the calibration data menu and from GPIB (build option `HAL_PROTECT_EEPROM`, on by default).
@@ -267,7 +267,7 @@ comparisons stay as they are.
 | Measuring receiver | Its oscillator follows the words for its PLL (`E005`, taken over by `E006` bit 0). Modulation and power appear only with an IF near 110 kHz and enough signal; otherwise there is noise, and no power. |
 | 20 dB pad, `E006` bit 3 | It takes the signal from the RF counter and the receiver too. Without it, the counter needs about 5 mW at the N socket. |
 | AF counter | Gets what `E03D` bits 7-6 connect. Counter 3 runs through 1, 2, 3 after every edge. Without edges it stands at 2. |
-| Keys | The latch behind RST 6.5, several keys at once, contacts that bounce. |
+| Keys | The latch behind RST 6.5, several keys at once, contacts that bounce. A scan of two keys at once reads as `KEYS_MULTIPLE` and counts as neither a press nor a release. |
 
 With the splitter for one-port duplex (`E017` bit 3 clear) the generator reaches the measuring side.
 That is how the self test measures it, so it needs no signal from outside.
@@ -335,8 +335,8 @@ emu/build/emu2955 --rom ROM_FILE --script emu/scenarios/realtime/tx_fm.scn
 fw/build/test_fw script - < emu/scenarios/realtime/tx_fm.scn      # "-": no EEPROM image
 ```
 
-The original firmware passes all of them. The new one does not yet pass `keys.scn` and `tx_tones.scn`,
-and with some seeds its AF counter fails a step of `selftest.scn`.
+The new firmware passes all of them with ten seeds each (`realtime 1 SEED`). The original has one
+outlier, `tx_tones.scn` with seed 8.
 
 ### Tests
 
