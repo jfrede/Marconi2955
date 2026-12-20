@@ -10,7 +10,10 @@ This document is the specification for the schematic and the layout. The firmwar
 
 Status: board v1.0 is laid out (`Marconi_2955_PikoCPU.kicad_pro`, Gerber files in
 `Marconi_2955_PikoCPU-v1.0.zip`)
-and ordered, but not built or tested yet. Points still to be measured are listed at the end.
+and the first one is built. Tested so far, on USB power and outside the instrument: flashing, the
+USB console, waiting for /RESET IN, and the reboot into BOOTSEL with `picotool load -f` and with
+1200 baud. The level translators and the bus cycles are not tested yet. Points still to be
+measured are listed at the end.
 
 ## Board v1.0 as built
 
@@ -218,8 +221,10 @@ The firmware produces these times (one PIO step is 100 ns):
 They are meant to be longer than those of the 8085A with the instrument's 5 MHz crystal
 (2.5 MHz internal clock, 400 ns per T state). Between two data accesses a real 8085 always
 fetches at least one opcode, which takes 4 T states (1.6 us); the gap keeps slow chips such as
-the Am9513 at their usual pace. The times are to be checked against a logic analyzer recording
-of the original 8085 and can be changed in `fw/target_rp2350/bus.pio`.
+the Am9513 at their usual pace. The original 8085 cannot be probed in the instrument, as
+there is too little room above it. The times are therefore to be checked on this board, with
+`bustest` and a logic analyzer, against the 8085A data sheet. They can be changed in
+`fw/target_rp2350/bus.pio`.
 
 ## Parts
 
@@ -359,9 +364,12 @@ Heights above AB4:
 
 ## Bring-up order
 
-1. Without the instrument: USB alone powers the RP2354B and is enough for flashing. For the bus
-   test, also feed 5 V from a bench supply to the socket's VCC pin. Then load `bustest` and check
-   the bus cycles with a logic analyzer.
+1. Without the instrument: USB alone powers the RP2354B and the translators, which is enough for
+   flashing and for the bus test. Pull /RESET IN (pin 36) high through about 1 k, to 3.3 V on TP1
+   or to 5 V: the board has no pull-up there, and `bustest` waits for this line. Tie the open
+   inputs (pins 1, 5, 7, 8 and 9) to ground through about 1 k each. Then load `bustest` and check
+   the bus cycles with a logic analyzer. The pull-ups on the socket side and the supply through D2
+   only work with 5 V on pin 40, for example from a bench supply.
 2. In the instrument, `bustest` only: read the EEPROM (`d F000 800`) and compare it with the
    backup; read EE00 and the inputs (`s`). No writes.
 3. Screen and keys with `bustest` (`w E026 ..`, `w E027 ..`, `w E025 ..`).
@@ -370,7 +378,7 @@ Heights above AB4:
 
 ## Still to be measured
 
-- The 8085's bus timing on the instrument with a logic analyzer.
+- This board's bus timing with `bustest` and a logic analyzer, outside the instrument.
 - The clearance above AB4 over the area of the board.
 - The position of pin 1 relative to the outline (v1.0: 3.9 mm from the left edge, 2.6 mm from the top edge).
 - Where AB3's solder tails lie over the board's outline.
