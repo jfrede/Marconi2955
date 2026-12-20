@@ -4284,6 +4284,35 @@ static void test_no_signal(void)
     end_realtime();
 }
 
+/* The knob passes the ranges of the AF generator's DAC, 1, 2.5 and 10 mV per step, in both directions. */
+static void test_af_level_knob(void)
+{
+    int32_t before;
+    int steps = 0;
+
+    tx_store_af_attenuator(0);
+    app_init();
+    PRESS(KEY_TX, KEY_AF_GEN, KEY_LEVEL, KEY_0, KEY_KHZ);
+    PRESS(KEY_AF_GEN, KEY_LEVEL);
+    do {
+        before = tx_duplex_af_level();
+        app_knob_steps(1);
+        check_value(tx_duplex_af_level() > before || before == 25500, 1, "AF level, one step up");
+        check_value(tx_duplex_af_level() - before <= (before < 2550 ? 10 : (before < 6375 ? 25 : 125)), 1,
+                    "AF level, size of a step up");
+    } while (tx_duplex_af_level() != before && ++steps < 1000);
+    check_value(tx_duplex_af_level(), 25500, "AF level, the knob reaches 2.55 V");
+    steps = 0;
+    do {
+        before = tx_duplex_af_level();
+        app_knob_steps(-1);
+        check_value(tx_duplex_af_level() < before || before == 0, 1, "AF level, one step down");
+    } while (tx_duplex_af_level() != before && ++steps < 1000);
+    check_value(tx_duplex_af_level(), 0, "AF level, the knob reaches 0");
+    PRESS(KEY_RX);
+    app_init();
+}
+
 /* A field ends at the right edge of the screen, whatever its text. */
 static void test_field_at_the_edge(void)
 {
@@ -5005,6 +5034,7 @@ int main(int argc, char **argv)
         test_no_level_peaks();
         test_sensitivity_search();
         test_af_default();
+        test_af_level_knob();
         test_level_entry_errors();
         test_restore_screen();
         test_device_clear_in_menus();

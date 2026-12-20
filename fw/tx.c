@@ -1621,7 +1621,10 @@ static uint8_t step_af_level_dac(int8_t direction)
         return 0;
     int32_t divisor = af_tenths_per_count[af_dac_range(value)];
 
-    tx.af_level = (value + divisor / 2) / divisor * divisor;
+    value = (value + divisor / 2) / divisor * divisor;
+    if (direction > 0 && value <= tx.af_level)
+        value += divisor; /* from 255.0 mV on, a step is 2.5 mV: 256.0 mV would round back to 255.0 mV */
+    tx.af_level = value;
     return 1;
 }
 
