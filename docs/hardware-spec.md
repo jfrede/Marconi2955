@@ -127,7 +127,9 @@ The rest of `E017` sets the RF level and the sockets, so both uses must keep tho
 
 The range and gain patterns are in the tables at the top of `fw/meter.c`. Bit 1 of `E03E` belongs to
 both: each change of the voltmeter's range that moves it also steps the trigger gain, and the audio
-counter then measures one false period.
+counter then measures one false period. The loudspeaker is behind the gains of bits 7 and 1, 20 dB each,
+and in front of the notch filter. Bits 3-2 of `E03D` are the stage between the two (`11`, `10`, `01`, `00` for
+a factor of 1, 2, 5 and 10 in volts).
 
 ## ADC
 

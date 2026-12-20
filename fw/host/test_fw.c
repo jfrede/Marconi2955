@@ -4182,6 +4182,39 @@ static void test_af_counter_beside_sinad(void)
     end_realtime();
 }
 
+/* The gain in front of the loudspeaker (E03E bits 7 and 1) must not change between the volts and the notch
+ * path, or the tone goes loud and soft several times a second. */
+static void test_even_tone_beside_sinad(void)
+{
+    static const double volts[] = {0.005, 0.02, 0.07, 0.12, 0.14, 0.3, 0.5, 0.6, 0.7, 1.0, 1.7, 5.0, 6.0, 8.0, 10.0};
+    static const double sinad[] = {0.5, 3.0, 6.0, 10.0, 12.0, 14.0, 20.0, 30.0, 40.0};
+
+    power_on_realtime(6);
+    for (size_t v = 0; v < sizeof volts / sizeof volts[0]; v++) {
+        for (size_t d = 0; d < sizeof sinad / sizeof sinad[0]; d++) {
+            char what[80];
+            int steps = 0;
+
+            snprintf(what, sizeof what, "even tone, %g V with %g dB SINAD", volts[v], sinad[d]);
+            machine_set_af_input(&m, volts[v], 1000.0, sinad[d]);
+            run_us(4000000);
+            uint8_t before = m.io[REG_RANGE_E3E - IO_BASE] & 0x82u;
+            for (int i = 0; i < 1000; i++) {
+                run_us(1000);
+                uint8_t now = m.io[REG_RANGE_E3E - IO_BASE] & 0x82u;
+
+                steps += now != before;
+                before = now;
+            }
+            check_value(steps, 0, what);
+            check_near(meter_volts(), volts[v], volts[v] * 0.05 + 0.0005, what);
+            if (volts[v] >= 0.02)
+                check_near(reading_value(READING_RX_SECOND), sinad[d], 0.5, what);
+        }
+    }
+    end_realtime();
+}
+
 /* A field ends at the right edge of the screen, whatever its text. */
 static void test_field_at_the_edge(void)
 {
@@ -4946,6 +4979,7 @@ int main(int argc, char **argv)
         test_af_counter_time();
         test_af_counter_after_pauses();
         test_af_counter_beside_sinad();
+        test_even_tone_beside_sinad();
         test_field_at_the_edge();
         test_tones_by_length();
         test_screen_sends_changes_only();

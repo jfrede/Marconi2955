@@ -61,6 +61,17 @@ static const uint8_t range_switches[RANGE_COUNT + SCOPE_RANGE_OFFSET_ENTRIES] = 
     0x8E, 0x8A, 0x86, 0x0E, 0x0A, 0x06,
 };
 
+/*
+ * Bits 7 and 1 switch amplifiers in front of the filters and the loudspeaker, by 20 dB each. The
+ * ranges thus come in groups of three (the last one of four) with the same gain there. When the volts
+ * and the notch path measure in one group, the tone in the loudspeaker stays even. The notch path can
+ * also take the first range of the next group without another gain in front.
+ */
+#define GROUP_RANGES 3u
+#define GROUP_LAST 2u
+#define GROUP_DOWN_VOLTS 115u /* of 127 in the first range of a group, where the group below is full */
+#define GROUP_DOWN_NOTCH 230u /* of 255 */
+
 /* Scope and trigger path sensitivity; bits 5-4 go to E03D, bits 6, 3 and 1 to E03E. */
 static const uint8_t scope_gain_switches[SCOPE_GAIN_COUNT] = {
     0x7A, 0x6A, 0x5A, 0x3A, 0x2A, 0x1A, 0x38, 0x28, 0x18, 0x30, 0x20, 0x10, 0x00,
@@ -87,6 +98,7 @@ static struct {
     uint32_t gain_stepped_at;   /* in microseconds */
     uint8_t volts_adc, volts_range;
     uint8_t notch_adc, notch_range;
+    uint8_t group;              /* of ranges, for both paths */
     uint8_t conversion_range;   /* range of the conversion now running, without the notch step */
     uint8_t selected_range;     /* range just switched to, without the notch step */
     uint8_t noise_adc, noise_range;
@@ -133,10 +145,59 @@ static uint8_t adjust_range(uint8_t adc, uint8_t range)
     return range < meter.range_bottom ? meter.range_bottom : range;
 }
 
+/* With a scope its scale sets the gain in front, and each path keeps to its own range. */
+static uint8_t grouped(void)
+{
+    return !meter.scope_active && (meter.mode == MEASURE_SINAD || meter.mode == MEASURE_DISTORTION)
+           && !meter.mod_off;
+}
+
+static uint8_t group_of(uint8_t range)
+{
+    return range >= RANGE_TOP ? GROUP_LAST : (uint8_t)(range / GROUP_RANGES);
+}
+
+static uint8_t group_first(void) { return (uint8_t)(meter.group * GROUP_RANGES); }
+
+static uint8_t clamp_range(uint8_t range, uint8_t bottom, uint8_t top)
+{
+    return range < bottom ? bottom : (range > top ? top : range);
+}
+
+static uint8_t group_volts_range(uint8_t range)
+{
+    uint8_t first = group_first();
+
+    return clamp_range(range, first, meter.group == GROUP_LAST ? RANGE_TOP : (uint8_t)(first + GROUP_RANGES - 1u));
+}
+
+static uint8_t group_notch_range(uint8_t range)
+{
+    uint8_t first = group_first();
+
+    return clamp_range(range, first, (uint8_t)(first + GROUP_RANGES));
+}
+
+/* Up when either path is full in its last range, down when both fit well below. */
+static void choose_group(void)
+{
+    uint8_t first = group_first();
+
+    if (meter.group < GROUP_LAST
+        && (adjust_range(meter.volts_adc, meter.volts_range) >= first + GROUP_RANGES
+            || adjust_range(meter.notch_adc, meter.notch_range) > first + GROUP_RANGES))
+        meter.group++;
+    else if (meter.group && meter.volts_range == first && meter.volts_adc < GROUP_DOWN_VOLTS
+             && meter.notch_range == first && meter.notch_adc < GROUP_DOWN_NOTCH)
+        meter.group--;
+}
+
 static void select_path(uint8_t path, uint8_t range)
 {
     uint8_t switches = range_switches[range + meter.switch_offset];
 
+    if (path == PATH_NOTCH && grouped() && range == group_first() + GROUP_RANGES && meter.group < GROUP_LAST)
+        switches = range_switches[group_first()] & (uint8_t)~RANGE_MASK_E3D;
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~RANGE_MASK_E3E) | (switches & RANGE_MASK_E3E));
     meter.e3d = (uint8_t)((meter.e3d & (uint8_t)~(RANGE_MASK_E3D | PATH_MASK))
                           | (switches & RANGE_MASK_E3D) | path);
@@ -233,6 +294,7 @@ static void restart_measurement(void)
     meter.second_value = meter.second_raw = 0.0;
     meter.switching_done = 0;
     meter.conversion_range = meter.selected_range = meter.volts_range;
+    meter.group = group_of(meter.volts_range);
     meter.state = STATE_VOLTS_READ;
 }
 
@@ -420,6 +482,7 @@ void meter_init(void)
     meter.e3b = 0; /* as at power-on: a device clear may come in the middle of a self test */
     meter.volts_adc = meter.notch_adc = 0;
     meter.volts_range = meter.notch_range = meter.conversion_range = 0;
+    meter.group = 0;
     meter.noise_adc = meter.noise_range = 0;
     meter.mode = MEASURE_SINAD;
     meter.mod_off = meter.mod_gated = 0;
@@ -492,6 +555,8 @@ uint8_t meter_poll(void)
             meter.notch_range = adjust_range(meter.notch_adc, meter.notch_range);
             if (meter.notch_range < meter.volts_range)
                 meter.notch_range = meter.volts_range; /* never more sensitive than the volts path */
+            if (grouped())
+                meter.notch_range = group_notch_range(meter.notch_range);
             select_path(PATH_NOTCH, meter.notch_range);
             meter.switching_done = 1;
             break;
@@ -517,7 +582,13 @@ uint8_t meter_poll(void)
         break;
     case STATE_HORIZONTAL_READ:
         if (!meter.switching_done) {
-            meter.volts_range = adjust_range(meter.volts_adc, meter.volts_range);
+            if (grouped()) {
+                choose_group();
+                meter.volts_range = group_volts_range(adjust_range(meter.volts_adc, meter.volts_range));
+            } else {
+                meter.volts_range = adjust_range(meter.volts_adc, meter.volts_range);
+                meter.group = group_of(meter.volts_range);
+            }
             select_path(PATH_VOLTS, meter.volts_range);
             meter.switching_done = 1;
             break;
