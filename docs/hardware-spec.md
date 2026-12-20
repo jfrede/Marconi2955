@@ -187,7 +187,7 @@ RF counter registers:
 |---|---|
 | `E004` | Read one decimal digit (low nibble) |
 | `E005` | Digit number in the high nibble. Digit `F` clears the counter. Also receiver tuning data. |
-| `E006` | Bit 0 tuning strobe, bit 1 low band, bit 2 fine resolution, bit 3 power range, bit 4 run |
+| `E006` | Bit 0 tuning strobe, bit 1 low band, bit 2 fine resolution, bit 3 power range, bit 4 run. While bit 4 is set, the counter does not see `E005`: clear it before the clear pulse and before reading digits. |
 
 ## Timing
 

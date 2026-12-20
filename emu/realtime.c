@@ -1113,7 +1113,7 @@ bool rt_write(machine *m, uint16_t a, uint8_t before)
         chain_write(rt, v, m->cpu.cycles);
         return true;
     case REG_RF_SELECT:
-        if (v >> 4 == SELECT_CLEAR)
+        if (v >> 4 == SELECT_CLEAR && !(reg(m, REG_RF_CONTROL) & COUNTER_BUS_OFF))
             rt->rf_count = 0.0;
         receiver_word(m);
         return true;

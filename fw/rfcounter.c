@@ -89,6 +89,7 @@ void rfcounter_start(void)
     hal_write(REG_TIMER_CONTROL, CMD_LOAD_COUNTER2);
     hal_write(REG_TIMER_CONTROL, CMD_LOAD_COUNTER2);
     hal_write(REG_TIMER_CONTROL, CMD_SET_OUTPUT2);
+    rfcounter_set_control(RF_CONTROL_RUN, 0); /* while this bit is set, the clear pulse does not arrive */
     hal_write(REG_RF_SELECT, SELECT_CLEAR);
     hal_write(REG_RF_SELECT, 0);
     rfcounter_set_control(RF_CONTROL_RUN, RF_CONTROL_RUN);
