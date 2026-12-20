@@ -76,4 +76,7 @@ void meter_set_scope_gain_following(uint8_t following);
 void meter_duplex_measure_transmitter(uint8_t range);
 void meter_duplex_measure_receiver(void);
 
+/* When the trigger gain last changed, in hal_micros(): that makes a false edge for the audio counter. */
+uint32_t meter_gain_stepped_at(void);
+
 #endif

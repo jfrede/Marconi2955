@@ -4159,6 +4159,29 @@ static void test_af_counter_after_pauses(void)
     end_realtime();
 }
 
+/* With a poor SINAD the voltmeter steps the trigger gain on its way to the notch filter and back, and
+ * the counter gets a false edge every time. */
+static void test_af_counter_beside_sinad(void)
+{
+    static const double hz[] = {20.0, 50.0, 300.0, 790.0, 1000.0, 1210.0, 2500.0, 5000.0};
+
+    for (size_t i = 0; i < sizeof hz / sizeof hz[0]; i++) {
+        double low = 1e9, high = 0.0;
+
+        power_on_realtime(4);
+        machine_set_af_input(&m, 0.5, hz[i], 3.0);
+        run_us(2000000);
+        for (int k = 0; k < 40; k++) {
+            run_us(100000);
+            low = afcounter_hz() < low ? afcounter_hz() : low;
+            high = afcounter_hz() > high ? afcounter_hz() : high;
+        }
+        check_near(low, hz[i], hz[i] * 0.005, "AF counter beside a poor SINAD, lowest reading");
+        check_near(high, hz[i], hz[i] * 0.005, "AF counter beside a poor SINAD, highest reading");
+    }
+    end_realtime();
+}
+
 /* A field ends at the right edge of the screen, whatever its text. */
 static void test_field_at_the_edge(void)
 {
@@ -4922,6 +4945,7 @@ int main(int argc, char **argv)
         test_key_polling();
         test_af_counter_time();
         test_af_counter_after_pauses();
+        test_af_counter_beside_sinad();
         test_field_at_the_edge();
         test_tones_by_length();
         test_screen_sends_changes_only();

@@ -83,6 +83,8 @@ static struct {
     meter_state state;
     uint8_t switching_done;
     uint8_t e3e, e3d, e3b;
+    uint8_t e3e_written;
+    uint32_t gain_stepped_at;   /* in microseconds */
     uint8_t volts_adc, volts_range;
     uint8_t notch_adc, notch_range;
     uint8_t conversion_range;   /* range of the conversion now running, without the notch step */
@@ -101,6 +103,19 @@ static struct {
     double volts, second_value, second_raw;
     smoother second_filter;
 } meter;
+
+static void write_e3e(void)
+{
+    if ((meter.e3e ^ meter.e3e_written) & SCOPE_GAIN_E3E_MASK)
+        meter.gain_stepped_at = hal_micros();
+    meter.e3e_written = meter.e3e;
+    hal_write(REG_RANGE_E3E, meter.e3e);
+}
+
+uint32_t meter_gain_stepped_at(void)
+{
+    return meter.gain_stepped_at;
+}
 
 static uint8_t settled(void)
 {
@@ -125,7 +140,7 @@ static void select_path(uint8_t path, uint8_t range)
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~RANGE_MASK_E3E) | (switches & RANGE_MASK_E3E));
     meter.e3d = (uint8_t)((meter.e3d & (uint8_t)~(RANGE_MASK_E3D | PATH_MASK))
                           | (switches & RANGE_MASK_E3D) | path);
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
     hal_write(REG_RANGE_E3D, meter.e3d);
 }
 
@@ -270,7 +285,7 @@ void meter_select_range(uint8_t range)
 
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~RANGE_MASK_E3E) | (switches & RANGE_MASK_E3E));
     meter.e3d = (uint8_t)((meter.e3d & (uint8_t)~RANGE_MASK_E3D) | (switches & RANGE_MASK_E3D));
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
     hal_write(REG_RANGE_E3D, meter.e3d);
 }
 
@@ -283,7 +298,7 @@ void meter_select_path(uint8_t path)
 void meter_set_peak_hold(uint8_t on)
 {
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~SWITCH_E3E_PEAK) | (on ? SWITCH_E3E_PEAK : 0u));
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
 }
 
 void meter_set_scope_gain_following(uint8_t following)
@@ -294,7 +309,7 @@ void meter_set_scope_gain_following(uint8_t following)
 void meter_duplex_measure_transmitter(uint8_t range)
 {
     meter.e3e = (uint8_t)((meter.e3e & DUPLEX_E3E_TX_KEEP) | DUPLEX_E3E_TX_SET);
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
     meter.e3d &= (uint8_t)~PATH_MASK; /* the first peaks too, not the notch path of the receiver half */
     meter_select_range(range);
 }
@@ -302,7 +317,7 @@ void meter_duplex_measure_transmitter(uint8_t range)
 void meter_duplex_measure_receiver(void)
 {
     meter.e3e = (uint8_t)((meter.e3e & DUPLEX_E3E_RX_KEEP) | DUPLEX_E3E_RX_SET);
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
     meter.e3b &= (uint8_t)~DUPLEX_E3B_CLEAR;
     hal_write(REG_AF_FILTER, meter.e3b);
     meter.switching_done = 0;
@@ -323,14 +338,14 @@ void meter_prepare_transmit(uint8_t transmit)
         meter_set_filter(AF_FILTER_BAND_PASS);
         restart_measurement();
     }
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
     hal_write(REG_RANGE_E3D, meter.e3d);
 }
 
 void meter_set_ac_coupled(uint8_t ac)
 {
     meter.e3e = (uint8_t)(ac ? meter.e3e | SWITCH_E3E_AC : meter.e3e & (uint8_t)~SWITCH_E3E_AC);
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
 }
 
 void meter_set_scope_gain(uint8_t index)
@@ -341,7 +356,7 @@ void meter_set_scope_gain(uint8_t index)
     meter.e3d = (uint8_t)((meter.e3d & (uint8_t)~SCOPE_GAIN_E3D_MASK) | (switches & SCOPE_GAIN_E3D_MASK));
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~SCOPE_GAIN_E3E_MASK) | (switches & SCOPE_GAIN_E3E_MASK));
     hal_write(REG_RANGE_E3D, meter.e3d);
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
 }
 
 void meter_set_scope_limits(uint8_t millivolt_scale)
@@ -413,7 +428,7 @@ void meter_init(void)
     meter_clear_scope_limits();
     meter.volts = meter.second_value = meter.second_raw = 0.0;
     meter.second_filter.primed = 0;
-    hal_write(REG_RANGE_E3E, meter.e3e);
+    write_e3e();
     hal_write(REG_RANGE_E3D, meter.e3d);
     meter_set_filter(AF_FILTER_BAND_PASS);
     adc_start(ADC_RMS);

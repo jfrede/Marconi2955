@@ -465,6 +465,8 @@ static void receiver_word(machine *m)
 #define PATH_AF_OFF 0x80u             /* E03D: AF INPUT to scope and counter 3 */
 #define PATH_FILTERED_OFF 0x40u       /* E03D: the signal behind the filters to them */
 
+#define TRIGGER_GAIN 0x4Au            /* E03E: gain in front of counter 3; bit 1 is the voltmeter's range too */
+
 #define PATH_POWER 0x02u              /* E03D: what the voltmeter line carries */
 #define PATH_NOTCH 0x01u
 
@@ -637,6 +639,14 @@ static void period_run(machine *m, uint64_t elapsed)
     }
     c->overflowed |= c->count >= PERIOD_COUNTS;
     c->phase = phase - edges;
+}
+
+/* A step of the trigger amplifier's gain makes an edge of its own. */
+static void period_disturb(period_counter *c)
+{
+    c->hold = c->overflowed ? COUNTER_NO_EDGES : (uint16_t)(c->count + 1.0);
+    c->count = 0.0;
+    c->overflowed = false;
 }
 
 static void period_save(period_counter *c)
@@ -1104,6 +1114,8 @@ bool rt_write(machine *m, uint16_t a, uint8_t before)
         rt->signal_valid = false;
         note_switching(m, a, before ^ v);
     }
+    if (a == REG_METER_RANGE && ((before ^ v) & TRIGGER_GAIN) && counted_audio(m).volts >= AF_TRIGGER_MIN_VOLTS)
+        period_disturb(&rt->period);
     if (a >= REG_ADC && a < REG_ADC + ADC_INPUTS) {
         adc_start(m, (uint8_t)(a - REG_ADC));
         return true;

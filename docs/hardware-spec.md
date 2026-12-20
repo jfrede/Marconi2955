@@ -125,7 +125,9 @@ The rest of `E017` sets the RF level and the sockets, so both uses must keep tho
 | | 2 | AC coupling |
 | | 0 | Peak hold: the peak detectors are switched off and keep their value while the voltmeter measures power |
 
-The range and gain patterns are in the tables at the top of `fw/meter.c`.
+The range and gain patterns are in the tables at the top of `fw/meter.c`. Bit 1 of `E03E` belongs to
+both: each change of the voltmeter's range that moves it also steps the trigger gain, and the audio
+counter then measures one false period.
 
 ## ADC
 
