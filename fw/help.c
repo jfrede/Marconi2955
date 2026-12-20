@@ -123,7 +123,7 @@ static const text_line receiver_lines_3[] = {
     {4, " SENSITIVITY          SINAD S/N, VALUE,"},
     {5, "                      dB"},
     {7, " THE SEARCH STARTS AT S9. TURN THE"},
-    {8, " RECEIVER TO ABOUT 1 V AF. FOR SINAD"},
+    {8, " RECEIVER TO 0.1 - 3 V AF. FOR SINAD"},
     {9, " THE TONE MUST BE 1 kHz. ANY KEY"},
     {10, " STOPS THE SEARCH."},
     {12, " AMATEUR BANDS        FREQ UP/DOWN"},

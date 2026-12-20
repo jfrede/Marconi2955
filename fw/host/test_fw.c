@@ -1358,10 +1358,10 @@ static void test_sensitivity_search(void)
     check_row(22, "CHECKING S9", "checking at S9");
 
     /* The receiver's volume too low, then right: the search starts by itself. */
-    receiver.af_volts = 0.4;
+    receiver.af_volts = 0.08;
     poll_receiver(3000);
     check_row(22, "INCR AF LEVEL", "volume too low");
-    receiver.af_volts = 1.0;
+    receiver.af_volts = 0.4; /* a small receiver at full volume */
     poll_receiver(3000);
     check_row(22, "SEARCHING", "searching once the audio is right");
     search_until_done();
@@ -1432,12 +1432,17 @@ static void test_sensitivity_search(void)
     poll_receiver(3000);
     check_row(22, "FREQ NOT 1kHz", "tone not at 1 kHz");
     receiver.sens_dbm = -60.0;
-    receiver.af_volts = 0.4;
+    receiver.af_volts = 0.08;
     SEARCH(KEY_1, KEY_2);
     poll_receiver(3000);
     check_row(22, "INCR AF LEVEL", "three problems: the volume");
     check_row(24, "FREQ NOT 1kHz", "three problems: the tone");
     check_row(26, "S9 SINAD LOW", "three problems: the SINAD");
+    receiver.sens_dbm = -118.0;
+    receiver.af_volts = 4.0;
+    SEARCH(KEY_1, KEY_2);
+    poll_receiver(3000);
+    check_row(22, "DECR AF LEVEL", "volume too high");
     receiver.sens_dbm = -118.0;
     receiver.af_volts = 1.0;
     PRESS(KEY_SET_MOD, KEY_FREQ, KEY_1, KEY_KHZ);

@@ -171,7 +171,7 @@ charts says what has to be put right before the search can start:
 
 | Message | Condition |
 |---|---|
-| `INCR AF LEVEL`, `DECR AF LEVEL` | AF VOLTS not within 1 V ± 250 mV: the receiver's volume |
+| `INCR AF LEVEL`, `DECR AF LEVEL` | AF VOLTS not within 0.1 V to 3 V: the receiver's volume |
 | `FREQ NOT 1kHz` | SINAD only: the tone not within 1 kHz ± 100 Hz, the notch frequency |
 | `S9 SINAD LOW`, `S9 S/N LOW` | The reading at S9 not above the target |
 | `MOD IS OFF` | No SINAD or S/N without modulation |

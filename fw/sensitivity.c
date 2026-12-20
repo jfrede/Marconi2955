@@ -2,9 +2,10 @@
 
 #include <math.h>
 
-/* The receiver's audio at S9, as a SINAD measurement expects it. */
-#define AF_VOLTS_NOMINAL 1.0
-#define AF_VOLTS_TOLERANCE 0.25
+/* The receiver's audio at S9. The SINAD meter is specified from 100 mV for 40 dB, and small receivers
+ * often give no more than a few hundred millivolts at full volume. */
+#define AF_VOLTS_MIN 0.1
+#define AF_VOLTS_MAX 3.0
 #define AF_HZ_NOMINAL 1000.0
 #define AF_HZ_TOLERANCE 100.0
 
@@ -97,9 +98,9 @@ static uint8_t check_at_s9(double volts, double hz, double ratio)
 {
     uint8_t problems = 0;
 
-    if (volts < AF_VOLTS_NOMINAL - AF_VOLTS_TOLERANCE)
+    if (volts < AF_VOLTS_MIN)
         problems |= SENS_AF_LOW;
-    else if (volts > AF_VOLTS_NOMINAL + AF_VOLTS_TOLERANCE)
+    else if (volts > AF_VOLTS_MAX)
         problems |= SENS_AF_HIGH;
     if (!sens.sn && fabs(hz - AF_HZ_NOMINAL) > AF_HZ_TOLERANCE)
         problems |= SENS_AF_FREQ;
