@@ -556,8 +556,8 @@ static void format_rf_tens(char *out, double hz)
 static const char *format_power(char *out, double mw)
 {
     if (mw < 0.3 && tx.sel == 0) {
-        put_text(put_fixed(out, round_scaled(mw, 1000.0), 0), "$W");
-        return "$W ";
+        put_text(put_fixed(out, round_scaled(mw, 1000.0), 0), "uW");
+        return "uW ";
     }
     if (mw < 3.0) {
         put_text(put_fixed(out, round_scaled(mw, 100.0), 2), "mW");
