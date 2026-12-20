@@ -70,7 +70,7 @@
 #define CPU_HZ MACHINE_CPU_HZ
 #define SLICE_CYCLES 20000u       /* both instruments take turns at this rate */
 #define SLICE_MS ((int)(SLICE_CYCLES / (CPU_HZ / 1000u)))
-#define POLL_CYCLES 2000u         /* assumed duration of one main loop pass of this firmware */
+#define POLL_CYCLES (CPU_HZ / 2500u) /* assumed duration of one main loop pass of this firmware: 0.4 ms */
 #define MAX_LAG_CYCLES (CPU_HZ / 5u)
 #define UNWATCHED_MS 2000u        /* no request for this long: the emulation pauses */
 
@@ -124,9 +124,11 @@ static int held_row = -1, held_col = -1; /* the key held down while switching on
 uint8_t hal_read(uint16_t addr) { return ours.cpu.read(&ours, addr); }
 void hal_poke(uint16_t addr, uint8_t value) { ours.cpu.write(&ours, addr, value); }
 void hal_screen_wait(void) {}
-void hal_delay_us(uint16_t us) { ours.cpu.cycles += us * (CPU_HZ / 1000000u); }
+void hal_delay_us(uint16_t us) { ours.cpu.cycles += (uint64_t)us * CPU_HZ / 1000000u; }
 void hal_delay_ms(uint16_t ms) { ours.cpu.cycles += ms * (CPU_HZ / 1000u); }
 uint32_t hal_millis(void) { return (uint32_t)(ours.cpu.cycles / (CPU_HZ / 1000u)); }
+/* Time passes with every call, so that a loop waiting for it ends. */
+uint32_t hal_micros(void) { return (uint32_t)(++ours.cpu.cycles * 10u / (CPU_HZ / 100000u)); }
 
 /* The page has no serial port. */
 int16_t hal_serial_read(void) { return -1; }

@@ -4,32 +4,71 @@
  * Usage: emu2955 --rom FILE [--eeprom FILE] [--settings FILE] [--trace FILE]
  *                [--script FILE | --cycles N]
  *
- * Script commands, one per line:
- *   run N          run N CPU T-states
+ * Script commands, one per line. "fw/build/test_fw script" plays the same scripts with the open
+ * firmware; it knows all commands except those marked with a star.
+ *
+ * Running and operating:
+ *   run N          run N CPU T-states (0.4 us each)
  *   key ROW COL    press a key (0-7, 0-7) for a default hold time
  *   knob +1|-1     one VARIABLE knob step
- *   screen         print the screen
- *   stat           print CPU state and I/O statistics
- *   settings       print EC00-EC3F in the layout of the GPIB SV command
- *   adc CH VALUE   set ADC input CH (0 peak, 1 trough, 2 RMS, 3 horizontal shift)
- *   vin V [VN]     apply V volts to the voltmeter, VN volts behind the notch filter
- *   status VALUE   set the static bits (6-0) of the EE00 status input
- *   peek ADDR      print one memory byte (hex address)
- *   leds           print the front panel LED latch (E024)
- *   runto ADDR N   run until the program counter reaches ADDR, at most N T-states
- *   watch ADDR     count reads of ADDR per program counter
- *   watchlist      print the counts collected by watch
- *   timer N VALUE  set the hold register value of Am9513 counter N (1-5)
- *   rf HZ|off      apply a signal of HZ hertz to the RF counter, or remove it
- *   rfin HZ MW BNC apply HZ hertz and MW milliwatts to the N (BNC 0) or BNC (1) socket;
- *                  from then on the power meter and RF counter follow the signal model
- *   afin V HZ DB   apply V volts at HZ hertz with DB dB SINAD to AF INPUT
- *   overheat 0|1   the N socket pad reports too hot
- *   ideal          load the EEPROM of an instrument with ideal analog parts
- *   remote 0|1     leave or enter the GPIB remote state
  *   gpib TEXT      send TEXT and LF to the instrument over GPIB
  *   gpibread N     read lines from the instrument until it has no more data;
  *                  N is the T-state limit per line
+ *   remote 0|1     leave or enter the GPIB remote state
+ *   lockout 0|1    local lockout off or on
+ *   spoll          print the status byte of a serial poll
+ *   runto ADDR N * run until the program counter reaches ADDR, at most N T-states
+ *
+ * Output:
+ *   screen         print the screen
+ *   rawscreen A B  print the character codes of rows A to B
+ *   expect ROW TEXT [+-TOLERANCE]
+ *                  report a failure unless the row contains TEXT, in the letters "screen" prints; at
+ *                  the end of the script the program then returns an error. With a tolerance, the
+ *                  last number in TEXT may be off by that much. With "state" instead of a row it
+ *                  looks for TEXT in the lines the "state" command prints. A text that is not there
+ *                  gets 20 ms to appear, as the firmware may be drawing it at this moment
+ *   leds           print the front panel LED latch (E024)
+ *   settings       print EC00-EC3F in the layout of the GPIB SV command
+ *   peek ADDR      print one memory byte (hex address)
+ *   stat *         print CPU state and I/O statistics
+ *   watch ADDR *   count reads of ADDR per program counter
+ *   watchlist *    print the counts collected by watch
+ *
+ * Signals and hardware:
+ *   rfin HZ MW BNC [KHZ [TONE]]
+ *                  apply HZ hertz and MW milliwatts to the N (BNC 0) or BNC (1) socket; from then
+ *                  on the power meter and RF counter follow the signal model. KHZ is the deviation
+ *                  of its FM, TONE the tone in hertz (1000); both need the real-time model
+ *   rf HZ|off      apply a signal of HZ hertz to the RF counter, or remove it
+ *   afin V HZ DB   apply V volts at HZ hertz with DB dB SINAD to AF INPUT
+ *   vin V [VN]     apply V volts to the voltmeter, VN volts behind the notch filter
+ *   adc CH VALUE   set ADC input CH (0 peak, 1 trough, 2 RMS, 3 horizontal shift); with the
+ *                  real-time model only input 3, the others follow the signals
+ *   timer N VALUE  set the hold register value of Am9513 counter N (1-5)
+ *   status VALUE   set the static bits (6-0) of the EE00 status input
+ *   overheat 0|1   the N socket pad reports too hot
+ *   ideal          load the EEPROM of an instrument with ideal analog parts
+ *
+ * Real-time model (docs/architecture.md). "realtime" comes first, before the first "run", so that the
+ * model sees what the firmware writes at power-on:
+ *   realtime 0|1 [SEED]  switch it off or on. SEED varies what is random at power-on, and the noise
+ *   noise KHZ      highest peaks of the discriminator's noise while the receiver has no signal (18)
+ *   receiver V DB  a receiver under test at AF INPUT: V volts at the modulation frequency of the
+ *                  generator with DB dB SINAD, and only the noise while the modulation is off
+ *   counter2 N     put Am9513 counter 2, the gate of the RF counter, into a state: 0 stopped with the
+ *                  gate open, 1 started with the gate still closed, 2 in the overflow that opens the
+ *                  gate, 3 in the one that closes it, 4 running with the gate open, 5 stopped with
+ *                  the gate closed
+ *   bounce MS      key contacts bounce for MS milliseconds when pressed and when released
+ *   state          print what the model makes of the registers: frequency, level and modulation of the
+ *                  RF generator with the digits its dividers really hold, the AF generator, the
+ *                  measuring receiver and its IF, counter 2 with how often it was started and how
+ *                  often of these while it was running, and the ADC with conversions aborted or read
+ *                  too early. The counts are those since the last "state".
+ *
+ * In the self test the generator feeds the measuring side through the switches the firmware sets;
+ * nothing needs to be connected for it.
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -37,6 +76,7 @@
 #include <string.h>
 
 #include "machine.h"
+#include "script.h"
 
 #define KEY_HOLD_CYCLES 200000u
 
@@ -60,20 +100,10 @@ static void print_stat(const machine *m)
     printf("\n");
 }
 
-/* Prints EC00-EC3F in the same layout as the GPIB SV command. */
-static void print_settings(const machine *m)
-{
-    for (unsigned a = 0xEC00; a < 0xEC40; a += 16) {
-        printf("DU%u", a);
-        for (unsigned i = 0; i < 16; i++)
-            printf(",%u", m->io[a + i - IO_BASE]);
-        printf("\n");
-    }
-}
-
 static int run_script(machine *m, const char *path)
 {
     char line[128], cmd[16];
+    int status = 0;
     FILE *f = fopen(path, "r");
     if (!f) {
         perror(path);
@@ -82,39 +112,20 @@ static int run_script(machine *m, const char *path)
     while (fgets(line, sizeof line, f)) {
         unsigned long long n;
         int a, b;
-        if (sscanf(line, "%15s", cmd) != 1 || cmd[0] == '#')
+        script_result result = script_run_line(m, line, machine_run);
+
+        if (result == SCRIPT_FAILED)
+            status = 1;
+        if (result != SCRIPT_UNKNOWN)
             continue;
-        if (!strcmp(cmd, "run") && sscanf(line, "%*s %llu", &n) == 1) {
-            machine_run(m, n);
-        } else if (!strcmp(cmd, "key") && sscanf(line, "%*s %d %d", &a, &b) == 2) {
+        if (sscanf(line, "%15s", cmd) != 1)
+            continue;
+        if (!strcmp(cmd, "key") && sscanf(line, "%*s %d %d", &a, &b) == 2) {
             machine_press_key(m, a, b, KEY_HOLD_CYCLES);
         } else if (!strcmp(cmd, "knob") && sscanf(line, "%*s %d", &a) == 1) {
             machine_knob(m, a);
-        } else if (!strcmp(cmd, "screen")) {
-            machine_print_screen(m, stdout);
-        } else if (!strcmp(cmd, "rawscreen") && sscanf(line, "%*s %d %d", &a, &b) == 2) {
-            /* Prints the character codes of rows a to b, in hexadecimal. */
-            for (int row = a; row <= b && row < SCREEN_ROWS; row++) {
-                printf("%2d|", row);
-                for (int col = 0; col < SCREEN_COLS; col++)
-                    printf("%02X", m->screen[row][col]);
-                printf("\n");
-            }
         } else if (!strcmp(cmd, "stat")) {
             print_stat(m);
-        } else if (!strcmp(cmd, "settings")) {
-            print_settings(m);
-        } else if (!strcmp(cmd, "adc") && sscanf(line, "%*s %d %d", &a, &b) == 2 && a >= 0 && a < 4) {
-            m->adc[a] = (uint8_t)b;
-        } else if (!strcmp(cmd, "vin")) {
-            double volts = 0, notch = 0;
-            if (sscanf(line, "%*s %lf %lf", &volts, &notch) >= 1) {
-                m->af_model = true;
-                m->af_volts = volts;
-                m->af_notch_volts = notch;
-            }
-        } else if (!strcmp(cmd, "status") && sscanf(line, "%*s %i", &a) == 1) {
-            m->status_in = (uint8_t)a;
         } else if (!strcmp(cmd, "watch") && sscanf(line, "%*s %x", (unsigned *)&a) == 1) {
             m->watch_addr = (uint16_t)a;
         } else if (!strcmp(cmd, "watchlist")) {
@@ -126,36 +137,6 @@ static int run_script(machine *m, const char *path)
                 printf("runto %04X: timeout\n", (unsigned)a);
         } else if (!strcmp(cmd, "peek") && sscanf(line, "%*s %x", (unsigned *)&a) == 1) {
             printf("%04X=%02X\n", (unsigned)a, m->cpu.read(m, (uint16_t)a));
-        } else if (!strcmp(cmd, "leds")) {
-            printf("leds=%02X\n", m->leds);
-        } else if (!strcmp(cmd, "timer") && sscanf(line, "%*s %d %d", &a, &b) == 2 && a >= 1 && a <= 5) {
-            m->timer_hold[a] = (uint16_t)b;
-        } else if (!strcmp(cmd, "rfin")) {
-            double mw;
-            if (sscanf(line, "%*s %llu %lf %d", &n, &mw, &a) == 3)
-                machine_set_rf_input(m, n, mw, a != 0);
-        } else if (!strcmp(cmd, "afin")) {
-            double volts, hz, sinad;
-            if (sscanf(line, "%*s %lf %lf %lf", &volts, &hz, &sinad) == 3)
-                machine_set_af_input(m, volts, hz, sinad);
-        } else if (!strcmp(cmd, "overheat") && sscanf(line, "%*s %d", &a) == 1) {
-            machine_set_overheat(m, a != 0);
-        } else if (!strcmp(cmd, "ideal")) {
-            machine_ideal_eeprom(m);
-        } else if (!strcmp(cmd, "rf")) {
-            bool present = sscanf(line, "%*s %llu", &n) == 1;
-            machine_set_rf(m, present ? n : 0, present);
-        } else if (!strcmp(cmd, "remote") && sscanf(line, "%*s %d", &a) == 1) {
-            machine_gpib_set_remote(m, a != 0);
-        } else if (!strcmp(cmd, "lockout") && sscanf(line, "%*s %d", &a) == 1) {
-            machine_gpib_set_lockout(m, a != 0);
-        } else if (!strcmp(cmd, "spoll")) {
-            printf("SPOLL=%02X\n", machine_gpib_serial_poll(m));
-        } else if (!strcmp(cmd, "gpib")) {
-            char *text = strstr(line, "gpib") + 4;
-            text += strspn(text, " \t");
-            text[strcspn(text, "\r\n")] = 0;
-            machine_gpib_send(m, text);
         } else if (!strcmp(cmd, "gpibread") && sscanf(line, "%*s %llu", &n) == 1) {
             int empty = 0;
             while (empty < 2) {
@@ -170,7 +151,7 @@ static int run_script(machine *m, const char *path)
         }
     }
     fclose(f);
-    return 0;
+    return status;
 }
 
 int main(int argc, char **argv)

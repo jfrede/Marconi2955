@@ -25,6 +25,14 @@ void hal_delay_us(uint16_t us);
 /* Milliseconds since start; wraps around. Times the calling tones. */
 uint32_t hal_millis(void);
 
+/*
+ * Microseconds since start; wraps around after 71 minutes, so compare differences. For waits that must
+ * not block: note the time and come back. hal_write may return before its bus cycle has run (on the
+ * RP2350 up to three cycles of 3.6 us may still be on their way), so allow 20 us more than the
+ * hardware needs. hal_read and the hal_delay functions wait for what was written before.
+ */
+uint32_t hal_micros(void);
+
 /* Stops in a boot loader that takes new firmware. Returns on a target that has none. */
 void hal_boot_loader(void);
 

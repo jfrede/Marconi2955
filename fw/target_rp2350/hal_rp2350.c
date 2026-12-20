@@ -100,6 +100,11 @@ uint32_t hal_millis(void)
     return to_ms_since_boot(get_absolute_time());
 }
 
+uint32_t hal_micros(void)
+{
+    return time_us_32();
+}
+
 void hal_debug_output(uint8_t on)
 {
     debug_on = on != 0;

@@ -14,38 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum {
-    REG_ATTEN = 0xE017,        /* coarse attenuator, socket changeover, power range */
-    REG_AF_FILTER = 0xE03B,    /* bits 7-6: power meter range */
-    REG_METER_PATH = 0xE03D,
-    REG_METER_RANGE = 0xE03E,
-    REG_ROWS = 0xE022,
-    REG_COLS = 0xE023,
-    REG_LEDS = 0xE024,
-    REG_CHAR = 0xE025,
-    REG_ADDRLO = 0xE026,
-    REG_ADDRHI = 0xE027,
-    REG_CONTROL = 0xEE00,
-    /* uPD7210: read/write meanings differ per register */
-    REG_GPIB_SWITCH = 0xE040,
-    REG_GPIB_DATA = 0xE048,
-    REG_GPIB_ISR1 = 0xE049,
-    REG_GPIB_ISR2 = 0xE04A,
-    REG_GPIB_ADDR = 0xE04C,
-    REG_GPIB_AUX = 0xE04D,
-    REG_ADC = 0xE800,          /* ADC0809: write starts a conversion, read returns it */
-    REG_TIMER_DATA = 0xEA00,   /* Am9513 data port */
-    REG_TIMER_CONTROL = 0xEA01, /* Am9513 command and status port */
-    REG_RF_DATA = 0xE004,      /* RF counter digit */
-    REG_RF_SELECT = 0xE005,    /* RF counter digit number, in the high nibble */
-    REG_RF_CONTROL = 0xE006    /* AA16 */
-};
+#include "machine_internal.h"
 
-#define TIMER_OUT2 0x04u
 #define TIMER_ARM2 0x22u
 #define TIMER_POINT_GATE 0x12u /* data pointer to the register that holds the RF counter's gate */
-#define RF_CONTROL_FINE 0x04u
-#define RF_GATE_CYCLES 50000u /* assumed, the real gate length depends on the counter setup */
+#define RF_GATE_CYCLES 50000u /* without the real-time model every gate takes this long */
 
 #define GPIB_DI 0x01u
 #define GPIB_DO 0x02u
@@ -60,11 +33,8 @@ enum {
 #define GPIB_STATUS_LISTEN 0x04u
 #define GPIB_BYTE_DELAY 400u
 
-/* EE00 bit 7 toggles and paces screen writes. Its real rate is not known yet. */
+/* EE00 bit 7 is the line sync and paces screen writes: one line takes 64 us. */
 #define SYNC_HALF_PERIOD 80u
-#define KEY_IRQ_CLEAR_BIT 0x20u
-#define STATUS_OVERLOAD 0x01u
-#define STATUS_AF_CLOCK 0x18u
 
 /*
  * RF input model. E017 bit 4 swaps the sockets: set, the generator drives the BNC socket and
@@ -72,10 +42,6 @@ enum {
  * a 20 dB pad. Assumed values: the counter needs 10 uW at the detector (1 mW at the N socket),
  * and the BNC input disconnects itself above 1 W (Service Manual: "about 1 W").
  */
-#define ATTEN_N_MEASURES 0x10u
-#define ATTEN_POWER_RANGE 0x08u
-#define RF_CONTROL_POWER_RANGE 0x08u
-#define N_PAD_FACTOR 100.0
 #define BNC_TRIP_MW 1000.0
 #define COUNTER_MIN_MW 0.01
 #define POWER_VOLTS_FACTOR 6.052
@@ -89,9 +55,7 @@ enum {
  */
 #define TIMER_SAVE 0xA0u           /* Am9513 command: save counters (bit mask in bits 4-0) */
 #define TIMER_SAVE3 0x04u
-#define COUNTER_NO_EDGES 2u        /* the count stays here while no edges arrive */
 #define COUNTER_MAX 65000.0
-#define AF_TRIGGER_MIN_VOLTS 0.0005
 #define NOTCH_HZ 1000.0
 #define NOTCH_Q 5.0
 #define NOTCH_GAIN 10.0
@@ -109,7 +73,7 @@ static uint8_t read_rows(const machine *m)
     return rows;
 }
 
-static bool bnc_tripped(const machine *m)
+bool machine_bnc_tripped(const machine *m)
 {
     return m->rf_model && m->rf_input_bnc && m->rf_input_mw > BNC_TRIP_MW;
 }
@@ -119,7 +83,7 @@ static double detector_mw(const machine *m)
 {
     bool n_measures = (m->io[REG_ATTEN - IO_BASE] & ATTEN_N_MEASURES) != 0;
 
-    if (!m->rf_model || m->rf_input_bnc == n_measures || bnc_tripped(m))
+    if (!m->rf_model || m->rf_input_bnc == n_measures || machine_bnc_tripped(m))
         return 0.0;
     return m->rf_input_bnc ? m->rf_input_mw : m->rf_input_mw / N_PAD_FACTOR;
 }
@@ -138,7 +102,7 @@ static bool rf_counting(const machine *m)
  * P[mW] = 20 * (count * 6.052 * volts per count)^2 for the N socket; this is the inverse,
  * with ideal parts.
  */
-static uint8_t read_power_adc(const machine *m)
+double machine_power_counts(const machine *m, double mw)
 {
     uint8_t coarse = m->io[REG_AF_FILTER - IO_BASE] & 0xC0u;
     double volts_per_count = 0.001 * (coarse == 0x40u ? 2.5 : (coarse == 0x00u ? 5.0 : 1.0));
@@ -149,8 +113,13 @@ static uint8_t read_power_adc(const machine *m)
         volts_per_count *= 2.0;
 
     /* Volts as the firmware counts them: referred to the N socket, in front of its pad. */
-    double volts = sqrt(detector_mw(m) * N_PAD_FACTOR / MW_PER_VOLT_SQUARED);
-    double counts = volts / (POWER_VOLTS_FACTOR * volts_per_count);
+    double volts = sqrt(mw * N_PAD_FACTOR / MW_PER_VOLT_SQUARED);
+    return volts / (POWER_VOLTS_FACTOR * volts_per_count);
+}
+
+static uint8_t read_power_adc(const machine *m)
+{
+    double counts = machine_power_counts(m, detector_mw(m));
     return counts >= 255.0 ? 255 : (uint8_t)(counts + 0.5);
 }
 
@@ -215,24 +184,26 @@ static void af_capture(machine *m)
         m->timer_hold[3] = af_period_count(m);
 }
 
+uint8_t machine_sync_bit(const machine *m)
+{
+    return (m->cpu.cycles / SYNC_HALF_PERIOD) & 1 ? 0x80 : 0;
+}
+
 static uint8_t read_status(const machine *m)
 {
-    uint8_t value = m->status_in & 0x7F;
+    uint8_t value = (uint8_t)((m->status_in & 0x7F) | machine_sync_bit(m));
     if (m->af_counter_model)
         value = (uint8_t)((value & ~STATUS_AF_CLOCK) | (af_edges(m) ? af_clock(m).status : 0));
-    if (m->overheat || bnc_tripped(m))
+    if (m->overheat || machine_bnc_tripped(m))
         value |= STATUS_OVERLOAD;
-    if ((m->cpu.cycles / SYNC_HALF_PERIOD) & 1)
-        value |= 0x80;
     return value;
 }
 
 /*
  * Voltmeter front end: ten ranges selected by E03E bits 7, 1 and E03D bits 3, 2.
- * Each range gives volts per ADC count. E03D bit 0 inserts the notch filter;
- * bit 1 connects the power meter instead, which takes its reading from adc[2].
+ * Each range gives volts per ADC count.
  */
-static uint8_t read_af_adc(const machine *m)
+double machine_volts_per_count(const machine *m)
 {
     static const struct {
         uint8_t switches;
@@ -241,22 +212,30 @@ static uint8_t read_af_adc(const machine *m)
         {0x8E, 0.0005}, {0x8A, 0.001}, {0x86, 0.0025}, {0x8C, 0.005}, {0x88, 0.01},
         {0x84, 0.025}, {0x0C, 0.05}, {0x08, 0.1}, {0x04, 0.25}, {0x00, 0.5},
     };
-    uint8_t e3d = m->io[REG_METER_PATH - IO_BASE], e3e = m->io[REG_METER_RANGE - IO_BASE];
-    uint8_t key = (uint8_t)((e3e & 0x82u) | (e3d & 0x0Cu));
-    double input = (e3d & 1u) ? m->af_notch_volts : m->af_volts;
+    uint8_t key = (uint8_t)((reg(m, REG_METER_RANGE) & 0x82u) | (reg(m, REG_METER_PATH) & 0x0Cu));
 
-    if (e3d & 2u)
+    for (size_t i = 0; i < sizeof ranges / sizeof ranges[0]; i++)
+        if (ranges[i].switches == key)
+            return ranges[i].volts_per_count;
+    return 0.0;
+}
+
+/* E03D bit 0 inserts the notch filter; bit 1 connects the power meter instead, which takes its
+ * reading from adc[2] unless the RF input is modelled. */
+static uint8_t read_af_adc(const machine *m)
+{
+    uint8_t path = reg(m, REG_METER_PATH);
+    double input = (path & 1u) ? m->af_notch_volts : m->af_volts;
+    double volts_per_count = machine_volts_per_count(m);
+
+    if (path & 2u)
         return m->rf_model ? read_power_adc(m) : m->adc[2];
     if (!m->af_model)
         return m->adc[2];
-
-    for (size_t i = 0; i < sizeof ranges / sizeof ranges[0]; i++) {
-        if (ranges[i].switches == key) {
-            double counts = input / ranges[i].volts_per_count;
-            return counts >= 255.0 ? 255 : (uint8_t)counts;
-        }
-    }
-    return 0;
+    if (volts_per_count <= 0.0)
+        return 0;
+    double counts = input / volts_per_count;
+    return counts >= 255.0 ? 255 : (uint8_t)counts;
 }
 
 static uint8_t mem_read(void *ctx, uint16_t a)
@@ -271,13 +250,19 @@ static uint8_t mem_read(void *ctx, uint16_t a)
     if (a >= 0xF000)
         return m->eeprom[a - 0xF000];
     m->io_reads[a - IO_BASE]++;
+    if (m->rt.on) {
+        uint8_t value;
+
+        if (rt_read(m, a, &value))
+            return value;
+    }
     if (a == REG_ROWS)
         return read_rows(m);
     if (a == REG_CONTROL)
         return read_status(m);
     if (a >= REG_GPIB_SWITCH && a < REG_GPIB_DATA)
         return m->gpib_switches;
-    if (a >= REG_ADC && a < REG_ADC + 4)
+    if (a >= REG_ADC && a < REG_ADC + ADC_INPUTS)
         return m->adc_output;
     if (a == REG_TIMER_DATA) {
         uint16_t value = m->timer_hold[m->timer_group];
@@ -339,13 +324,18 @@ static void mem_write(void *ctx, uint16_t a, uint8_t v)
         m->eeprom_writes++;
         return;
     }
+    uint8_t before = m->io[a - IO_BASE];
+    if (m->rt.on)
+        rt_before_write(m, a);
     m->io_writes[a - IO_BASE]++;
     m->io[a - IO_BASE] = v;
-    /* ADC0809: a write starts a conversion; the result stays until the next one. */
-    if (a >= REG_ADC && a < REG_ADC + 4)
-        m->adc_output = a == REG_ADC + 2 ? read_af_adc(m) : m->adc[a - REG_ADC];
     if (m->trace && !(a >= REG_CHAR && a <= REG_ADDRHI))
         fprintf(m->trace, "%llu %04X %04X %02X\n", (unsigned long long)m->cpu.cycles, m->cpu.pc, a, v);
+    if (m->rt.on && rt_write(m, a, before))
+        return;
+    /* ADC0809: a write starts a conversion; the result stays until the next one. */
+    if (a >= REG_ADC && a < REG_ADC + ADC_INPUTS)
+        m->adc_output = a == REG_ADC + 2 ? read_af_adc(m) : m->adc[a - REG_ADC];
     switch (a) {
     case REG_COLS:
         m->columns = v;
@@ -472,6 +462,10 @@ bool machine_load_settings(machine *m, const char *path)
 
 void machine_press_key(machine *m, int row, int col, uint64_t hold)
 {
+    if (m->rt.on) {
+        rt_press_key(m, row, col, hold);
+        return;
+    }
     m->key_row = row;
     m->key_col = col;
     m->key_release = m->cpu.cycles + hold;
@@ -500,33 +494,53 @@ void machine_gpib_send(machine *m, const char *text)
 
 void machine_set_rf(machine *m, uint64_t hz, bool present)
 {
+    rt_before_input(m);
     m->rf_hz = hz;
     m->rf_present = present;
     m->rf_gate_done = present;
+    rt_after_input(m);
 }
 
 void machine_set_rf_input(machine *m, uint64_t hz, double mw, bool bnc)
 {
+    rt_before_input(m);
     m->rf_model = true;
     m->rf_hz = hz;
     m->rf_input_mw = mw;
     m->rf_input_bnc = bnc;
     m->rf_gate_done = false; /* a new gate starts with the new signal */
     m->rf_gate_at = m->cpu.cycles + RF_GATE_CYCLES;
+    rt_after_input(m);
+}
+
+void machine_set_af_volts(machine *m, double volts, double notch_volts)
+{
+    rt_before_input(m);
+    m->af_model = true;
+    m->af_follows_generator = false;
+    m->af_volts = volts;
+    m->af_notch_volts = notch_volts;
+}
+
+/* What the notch leaves of the tone, plus the noise and distortion that set the SINAD. */
+double machine_notch_volts(double tone_volts, double hz, double rest_volts)
+{
+    double x = hz / NOTCH_HZ, a = 1.0 - x * x, b = x / NOTCH_Q;
+    double tone = tone_volts * fabs(a) / sqrt(a * a + b * b);
+
+    return NOTCH_GAIN * sqrt(tone * tone + rest_volts * rest_volts);
 }
 
 void machine_set_af_input(machine *m, double volts, double hz, double sinad_db)
 {
-    /* What the notch leaves of the tone, plus the noise and distortion that set the SINAD. */
-    double x = hz / NOTCH_HZ, a = 1.0 - x * x, b = x / NOTCH_Q;
-    double tone = volts * fabs(a) / sqrt(a * a + b * b);
-    double rest = volts / pow(10.0, sinad_db / 20.0);
-
+    rt_before_input(m);
     m->af_model = true;
     m->af_counter_model = true;
+    m->af_follows_generator = false;
     m->af_volts = volts;
-    m->af_notch_volts = NOTCH_GAIN * sqrt(tone * tone + rest * rest);
+    m->af_notch_volts = machine_notch_volts(volts, hz, volts / pow(10.0, sinad_db / 20.0));
     m->af_hz = hz;
+    rt_after_input(m);
 }
 
 /* The simulated receiver. Noise and distortion are powers relative to the tone. */
@@ -632,6 +646,8 @@ static void gpib_tick(machine *m)
 void machine_tick(machine *m)
 {
     gpib_tick(m);
+    if (m->rt.on)
+        rt_run(m);
 }
 
 void machine_run(machine *m, uint64_t cycles)
@@ -640,6 +656,8 @@ void machine_run(machine *m, uint64_t cycles)
     while (m->cpu.cycles < end && !m->cpu.bad_opcode) {
         if (m->key_row >= 0 && m->cpu.cycles >= m->key_release)
             m->key_row = m->key_col = -1;
+        if (m->rt.on)
+            rt_run_keys(m);
         m->cpu.line65 = m->key_irq;
         gpib_tick(m);
         cpu_step(&m->cpu);

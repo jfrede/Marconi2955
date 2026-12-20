@@ -3,12 +3,21 @@
  * Usage: test_fw [SCENARIO.scn REFERENCE.screen]
  * With a scenario, replays its key presses and knob steps and compares the
  * settings rows of the screen at every checkpoint with the stored reference.
+ *
+ * test_fw script EEPROM|- [SETTINGS] < SCRIPT plays an emulator script, see emu/main.c for the
+ * commands. "-" starts with an empty EEPROM. TRACE=FILE in the environment records the I/O writes
+ * as emu2955 --trace does, LEVEL_TRACE=1 prints what the level setting writes.
+ *
+ * Time: the tests and scripts from before the real-time model let no time pass in a bus access or a
+ * wait, and 0.4 ms in each pass of the main loop. With the real-time model on, time passes as on the
+ * RP2350 board, see "time" below; run_us then runs the main loop for a number of microseconds.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../../emu/machine.h"
+#include "../../emu/script.h"
 #include "../app.h"
 #include "../format.h"
 #include "../gpib.h"
@@ -36,7 +45,80 @@
 static machine m;
 static int failures;
 
-uint8_t hal_read(uint16_t addr) { return m.cpu.read(&m, addr); }
+/*
+ * ---- time ------------------------------------------------------------------------------
+ *
+ * With the real-time model on, m.cpu.cycles is the time on the bus, and cpu_time is how far the
+ * processor is. A write returns at once while the bus still works on it, until WRITE_QUEUE of them
+ * wait; a read or a delay waits for the bus.
+ */
+#define BUS_CYCLE_T 9u     /* 3.6 us */
+#define WRITE_QUEUE 3u
+#define PASS_T 5u          /* what one pass of the main loop takes besides its bus cycles */
+#define CLOCK_READ_T 1u    /* reading a clock; a loop that waits for a time ends */
+#define STATUS_SCREEN_SYNC 0x80u
+
+static uint64_t cpu_time;
+
+static uint64_t ticks(uint64_t us) { return us * MACHINE_CPU_HZ / 1000000u; }
+
+static void wait_for_bus(void)
+{
+    cpu_time = m.cpu.cycles;
+}
+
+static void pass_time(uint64_t t)
+{
+    cpu_time += t;
+    if (m.cpu.cycles < cpu_time)
+        m.cpu.cycles = cpu_time;
+}
+
+static void bus_cycle(void)
+{
+    m.cpu.cycles += BUS_CYCLE_T;
+    if (cpu_time + WRITE_QUEUE * BUS_CYCLE_T < m.cpu.cycles)
+        cpu_time = m.cpu.cycles - WRITE_QUEUE * BUS_CYCLE_T;
+}
+
+/* The processor's clock in T-states. */
+static uint64_t clock_now(void)
+{
+    if (!m.rt.on)
+        return m.cpu.cycles;
+    pass_time(CLOCK_READ_T);
+    return cpu_time;
+}
+
+uint32_t hal_millis(void) { return (uint32_t)(clock_now() / (MACHINE_CPU_HZ / 1000u)); }
+
+uint32_t hal_micros(void)
+{
+    if (!m.rt.on)
+        m.cpu.cycles += CLOCK_READ_T;
+    return (uint32_t)(clock_now() * 10u / (MACHINE_CPU_HZ / 100000u));
+}
+
+uint8_t hal_read(uint16_t addr)
+{
+    if (m.rt.on) {
+        bus_cycle();
+        wait_for_bus();
+    }
+    return m.cpu.read(&m, addr);
+}
+
+/* As in hal_screen.c. */
+void hal_screen_wait(void)
+{
+    if (!m.rt.on)
+        return;
+    while (!(hal_read(REG_STATUS) & STATUS_SCREEN_SYNC))
+        ;
+    while (hal_read(REG_STATUS) & STATUS_SCREEN_SYNC)
+        ;
+}
+
 static int log_synth;
 /* Synthesizer writes collected while capture_synth is set. */
 static char synth_writes[2048];
@@ -116,17 +198,27 @@ void hal_poke(uint16_t addr, uint8_t value)
     if (capture_synth && (addr == REG_SYNTH_BAND || addr == REG_SYNTH_DATA) && synth_writes_len + 9 < sizeof synth_writes)
         synth_writes_len += (size_t)snprintf(synth_writes + synth_writes_len, sizeof synth_writes - synth_writes_len,
                                              "%04X=%02X ", addr, value);
+    if (m.rt.on)
+        bus_cycle();
     m.cpu.write(&m, addr, value);
     if (watch_peaks)
         note_peaks();
 }
-void hal_screen_wait(void) {}
 static void (*delay_hook)(void); /* runs once, at the next hal_delay_ms */
+
+static void delay(uint32_t us)
+{
+    if (!m.rt.on)
+        return;
+    wait_for_bus();
+    pass_time(ticks(us));
+}
 
 void hal_delay_ms(uint16_t ms)
 {
     char text[16];
 
+    delay(ms * 1000u);
     if (delay_hook) {
         void (*hook)(void) = delay_hook;
 
@@ -144,13 +236,13 @@ void hal_delay_us(uint16_t us)
 {
     char text[16];
 
+    delay(us);
     if (level_trace)
         printf("wait %u us\n", us);
     snprintf(text, sizeof text, "%uus", us);
     if (capture_level)
         add_level_step(text);
 }
-uint32_t hal_millis(void) { return (uint32_t)(m.cpu.cycles / 5000u); }
 
 /* The serial port: what the host sends waits in serial_in, what the instrument sends collects in
  * serial_out. */
@@ -170,7 +262,7 @@ static uint8_t debug_output_on;
 int16_t hal_serial_read(void)
 {
     if (serial.stream && serial.streamed < serial.stream_limit) {
-        m.cpu.cycles += 500;
+        m.cpu.cycles += MACHINE_CPU_HZ / 10000u;
         return (uint8_t)serial.stream[serial.streamed++ % strlen(serial.stream)];
     }
     return serial.in_pos < serial.in_len ? (uint8_t)serial.in[serial.in_pos++] : -1;
@@ -209,14 +301,44 @@ void hal_boot_loader(void)
     boot_loader_notice = !memcmp(&m.screen[2][12], "firmware update", 15);
 }
 
-/* The RF counter gate runs on the CPU clock, which the host build does not advance. */
+/* One pass of the main loop in target_rp2350/main.c, at its speed. Knob steps go to app_knob. */
+static void main_loop_pass(void)
+{
+    app_poll();
+    if (m.key_irq) {
+        uint8_t code = keys_read();
+
+        if (code)
+            app_key(code);
+        keys_rearm();
+    }
+    pass_time(PASS_T);
+    machine_tick(&m);
+}
+
+/* These run the main loop for a time. They need the real-time model. */
+static void run_cycles(uint64_t cycles)
+{
+    uint64_t end = m.cpu.cycles + cycles;
+
+    while (m.cpu.cycles < end)
+        main_loop_pass();
+}
+
+static void run_us(uint64_t us) { run_cycles(ticks(us)); }
+
+/* Without the real-time model the RF counter's gate, which runs on the CPU clock, ends with the pass. */
 static void poll_all(void)
 {
+    if (m.rt.on) {
+        main_loop_pass();
+        return;
+    }
     app_poll();
     if (m.rf_gate_at)
         m.rf_gate_at = m.cpu.cycles; /* the gate ends at the next tick */
     /* Whatever the emulator would have timed since the last poll. */
-    m.cpu.cycles += 2000;
+    m.cpu.cycles += MACHINE_CPU_HZ / 2500u;
     machine_tick(&m);
 }
 
@@ -2190,6 +2312,729 @@ static void test_power_on_boot_loader(void)
     poll_all();
 }
 
+/*
+ * ---- the real-time model ------------------------------------------------------------------
+ *
+ * These tests check emu/realtime.c itself. They write and read the registers of a machine without
+ * firmware, so that the time between two accesses is the one the test chooses.
+ */
+#define BENCH_SEEDS 20u        /* how many random states at power-on are tried */
+#define ADC_FIRST 0xE800u      /* write to one of four addresses: start; read: result */
+#define ADC_PEAK 0u
+#define ADC_RMS_INPUT 2u
+#define ADC_SCOPE_SHIFT 3u     /* the input that follows nothing but the script */
+
+static machine bench;
+
+static void bench_power_on(uint32_t seed)
+{
+    machine_init(&bench);
+    machine_set_realtime(&bench, true, seed);
+}
+
+static void bench_wait(double us) { bench.cpu.cycles += (uint64_t)(us * (MACHINE_CPU_HZ / 1e6) + 0.5); }
+static void bench_write(uint16_t addr, uint8_t value) { bench.cpu.write(&bench, addr, value); }
+static uint8_t bench_read(uint16_t addr) { return bench.cpu.read(&bench, addr); }
+
+static machine_state bench_state(void)
+{
+    machine_state state;
+
+    machine_get_state(&bench, &state);
+    return state;
+}
+
+static void check_near(double got, double expected, double tolerance, const char *what)
+{
+    if (got < expected - tolerance || got > expected + tolerance) {
+        printf("FAIL: %s: %g, expected %g +- %g\n", what, got, expected, tolerance);
+        failures++;
+    }
+}
+
+static void bench_adc_start(uint8_t input) { bench_write((uint16_t)(ADC_FIRST + input), 0); }
+
+static uint8_t bench_convert(uint8_t input)
+{
+    bench_adc_start(input);
+    bench_wait(300);
+    return bench_read(ADC_FIRST);
+}
+
+static void test_model_adc(void)
+{
+    bench_power_on(1);
+    bench.adc[ADC_SCOPE_SHIFT] = 100;
+    check_value(bench_convert(ADC_SCOPE_SHIFT), 100, "model: a conversion");
+    bench.adc[ADC_SCOPE_SHIFT] = 200;
+    bench_adc_start(ADC_SCOPE_SHIFT);
+    bench.adc[ADC_SCOPE_SHIFT] = 50;
+    bench_wait(280);
+    check_value(bench_read(ADC_FIRST), 100, "model: read before the end, the ADC gives the value before");
+    bench_wait(20);
+    check_value(bench_read(ADC_FIRST), 200, "model: the ADC converts what it had at the start");
+    /* Started again and again before the end, it never gets to a new value. */
+    for (int i = 0; i < 50; i++) {
+        bench_adc_start(ADC_SCOPE_SHIFT);
+        bench_wait(100);
+    }
+    check_value(bench_read(ADC_FIRST), 200, "model: an aborted conversion leaves the value before");
+    bench_wait(200);
+    check_value(bench_read(ADC_FIRST), 50, "model: the last of the starts");
+
+    realtime_counts counts = bench_state().counts;
+    check_value(counts.conversions, 52, "model: conversions counted");
+    check_value(counts.aborted, 49, "model: aborted conversions counted");
+    check_value(counts.read_unfinished, 2, "model: early reads counted");
+    bench_adc_start(ADC_RMS_INPUT);
+    bench_write(REG_RANGE_E3D, 0x02);
+    check_value(bench_state().counts.switched, 1, "model: switched while converting");
+}
+
+static int bench_settled(void) { return (bench_read(REG_STATUS) & 0x04) != 0; }
+
+static void test_model_settling(void)
+{
+    bench_power_on(1);
+    bench_write(REG_AF_FILTER, 0);
+    bench_wait(64900);
+    check_value(bench_settled(), 0, "model: settled before 65 ms");
+    bench_read(REG_AF_FILTER); /* a read starts the time again as well */
+    bench_wait(64900);
+    check_value(bench_settled(), 0, "model: settled 65 ms after the first of two accesses");
+    bench_wait(200);
+    check_value(bench_settled(), 1, "model: settled after 65 ms");
+
+    /* The voltmeter itself: 1 V at AF INPUT, in the range with 5 mV per ADC step. */
+    bench_write(REG_RANGE_E3E, 0xA0);
+    bench_write(REG_RANGE_E3D, 0x4C);
+    machine_set_af_input(&bench, 1.0, 1000.0, 40.0);
+    bench_wait(1000);
+    check_near(bench_convert(ADC_RMS_INPUT), 80, 10, "model: voltmeter 1 ms after the signal");
+    bench_wait(64000);
+    check_value(bench_convert(ADC_RMS_INPUT), 200, "model: voltmeter after 65 ms");
+    machine_set_af_input(&bench, 0.0, 0.0, 40.0);
+    bench_wait(20000);
+    check_near(bench_convert(ADC_RMS_INPUT), 37, 5, "model: voltmeter 20 ms after the end of the signal");
+    bench_wait(45000);
+    check_value(bench_convert(ADC_RMS_INPUT), 0, "model: voltmeter 65 ms after the end of the signal");
+    machine_set_af_input(&bench, 1.0, 1000.0, 40.0);
+    bench_write(REG_RANGE_E3E, 0xB0);
+    bench_wait(65000);
+    check_value(bench_convert(ADC_RMS_INPUT), 0, "model: voltmeter connected to nothing");
+}
+
+static void bench_timer_register(uint8_t pointer, uint16_t value)
+{
+    bench_write(REG_TIMER_CONTROL, pointer);
+    bench_write(REG_TIMER_DATA, (uint8_t)value);
+    bench_write(REG_TIMER_DATA, (uint8_t)(value >> 8));
+}
+
+#define BENCH_GATE_US 100000.0
+
+/* Counter 2 of the Am9513 for a gate of 1000 x 100 us, the RF counter without prescaler and pad, and
+ * 20 mW of 10 MHz at the N socket. */
+static void bench_rf_counter(uint32_t seed)
+{
+    bench_power_on(seed);
+    bench_write(REG_TIMER_CONTROL, 0xFF);  /* reset */
+    bench_timer_register(0x17, 0x8AC0);    /* master mode: 10 kHz at FOUT */
+    bench_timer_register(0x02, 0x0242);    /* counter 2: mode G */
+    bench_timer_register(0x0A, 2);         /* LOAD */
+    bench_timer_register(0x12, 1000);      /* HOLD */
+    bench_write(REG_TIMER_CONTROL, 0xEA);  /* output high, the gate is closed */
+    bench_write(REG_TIMER_CONTROL, 0x42);  /* load */
+    bench_write(REG_STATUS, 0x01);         /* clock on */
+    bench_write(REG_RF_CONTROL, 0x0C);
+    bench_write(REG_ATTEN, 0x18);
+    machine_set_rf_input(&bench, 10000000, 20.0, false);
+}
+
+static void bench_start_gate(void)
+{
+    bench_write(REG_RF_SELECT, 0xF0); /* clears the RF counter */
+    bench_write(REG_RF_SELECT, 0x00);
+    bench_write(REG_TIMER_CONTROL, 0x22);
+}
+
+static int bench_gate_done(void) { return (bench_read(REG_TIMER_CONTROL) & 0x04) != 0; }
+
+static long bench_rf_count(void)
+{
+    long count = 0, weight = 1;
+
+    for (uint8_t digit = 0; digit < RF_DIGITS; digit++, weight *= 10) {
+        bench_write(REG_RF_SELECT, (uint8_t)(digit << 4));
+        count += (bench_read(REG_RF_DATA) & 0x0F) * weight;
+    }
+    return count;
+}
+
+static void test_model_rf_counter(void)
+{
+    bench_rf_counter(1);
+    bench_start_gate();
+    check_value(bench_gate_done(), 1, "model: right after the start the status still says done");
+    bench_wait(400);
+    check_value(bench_gate_done(), 0, "model: the gate opens");
+    bench_wait(BENCH_GATE_US - 1000);
+    check_value(bench_gate_done(), 0, "model: the gate stays open");
+    bench_wait(1000);
+    check_value(bench_gate_done(), 1, "model: the gate closes");
+    check_value(bench_rf_count(), 1000000, "model: 10 MHz for 0.1 s");
+    check_value(bench_state().gate_running, 0, "model: counter 2 stops by itself");
+    check_value(bench_state().counts.gate_restarts, 0, "model: starts while it was running");
+
+    bench_write(REG_RF_CONTROL, 0x08);
+    bench_start_gate();
+    bench_wait(BENCH_GATE_US + 500);
+    check_value(bench_rf_count(), 250000, "model: the prescaler divides by 4");
+
+    /* Behind the 20 dB pad there is too little to count. */
+    bench_write(REG_RF_CONTROL, 0x0C);
+    bench_start_gate();
+    bench_wait(BENCH_GATE_US / 2);
+    bench_write(REG_RF_CONTROL, 0x04);
+    bench_wait(BENCH_GATE_US / 2 + 500);
+    check_near(bench_rf_count(), 500000, 5000, "model: the pad goes in during the gate");
+    bench_start_gate();
+    bench_wait(BENCH_GATE_US + 500);
+    check_value(bench_rf_count(), 0, "model: the pad is in");
+}
+
+/* Started again as long as the status still says "done", counter 2 gets a start during the overflow
+ * that opens the gate. Then the gate opens twice, and in the end it stays open. */
+static void test_model_gate_restart(void)
+{
+    for (uint32_t seed = 1; seed <= BENCH_SEEDS; seed++) {
+        bench_rf_counter(seed);
+        bench_wait(seed * 7);
+        bench_start_gate();
+        while (bench_gate_done()) {
+            bench_wait(20);
+            bench_start_gate();
+        }
+        bench_wait(BENCH_GATE_US * 1.5);
+        check_value(bench_state().gate_open, 0, "model: between the two gates");
+        bench_wait(BENCH_GATE_US * 100);
+        check_value(bench_state().gate_open, 1, "model: the gate after a start in the overflow");
+        check_value(bench_state().gate_running, 0, "model: counter 2 after a start in the overflow");
+        check_value(bench_gate_done(), 0, "model: the status never says done again");
+    }
+
+    /* Every state a script can ask for, after a second without another start. */
+    static const struct {
+        gate_state state;
+        int open, open_later, running_later;
+    } states[] = {
+        {GATE_STOPPED_OPEN, 1, 1, 0}, {GATE_DELAY, 0, 0, 0}, {GATE_FIRST_TC, 0, 0, 0},
+        {GATE_SECOND_TC, 1, 0, 0}, {GATE_OPEN, 1, 0, 0}, {GATE_STOPPED_CLOSED, 0, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof states / sizeof states[0]; i++) {
+        bench_rf_counter(1);
+        machine_set_gate(&bench, states[i].state);
+        check_value(bench_state().gate_open, states[i].open, "model: gate in a state from the script");
+        bench_wait(1000000);
+        check_value(bench_state().gate_open, states[i].open_later, "model: gate a second later");
+        check_value(bench_state().gate_running, states[i].running_later, "model: counter 2 a second later");
+    }
+}
+
+/* A start that does not trust the state of the counter: it stops it, loads it, sets the output high and
+ * clears the count, all with the clock off. */
+static void bench_whole_start(int loads)
+{
+    bench_write(REG_STATUS, 0x00);
+    bench_write(REG_TIMER_CONTROL, 0xC2);
+    while (loads--)
+        bench_write(REG_TIMER_CONTROL, 0x42);
+    bench_write(REG_TIMER_CONTROL, 0xEA);
+    bench_write(REG_RF_SELECT, 0xF0);
+    bench_write(REG_RF_SELECT, 0x00);
+    bench_write(REG_TIMER_CONTROL, 0x22);
+    bench_write(REG_STATUS, 0x01);
+}
+
+/* With two loads this start works from every state. After a normal measurement the counter stands at 1,
+ * where a load only takes it into its overflow. With one load the gate therefore opens a second time
+ * and stays open. */
+static void test_model_gate_whole_start(void)
+{
+    for (gate_state state = GATE_STOPPED_OPEN; state <= GATE_STOPPED_CLOSED; state++) {
+        bench_rf_counter(1);
+        machine_set_gate(&bench, state);
+        bench_wait(5000);
+        bench_whole_start(2);
+        bench_wait(BENCH_GATE_US - 1000);
+        check_value(bench_gate_done(), 0, "model: the gate after a whole start");
+        bench_wait(1500);
+        check_value(bench_rf_count(), 1000000, "model: the count after a whole start");
+        bench_wait(BENCH_GATE_US * 3);
+        check_value(bench_gate_done(), 1, "model: a whole start ends with the gate closed");
+    }
+    bench_rf_counter(1);
+    bench_start_gate();
+    bench_wait(BENCH_GATE_US + 500);
+    bench_whole_start(1);
+    bench_wait(BENCH_GATE_US * 4);
+    check_value(bench_gate_done(), 0, "model: a whole start with one load");
+}
+
+/*
+ * The dividers of the RF synthesizer. A write to E001 with bit 4 low shifts a digit into the FIFO of
+ * the coarse divider, with bit 5 low into the fine one, and bit 6 low enables the read cycle.
+ */
+#define SHIFT_COARSE 0x10u
+#define SHIFT_FINE 0x20u
+#define LONG_PULSE_US 78.0
+#define BUS_PULSE_US 3.6       /* as fast as the board writes */
+#define ENABLE_US 500.0
+
+static void bench_shift(uint8_t digit, uint8_t line, double pulse_us)
+{
+    bench_write(REG_SYNTH_DATA, (uint8_t)(0xF0u | digit));
+    bench_wait(pulse_us < 13.0 ? pulse_us : 13.0);
+    bench_write(REG_SYNTH_DATA, (uint8_t)((0xF0u & ~line) | digit));
+    bench_wait(pulse_us);
+}
+
+static void bench_enable(double us)
+{
+    bench_write(REG_SYNTH_DATA, 0xB0);
+    bench_wait(us);
+    bench_write(REG_SYNTH_DATA, 0xF0);
+}
+
+/* Empties the FIFOs and leaves one digit in each, as the original does when switched on. */
+static void bench_prepare_dividers(void)
+{
+    bench_enable(10000);
+    bench_wait(10000);
+    for (int i = 0; i < 8; i++)
+        bench_shift(0x1, SHIFT_COARSE, LONG_PULSE_US);
+    for (int i = 0; i < 8; i++)
+        bench_shift(0xA, SHIFT_FINE, LONG_PULSE_US);
+    bench_enable(ENABLE_US);
+    bench_wait(300);
+}
+
+/* Shifts the digits of a frequency of the oscillator into the FIFOs. */
+static void bench_shift_frequency(long hz, double pulse_us)
+{
+    const uint8_t coarse[7] = {0, (uint8_t)(hz / 10000 % 10), (uint8_t)(hz / 100000 % 10),
+                               (uint8_t)(hz / 1000000 % 10), (uint8_t)(hz / 10000000 % 10),
+                               (uint8_t)(hz / 100000000), 1};
+    const uint8_t fine[7] = {(uint8_t)(hz / 100 % 10), (uint8_t)(hz / 1000 % 10), 0xB, 0, 0, 0, 0xA};
+
+    for (int i = 0; i < 7; i++) {
+        bench_shift(coarse[i], SHIFT_COARSE, pulse_us);
+        bench_shift(fine[i], SHIFT_FINE, pulse_us);
+    }
+}
+
+/* Loads a frequency, waits until the read cycle is over, and says whether it arrived. */
+static int bench_load_dividers(long hz, double pulse_us, double enable_us)
+{
+    bench_shift_frequency(hz, pulse_us);
+    bench_enable(enable_us);
+    bench_wait(3000);
+
+    machine_state state = bench_state();
+    return state.generator_locked && state.generator_hz == hz / 2.0; /* band 40: half the oscillator */
+}
+
+/* How many of three frequencies arrive for each of the seeds, with or without the sequence at power-on. */
+static int bench_count_loads(int prepare, double pulse_us, double enable_us)
+{
+    static const long hz[] = {600000000, 712345600, 798987600};
+    int arrived = 0;
+
+    for (uint32_t seed = 1; seed <= BENCH_SEEDS; seed++) {
+        bench_power_on(seed);
+        bench_write(REG_SYNTH_BAND, 0x40);
+        if (prepare)
+            bench_prepare_dividers();
+        bench_wait(3000);
+        for (size_t i = 0; i < sizeof hz / sizeof hz[0]; i++)
+            arrived += bench_load_dividers(hz[i], pulse_us, enable_us);
+    }
+    return arrived;
+}
+
+static void test_model_dividers(void)
+{
+    check_value(bench_count_loads(1, LONG_PULSE_US, ENABLE_US), 3 * BENCH_SEEDS, "model: frequencies loaded as the original does");
+    check_value(bench_count_loads(0, LONG_PULSE_US, ENABLE_US), 0, "model: frequencies without the sequence at power-on");
+    check_value(bench_count_loads(1, BUS_PULSE_US, ENABLE_US), 0, "model: frequencies with short shift pulses");
+    check_value(bench_count_loads(1, LONG_PULSE_US, BUS_PULSE_US), 0, "model: frequencies with a short enable");
+
+    /* An enable of more than one read cycle puts every later load out of step, until the FIFOs are
+     * prepared again. */
+    bench_power_on(1);
+    bench_write(REG_SYNTH_BAND, 0x40);
+    bench_prepare_dividers();
+    check_value(bench_load_dividers(600000000, LONG_PULSE_US, ENABLE_US), 1, "model: a first frequency");
+    bench_load_dividers(700000000, LONG_PULSE_US, 2000);
+    check_value(bench_load_dividers(650000000, LONG_PULSE_US, ENABLE_US), 0, "model: after an enable of 2 ms");
+    check_value(bench_load_dividers(652000000, LONG_PULSE_US, ENABLE_US), 0, "model: later after an enable of 2 ms");
+    bench_prepare_dividers();
+    check_value(bench_load_dividers(650000000, LONG_PULSE_US, ENABLE_US), 1, "model: the FIFOs prepared again");
+
+    /* The read cycle takes up to 1.6 ms from the enable. A load as long as the original's may follow at
+     * once; the digits of a shorter one are read in the cycle before. */
+    bench_shift_frequency(600000000, LONG_PULSE_US);
+    bench_enable(ENABLE_US);
+    check_value(bench_load_dividers(700000000, LONG_PULSE_US, ENABLE_US), 1, "model: two loads without a pause");
+    bench_shift_frequency(600000000, LONG_PULSE_US);
+    bench_enable(ENABLE_US);
+    check_value(bench_load_dividers(700000000, 20.0, ENABLE_US), 0, "model: a short load right behind another");
+}
+
+#define PLL_LATCHES 7u
+
+/* An MC145145 divides its oscillator by n and the reference by r. A word has the number of a latch and
+ * the four bits for it. */
+static uint8_t bench_pll_word(unsigned latch, unsigned n, unsigned r)
+{
+    unsigned bits = latch < 4 ? n >> 4 * latch : r >> 4 * (latch - 4);
+
+    return (uint8_t)(latch << 4 | (bits & 0x0Fu));
+}
+
+/* Programs the receiver's oscillator to 10 MHz + 625 kHz * n / r: each word on E005 is taken over by
+ * bit 0 of E006 while bit 4 keeps the RF counter off these lines. */
+static void bench_tune(unsigned n, unsigned r, uint8_t control)
+{
+    for (unsigned latch = 0; latch < PLL_LATCHES; latch++) {
+        bench_write(REG_RF_SELECT, bench_pll_word(latch, n, r));
+        bench_write(REG_RF_CONTROL, control | 0x11);
+        bench_write(REG_RF_CONTROL, control | 0x10);
+    }
+}
+
+/* The hold register of counter 3; with save, the running count is copied to it first. */
+static uint16_t bench_period(int save)
+{
+    if (save)
+        bench_write(REG_TIMER_CONTROL, 0xA4);
+    bench_write(REG_TIMER_CONTROL, 0x13);
+    uint8_t low = bench_read(REG_TIMER_DATA);
+    return (uint16_t)(low | bench_read(REG_TIMER_DATA) << 8);
+}
+
+static void test_model_receiver(void)
+{
+    int changes = 0;
+
+    bench_power_on(1);
+    bench_write(REG_ATTEN, 0x18);
+    bench_write(REG_AF_FILTER, 0x82);  /* FM; lowest range of the power meter */
+    bench_write(REG_RANGE_E3D, 0x80);
+    bench_write(REG_RANGE_E3E, 0x10);  /* the demodulated signal, 0.1 kHz per ADC step */
+    machine_set_rf_input(&bench, 145500000, 20.0, false);
+    machine_set_rf_modulation(&bench, 3.0, 1000.0);
+    check_value(bench_state().receiver_tuned, 0, "model: the receiver before it is programmed");
+
+    bench_tune(2590, 500, 0x08); /* 13.2375 MHz; the 11th harmonic is 112.5 kHz above the signal */
+    check_near(bench_state().receiver_hz, 13237500, 1, "model: oscillator of the receiver");
+    check_near(bench_state().if_hz, 112500, 1, "model: IF of the receiver");
+    check_value(bench_state().receiver_tuned, 1, "model: the receiver is tuned");
+    bench_wait(65000);
+    check_value(bench_convert(ADC_PEAK), 30, "model: 3 kHz deviation");
+    bench_write(REG_RANGE_E3E, 0x11); /* the power meter, with the pad out; peak detectors switched off */
+    bench_write(REG_RANGE_E3D, 0x82);
+    bench_wait(65000);
+    check_near(bench_convert(ADC_RMS_INPUT), 165, 2, "model: 20 mW, tuned");
+
+    bench_tune(2600, 500, 0x08); /* an IF of 250 kHz */
+    bench_wait(130000);
+    check_value(bench_state().receiver_tuned, 0, "model: the receiver is tuned beside the signal");
+    check_value(bench_convert(ADC_RMS_INPUT), 0, "model: power, not tuned");
+    bench_write(REG_RANGE_E3D, 0x80);
+    bench_write(REG_RANGE_E3E, 0x10);
+    for (int i = 0; i < 100; i++) {
+        uint16_t period = bench_period(0);
+
+        bench_wait(10000);
+        changes += bench_period(0) != period;
+        if (i >= 10)
+            check_near(bench_convert(ADC_PEAK), 165, 17, "model: noise, peaks up to 18 kHz");
+    }
+    check_value(changes > 80, 1, "model: the AF counter gets another reading of the noise every time");
+
+    /* 20 dB less reach the receiver with the pad in: enough of 20 mW, not of 1 mW. */
+    bench_tune(2590, 500, 0x00);
+    check_value(bench_state().receiver_tuned, 1, "model: 20 mW behind the pad");
+    machine_set_rf_input(&bench, 145500000, 1.0, false);
+    check_value(bench_state().receiver_tuned, 0, "model: 1 mW behind the pad");
+}
+
+/* The peak detectors rise within milliseconds and fall within seconds. Bit 0 of E03E switches them off,
+ * so that they keep their value while the voltmeter line carries something else. */
+static void test_model_peak_detectors(void)
+{
+    bench_power_on(1);
+    bench_write(REG_ATTEN, 0x18);
+    bench_write(REG_AF_FILTER, 0x82);
+    bench_write(REG_RANGE_E3D, 0x80);
+    bench_write(REG_RANGE_E3E, 0x10);
+    bench_tune(2590, 500, 0x08);
+    machine_set_rf_input(&bench, 145500000, 20.0, false);
+    machine_set_rf_modulation(&bench, 10.0, 1000.0);
+    bench_write(REG_RANGE_E3D, 0x81);
+    bench_wait(65000);
+    check_value(bench_convert(ADC_PEAK), 10, "model: the 1 % of 10 kHz that the notch leaves, ten times amplified");
+    bench_write(REG_RANGE_E3D, 0x80);
+    bench_wait(65000);
+    check_value(bench_convert(ADC_PEAK), 100, "model: 10 kHz deviation, 65 ms later");
+    machine_set_rf_modulation(&bench, 5.0, 1000.0);
+    bench_wait(65000);
+    check_near(bench_convert(ADC_PEAK), 93, 2, "model: 5 kHz deviation, 65 ms after 10 kHz");
+    bench_wait(1000000);
+    check_value(bench_convert(ADC_PEAK), 50, "model: 5 kHz deviation, a second after 10 kHz");
+
+    bench_write(REG_RANGE_E3E, 0x11);
+    bench_write(REG_RANGE_E3D, 0x82); /* 165 ADC steps of power */
+    bench_wait(65000);
+    bench_write(REG_RANGE_E3D, 0x80);
+    bench_write(REG_RANGE_E3E, 0x10);
+    check_near(bench_convert(ADC_PEAK), 46, 2, "model: peak detectors switched off during the power reading");
+    bench_write(REG_RANGE_E3D, 0x82);
+    bench_wait(65000);
+    bench_write(REG_RANGE_E3D, 0x80);
+    check_near(bench_convert(ADC_PEAK), 165, 2, "model: peak detectors left on during the power reading");
+
+    machine_set_rf_modulation(&bench, 100.0, 1000.0);
+    bench_wait(65000);
+    check_value(bench_convert(ADC_PEAK), 255, "model: 100 kHz deviation, far beyond the range");
+    machine_set_rf_modulation(&bench, 0.0, 1000.0);
+    bench_wait(890000);
+    check_near(bench_convert(ADC_PEAK), 99, 2, "model: 0.89 s after 100 kHz deviation");
+}
+
+/* Bit 3 of E017 low joins the generator and the measuring side, as the self test needs it. */
+static void test_model_loop(void)
+{
+    bench_power_on(1);
+    bench_write(REG_SYNTH_BAND, 0x40);
+    bench_prepare_dividers();
+    bench_load_dividers(600000000, LONG_PULSE_US, ENABLE_US);
+    bench_write(REG_LEVEL_DAC_HIGH, 229); /* 0 dBm at the BNC socket */
+    bench_write(REG_LEVEL_DAC_LOW, 0x04);
+    bench_write(REG_ROUTING, 0x0A);
+    bench_write(REG_MOD_LEVEL, 50);       /* 5 kHz of FM */
+    bench_write(REG_AF_LEVEL, 0);
+    bench_write(REG_ATTEN, 0x18);
+    check_near(bench_state().generator_dbm, 0.0, 0.1, "model: generator level");
+    check_value((long)bench_state().signal_hz, 0, "model: the generator on two sockets");
+    bench_write(REG_ATTEN, 0x00);
+    check_value((long)bench_state().signal_hz, 300000000, "model: the generator on one socket");
+    check_near(bench_state().signal_mw, 1.25, 0.05, "model: its power there");
+    check_near(bench_state().generator_fm_khz, 5.0, 0.01, "model: its deviation");
+    bench_write(REG_LEVEL_DAC_LOW, 0x07);
+    check_near(bench_state().generator_fm_khz, 0.0, 0.01, "model: modulation off");
+}
+
+static void test_model_af_generator(void)
+{
+    bench_power_on(1);
+    bench_write(REG_ATTEN, 0x1B); /* 0.1 Hz per count */
+    bench_write(REG_AF_COUNT_LOW, 10000 & 0xFF);
+    bench_write(REG_AF_COUNT_HIGH, 10000 >> 8);
+    check_value(bench_state().af_generator_locked, 0, "model: AF generator before its PLL is programmed");
+    for (unsigned latch = 0; latch < PLL_LATCHES; latch++) { /* 10 MHz * 2048 / 3125 = 6.5536 MHz */
+        bench_write(REG_AF_COUNT_LOW, bench_pll_word(latch, 2048, 3125));
+        bench_write(REG_ATTEN, 0x1F);
+        bench_write(REG_ATTEN, 0x1B);
+    }
+    check_value(bench_state().af_generator_locked, 1, "model: AF generator after the seven words");
+    bench_write(REG_AF_COUNT_LOW, 10000 & 0xFF);
+    check_near(bench_state().af_generator_hz, 1000.0, 0.01, "model: 10000 counts of 0.1 Hz");
+    bench_write(REG_ATTEN, 0x1A);
+    check_near(bench_state().af_generator_hz, 10000.0, 0.1, "model: 10000 counts of 1 Hz");
+}
+
+/* After every edge the count runs through 1, 2, 3; without edges it stands at 2. So a single 2 does
+ * not mean that there is no signal. */
+static void test_model_af_counter(void)
+{
+    int ones = 0, twos = 0, threes = 0;
+
+    bench_power_on(1);
+    bench_write(REG_RANGE_E3D, 0x40); /* AF INPUT */
+    bench_wait(200000);
+    check_value(bench_period(1), 2, "model: AF counter without a signal");
+    machine_set_af_input(&bench, 1.0, 100.0, 40.0);
+    bench_wait(25000);
+    check_value(bench_read(REG_STATUS) & 0x18, 0x00, "model: AF counter clock at 100 Hz");
+    check_value(bench_period(0), 5000, "model: AF counter at 100 Hz, 2 us per count");
+    for (int i = 0; i < 5000; i++) { /* one period, looked at once per count */
+        uint16_t count = bench_period(1);
+
+        ones += count == 1;
+        twos += count == 2;
+        threes += count == 3;
+        bench_wait(2);
+    }
+    check_value(ones, 1, "model: AF counter at 1 after an edge");
+    check_value(twos, 1, "model: AF counter at 2 after an edge");
+    check_value(threes, 1, "model: AF counter at 3 after an edge");
+
+    machine_set_af_input(&bench, 1.0, 1000.0, 40.0);
+    bench_wait(25000);
+    check_value(bench_read(REG_STATUS) & 0x18, 0x08, "model: AF counter clock at 1 kHz");
+    check_value(bench_period(0), 5000, "model: AF counter at 1 kHz, 0.2 us per count");
+    machine_set_af_input(&bench, 1.0, 5000.0, 40.0);
+    bench_wait(25000);
+    check_value(bench_read(REG_STATUS) & 0x18, 0x18, "model: AF counter clock at 5 kHz");
+    check_value(bench_period(0), 10000, "model: AF counter at 5 kHz, ten periods");
+    bench_write(REG_RANGE_E3D, 0xC0);
+    bench_wait(200000);
+    check_value(bench_period(1), 2, "model: AF counter connected to nothing");
+    bench_write(REG_RANGE_E3E, 0xA0);
+    bench_write(REG_RANGE_E3D, 0x80); /* AF INPUT through the filters */
+    bench_wait(25000);
+    check_value(bench_period(0), 10000, "model: AF counter behind the filters");
+    machine_set_af_input(&bench, 0.0, 0.0, 40.0);
+    bench_wait(200000);
+    check_value(bench_period(1), 2, "model: AF counter after the end of the signal");
+}
+
+/* Writes one bit pattern to the columns and tells which rows are low. */
+static uint8_t bench_rows(uint8_t columns)
+{
+    bench_write(REG_KEY_COLS, columns);
+    return (uint8_t)~bench_read(REG_KEY_ROWS);
+}
+
+static void bench_clear_key_latch(void)
+{
+    bench_write(REG_STATUS, 0x00);
+    bench_write(REG_STATUS, 0x20);
+}
+
+static void test_model_keys(void)
+{
+    bench_power_on(1);
+    bench_write(REG_KEY_COLS, 0x00);
+    bench_clear_key_latch();
+    machine_press_key(&bench, 3, 2, ticks(80000));
+    check_value(bench.key_irq, 1, "model: a key sets the latch");
+    check_value(bench_rows(0xFB), 1u << 3, "model: the key in its column");
+    check_value(bench_rows(0xF7), 0, "model: the key in another column");
+    bench_write(REG_KEY_COLS, 0x00);
+    bench_clear_key_latch();
+    bench_wait(40000);
+    machine_tick(&bench);
+    check_value(bench.key_irq, 0, "model: a held key does not set the latch again");
+    bench_rows(0xFF);
+    bench_rows(0x00);
+    check_value(bench.key_irq, 1, "model: but a scan does");
+
+    /* Another key before the first is released */
+    bench_clear_key_latch();
+    machine_press_key(&bench, 5, 6, ticks(80000));
+    check_value(bench_rows(0x00), 1u << 3 | 1u << 5, "model: two keys held");
+    bench_wait(45000);
+    check_value(bench_rows(0x00), 1u << 5, "model: the first one released");
+    bench_wait(45000);
+    check_value(bench_rows(0x00), 0, "model: both released");
+
+    /* Contacts that bounce for 10 ms, looked at every 0.1 ms */
+    int changes[4] = {0}; /* while pressed, while held, while released, afterwards */
+    uint8_t before = 0;
+    machine_set_key_bounce(&bench, 10.0);
+    machine_press_key(&bench, 3, 2, ticks(80000));
+    for (int i = 0; i < 1200; i++) {
+        uint8_t rows = bench_rows(0x00);
+
+        changes[i <= 100 ? 0 : (i < 800 ? 1 : (i <= 900 ? 2 : 3))] += rows != before;
+        before = rows;
+        bench_wait(100);
+    }
+    if (changes[0] < 3 || changes[2] < 3) {
+        printf("FAIL: model: %d and %d changes of a bouncing contact\n", changes[0], changes[2]);
+        failures++;
+    }
+    check_value(changes[1], 0, "model: changes while the key is held");
+    check_value(changes[3], 0, "model: changes after the key is released");
+}
+
+static machine before_realtime;
+
+/*
+ * Switches the instrument on with the real-time model: ideal analog parts, nothing connected. The
+ * main loop then runs with run_us, keys are pressed with machine_press_key, and machine_get_state
+ * tells what the hardware makes of the registers. The clock runs on, as the firmware keeps times.
+ */
+static void power_on_realtime(uint32_t seed)
+{
+    uint64_t now = m.cpu.cycles;
+
+    if (!m.rt.on)
+        before_realtime = m;
+    machine_init(&m);
+    m.cpu.cycles = now;
+    machine_ideal_eeprom(&m);
+    machine_set_realtime(&m, true, seed);
+    wait_for_bus();
+    app_power_on();
+}
+
+/* Back to the hardware as it was before, which finishes at once, and the instrument switched on again. */
+static void end_realtime(void)
+{
+    uint64_t now = m.cpu.cycles;
+
+    m = before_realtime;
+    m.cpu.cycles = now;
+    app_power_on();
+    poll_all();
+}
+
+/* How time passes in this program with the model on: as on the board. */
+static void test_realtime_clock(void)
+{
+    power_on_realtime(1);
+
+    uint32_t start = hal_micros();
+    for (int i = 0; i < 100; i++)
+        hal_read(REG_KEY_ROWS);
+    check_near(hal_micros() - start, 360, 2, "100 reads, in microseconds");
+    start = hal_micros();
+    for (int i = 0; i < 3; i++)
+        hal_write(REG_KEY_COLS, 0);
+    check_near(hal_micros() - start, 1, 1, "three writes wait in the queue");
+    hal_read(REG_KEY_ROWS);
+    check_near(hal_micros() - start, 14, 2, "a read waits for them");
+    for (int i = 0; i < 100; i++)
+        hal_write(REG_KEY_COLS, 0);
+    uint64_t written = m.cpu.cycles;
+    hal_delay_us(500);
+    check_near((double)(m.cpu.cycles - written), (double)ticks(500), 1, "a delay starts after the last write");
+    start = hal_micros();
+    hal_delay_ms(20);
+    check_near(hal_micros() - start, 20000, 2, "a delay of 20 ms");
+    start = hal_millis();
+    run_us(100000);
+    check_near(hal_millis() - start, 100, 5, "the main loop runs for 100 ms");
+    end_realtime();
+}
+
+/* The firmware at the speed of the board: a reading appears and a key is taken. */
+static void test_realtime_firmware(void)
+{
+    power_on_realtime(1);
+    machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+    run_us(2000000);
+    check_row(11, "0.500V", "AF voltmeter at the board's speed");
+    machine_press_key(&m, 0, 0, ticks(80000));
+    run_us(500000);
+    check_row(0, "TRANSMITTER TEST", "TX key at the board's speed");
+    end_realtime();
+}
+
 static void read_screen_lines(FILE *f, char lines[][LINE_SIZE], int count)
 {
     for (int i = 0; i < count; i++) {
@@ -2290,6 +3135,114 @@ static void replay(const char *scenario, const char *reference)
     printf("%d checkpoints compared\n", checkpoints);
 }
 
+#define KEY_HOLD_CYCLES 200000u /* as in emu2955 */
+
+/* Addresses the instrument to talk until it has no more data, and prints the lines. */
+static void print_gpib_replies(void)
+{
+    int empty = 0;
+
+    while (empty < 2) {
+        m.gpib_out_len = 0;
+        m.gpib_line_done = false;
+        m.gpib_addr_status = 0x02;
+        m.gpib_isr2 |= 0x01;
+        m.gpib_do_at = m.cpu.cycles + 100;
+        for (int i = 0; i < 60000 && !m.gpib_line_done; i++)
+            poll_all();
+        m.gpib_addr_status = 0;
+        m.gpib_isr2 |= 0x01;
+        m.gpib_do_at = 0;
+        for (int i = 0; i < 20; i++)
+            poll_all();
+        fwrite(m.gpib_out, 1, m.gpib_out_len, stdout);
+        empty = m.gpib_out_len <= 1 ? empty + 1 : 0;
+    }
+}
+
+static void script_power_on(void)
+{
+    static bool done;
+
+    if (!done)
+        app_power_on();
+    done = true;
+}
+
+/* Without the real-time model, one pass of the main loop stands for 20000 T-states. */
+static void run_script(machine *unused, uint64_t cycles)
+{
+    (void)unused;
+    script_power_on();
+    if (m.rt.on)
+        run_cycles(cycles);
+    else
+        for (uint64_t i = 0; i < cycles / 20000u; i++)
+            poll_all();
+}
+
+/*
+ * Runs an emulator script from stdin against the firmware, with the same output. An optional file
+ * gives the settings the NOVRAM holds at power-on. The firmware starts before the first line; only
+ * with the real-time model it starts with the first line that needs it, as in emu2955, so that the
+ * model sees the power-on writes.
+ */
+static int play_script(const char *eeprom, const char *settings)
+{
+    char line[128];
+    const char *trace = getenv("TRACE");
+    int status = 0;
+
+    if (strcmp(eeprom, "-") && !machine_load(eeprom, m.eeprom, sizeof m.eeprom, true)) {
+        puts("cannot load EEPROM image");
+        return 1;
+    }
+    if (settings && !machine_load_settings(&m, settings)) {
+        puts("cannot load settings");
+        return 1;
+    }
+    if (trace && !(m.trace = fopen(trace, "w"))) {
+        perror(trace);
+        return 1;
+    }
+    m.status_in = 0x04;
+    level_trace = getenv("LEVEL_TRACE") != NULL;
+    while (fgets(line, sizeof line, stdin)) {
+        int a, b;
+        unsigned addr;
+        bool starts_model = !strncmp(line, "realtime", 8) || line[strspn(line, " \t\r\n")] == 0 || line[0] == '#';
+
+        if (!m.rt.on && !starts_model)
+            script_power_on();
+        if (level_trace && strncmp(line, "run", 3))
+            printf("# %s", line);
+        script_result result = script_run_line(&m, line, run_script);
+        wait_for_bus(); /* the clock of a model just switched on */
+        if (result == SCRIPT_FAILED)
+            status = 1;
+        if (result != SCRIPT_UNKNOWN)
+            continue;
+        script_power_on();
+        if (sscanf(line, "key %d %d", &a, &b) == 2) {
+            if (m.rt.on)
+                machine_press_key(&m, a, b, KEY_HOLD_CYCLES);
+            else
+                app_key(KEY_CODE(a, b));
+        } else if (sscanf(line, "knob %d", &a) == 1) {
+            app_knob((int8_t)a);
+        } else if (!strncmp(line, "gpibread", 8)) {
+            print_gpib_replies();
+        } else if (sscanf(line, "peek %x", &addr) == 1) {
+            printf("%04X=%02X\n", addr, hal_read((uint16_t)addr));
+        } else {
+            fprintf(stderr, "ignored: %s", line);
+        }
+    }
+    if (m.trace)
+        fclose(m.trace);
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -2352,102 +3305,8 @@ int main(int argc, char **argv)
         printf("%s\n", rows[11]);
         return 0;
     }
-    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "script")) {
-        /* Runs an emulator script from stdin against the firmware, with the same output.
-         * An optional file gives the settings the NOVRAM holds at power-on. */
-        char line[128];
-        if (!machine_load(argv[2], m.eeprom, sizeof m.eeprom, true)) {
-            puts("cannot load EEPROM image");
-            return 1;
-        }
-        if (argc == 4 && !machine_load_settings(&m, argv[3])) {
-            puts("cannot load settings");
-            return 1;
-        }
-        m.status_in = 0x04;
-        level_trace = getenv("LEVEL_TRACE") != NULL;
-        app_power_on();
-        while (fgets(line, sizeof line, stdin)) {
-            int a, b;
-            unsigned long long n;
-            unsigned addr;
-            if (level_trace && strncmp(line, "run", 3))
-                printf("# %s", line);
-            if (sscanf(line, "key %d %d", &a, &b) == 2) {
-                app_key(KEY_CODE(a, b));
-            } else if (!strncmp(line, "gpibread", 8)) {
-                int empty = 0;
-                while (empty < 2) {
-                    m.gpib_out_len = 0;
-                    m.gpib_line_done = false;
-                    m.gpib_addr_status = 0x02;
-                    m.gpib_isr2 |= 0x01;
-                    m.gpib_do_at = m.cpu.cycles + 100;
-                    for (int i = 0; i < 60000 && !m.gpib_line_done; i++)
-                        poll_all();
-                    m.gpib_addr_status = 0;
-                    m.gpib_isr2 |= 0x01;
-                    m.gpib_do_at = 0;
-                    for (int i = 0; i < 20; i++)
-                        poll_all();
-                    fwrite(m.gpib_out, 1, m.gpib_out_len, stdout);
-                    empty = m.gpib_out_len <= 1 ? empty + 1 : 0;
-                }
-            } else if (!strncmp(line, "gpib ", 5)) {
-                char *text = line + 5;
-                text[strcspn(text, "\r\n")] = 0;
-                machine_gpib_send(&m, text);
-            } else if (!strncmp(line, "vin ", 4)) {
-                double volts, notch;
-                if (sscanf(line, "vin %lf %lf", &volts, &notch) == 2) {
-                    m.af_model = true;
-                    m.af_volts = volts;
-                    m.af_notch_volts = notch;
-                }
-            } else if (sscanf(line, "status %i", &a) == 1) {
-                m.status_in = (uint8_t)a;
-            } else if (sscanf(line, "remote %d", &a) == 1) {
-                machine_gpib_set_remote(&m, a != 0);
-            } else if (sscanf(line, "lockout %d", &a) == 1) {
-                machine_gpib_set_lockout(&m, a != 0);
-            } else if (!strncmp(line, "spoll", 5)) {
-                printf("SPOLL=%02X\n", machine_gpib_serial_poll(&m));
-            } else if (sscanf(line, "knob %d", &a) == 1) {
-                app_knob((int8_t)a);
-            } else if (!strncmp(line, "rfin ", 5)) {
-                double mw;
-                if (sscanf(line, "rfin %llu %lf %d", &n, &mw, &a) == 3)
-                    machine_set_rf_input(&m, n, mw, a != 0);
-            } else if (!strncmp(line, "afin ", 5)) {
-                double volts, hz, sinad;
-                if (sscanf(line, "afin %lf %lf %lf", &volts, &hz, &sinad) == 3)
-                    machine_set_af_input(&m, volts, hz, sinad);
-            } else if (sscanf(line, "overheat %d", &a) == 1) {
-                machine_set_overheat(&m, a != 0);
-            } else if (sscanf(line, "rf %llu", &n) == 1) {
-                machine_set_rf(&m, n, true);
-            } else if (sscanf(line, "adc %d %d", &a, &b) == 2) {
-                m.adc[a] = (uint8_t)b;
-            } else if (sscanf(line, "run %llu", &n) == 1) {
-                for (unsigned long long i = 0; i < n / 20000u; i++)
-                    poll_all();
-            } else if (sscanf(line, "peek %x", &addr) == 1) {
-                printf("%04X=%02X\n", addr, hal_read((uint16_t)addr));
-            } else if (!strncmp(line, "leds", 4)) {
-                printf("leds=%02X\n", m.leds);
-            } else if (!strncmp(line, "screen", 6)) {
-                machine_print_screen(&m, stdout);
-            } else if (sscanf(line, "rawscreen %d %d", &a, &b) == 2) {
-                for (int row = a; row <= b; row++) {
-                    printf("%2d|", row);
-                    for (int col = 0; col < SCREEN_COLS; col++)
-                        printf("%02X", m.screen[row][col]);
-                    printf("\n");
-                }
-            }
-        }
-        return 0;
-    }
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "script"))
+        return play_script(argv[2], argc == 4 ? argv[3] : NULL);
     if (argc >= 5 && !strcmp(argv[1], "modes")) {
         /* Applies an input, presses keys with measurements in between, prints the second reading. */
         char rows[SCREEN_ROWS][LINE_SIZE];
@@ -2600,6 +3459,20 @@ int main(int argc, char **argv)
         test_parse_entry();
         test_firmware_update();
         test_power_on_boot_loader();
+        test_model_adc();
+        test_model_settling();
+        test_model_rf_counter();
+        test_model_gate_restart();
+        test_model_gate_whole_start();
+        test_model_dividers();
+        test_model_receiver();
+        test_model_peak_detectors();
+        test_model_loop();
+        test_model_af_generator();
+        test_model_af_counter();
+        test_model_keys();
+        test_realtime_clock();
+        test_realtime_firmware();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

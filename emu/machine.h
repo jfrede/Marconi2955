@@ -7,8 +7,9 @@
 #include <stdio.h>
 
 #include "cpu8085.h"
+#include "realtime.h"
 
-#define MACHINE_CPU_HZ 5000000u /* T-states per second, as the front panel runs the instruments */
+#define MACHINE_CPU_HZ 2500000u /* T-states per second: the 8085 halves its 5 MHz clock */
 #define ROM_SIZE 0xE000u
 #define SCREEN_COLS 40
 #define SCREEN_ROWS 32
@@ -17,7 +18,7 @@
 #define GPIB_BUFFER 8192u
 #define RF_DIGITS 9
 
-typedef struct {
+typedef struct machine {
     cpu8085 cpu;
     uint8_t rom[ROM_SIZE];
     uint8_t eeprom[0x800];
@@ -73,11 +74,16 @@ typedef struct {
     bool rf_model;                   /* power meter and RF counter follow the RF input */
     double rf_input_mw;              /* power applied to one RF socket */
     bool rf_input_bnc;               /* applied to the BNC socket, else to the N socket */
+    double rf_fm_khz, rf_tone_hz;    /* its FM: peak deviation and tone; only the real-time model uses them */
     bool overheat;                   /* the N socket pad reports too hot */
     bool af_counter_model;           /* counter 3 measures the period of af_hz */
     double af_hz;                    /* frequency at AF INPUT */
     uint64_t af_capture_at;          /* when the next period reaches the hold register, 0 = none */
+    bool af_follows_generator;       /* see machine_set_af_receiver */
+    double af_sinad_db;
     uint32_t receiver_random;        /* random state for the scatter of the simulated receiver */
+
+    realtime_model rt;
 } machine;
 
 void machine_init(machine *m);
@@ -98,6 +104,8 @@ void machine_set_rf(machine *m, uint64_t hz, bool present);
 void machine_set_rf_input(machine *m, uint64_t hz, double mw, bool bnc);
 /* A signal at AF INPUT: RMS volts, frequency (0 = none) and SINAD in dB. */
 void machine_set_af_input(machine *m, double volts, double hz, double sinad_db);
+/* The same without a frequency: RMS volts in front of and behind the notch filter. */
+void machine_set_af_volts(machine *m, double volts, double notch_volts);
 /*
  * A receiver under test, tuned to the generator, with its loudspeaker output at AF INPUT.
  * sens_dbm is the generator level that gives 12 dB SINAD, slope the rise of the SINAD per dB of
@@ -118,5 +126,55 @@ void machine_ideal_eeprom(machine *m);
 /* Addresses the instrument to talk until it ends a line; returns the line length. */
 size_t machine_gpib_read_line(machine *m, uint64_t max_cycles);
 void machine_print_screen(const machine *m, FILE *out);
+
+/*
+ * The real-time model: what the firmware must wait for takes its time, and the RF generator, the
+ * measuring receiver and the AF generator follow the registers the firmware writes. Off by default:
+ * then everything is finished at once, and the measured signals come from the functions above alone.
+ * The seed varies what is random at power-on (contents of the synthesizer's FIFOs, clock phases) and
+ * the noise. Switch it on before the firmware starts, else it misses the firmware's power-on writes.
+ * docs/architecture.md describes what is modelled.
+ */
+void machine_set_realtime(machine *m, bool on, uint32_t seed);
+/* FM of the signal set by machine_set_rf_input: peak deviation and tone. */
+void machine_set_rf_modulation(machine *m, double khz, double tone_hz);
+/* The discriminator's noise without a signal: its highest peaks, as a deviation. */
+void machine_set_noise(machine *m, double khz);
+/* A receiver under test at AF INPUT: the generator's modulation tone with this level and SINAD, and
+ * only the noise while the modulation is off. Real-time model only. */
+void machine_set_af_receiver(machine *m, double volts, double sinad_db);
+/* Key contacts open and close at random for this long after a key is pressed and after it is released. */
+void machine_set_key_bounce(machine *m, double ms);
+
+/* States of Am9513 counter 2 from which the firmware has to get the RF counter running. */
+typedef enum {
+    GATE_STOPPED_OPEN,   /* never finishes */
+    GATE_DELAY,          /* started, the gate is still closed */
+    GATE_FIRST_TC,       /* in the overflow that opens the gate */
+    GATE_SECOND_TC,      /* in the overflow that closes it */
+    GATE_OPEN,           /* counting */
+    GATE_STOPPED_CLOSED  /* finished, as after a normal measurement */
+} gate_state;
+void machine_set_gate(machine *m, gate_state state);
+
+/* What the real-time model works out from the registers. */
+typedef struct {
+    bool generator_locked;           /* the dividers hold a valid frequency that fits the band */
+    double generator_hz;             /* also when not locked: then an oscillator at its stop */
+    double generator_dbm;            /* at the BNC socket; 20 dB less at the N socket */
+    double generator_fm_khz, generator_am_percent, generator_tone_hz;
+    bool af_generator_locked;
+    double af_generator_hz;
+    double receiver_hz;              /* oscillator of the measuring receiver, 0 = not programmed */
+    double signal_hz, signal_mw;     /* the signal measured now, mW at the power detector */
+    double if_hz;                    /* the receiver's IF for it; 110 kHz when tuned exactly */
+    bool receiver_tuned;
+    bool pad_in;                     /* the 20 dB pad in front of RF counter and receiver */
+    bool gate_open, gate_running;    /* counter 2 */
+    realtime_counts counts;
+} machine_state;
+void machine_get_state(machine *m, machine_state *state);
+void machine_print_state(machine *m, FILE *out);
+void machine_clear_counts(machine *m); /* the counts in the state start again at 0 */
 
 #endif
