@@ -18,7 +18,8 @@
 #define ATTENUATION_PARKED 1000  /* the transmitter and audio tests: -100 dBm without a socket pad */
 
 #define ATTEN_BNC_SOCKET 0x10u   /* REG_ATTEN: RF socket selection */
-#define ATTEN_LOW_BITS 0x03u     /* unrelated bits sharing REG_ATTEN */
+#define ATTEN_AF_PLL_STROBE 0x04u /* REG_ATTEN: takes a word over into the PLL of the AF generator */
+#define ATTEN_AF_RANGE 0x03u     /* REG_ATTEN: range of the AF generator's count */
 #define ATTEN_RANGE_BIT 0x08u    /* power measurement range while transmitting */
 #define ATTEN_PADS 0xE0u         /* REG_ATTEN: three pads, 40, 40 and 20 dB */
 #define PAD_10DB 0x10u           /* in a step pattern: the 10 dB pad, on the synthesizer register */
@@ -47,6 +48,7 @@ static uint8_t dac_low_bits;
 static uint8_t output_mode = 4;
 static uint8_t step_position;
 static uint8_t range_bit = ATTEN_RANGE_BIT;
+static uint8_t af_range = LEVEL_AF_RANGE_TENTHS;
 static uint8_t current_step = LAST_STEP;
 static uint8_t entered; /* the change in hand is a typed value */
 static uint8_t pads_switched;
@@ -98,6 +100,33 @@ void level_set_power_range_bit(uint8_t on)
 {
     range_bit = on ? ATTEN_RANGE_BIT : 0;
     write_atten();
+}
+
+/* The bits that belong to the AF generator. The rest of the register stays as it was written last, by
+ * whatever wrote it, so the output level and the sockets do not move. */
+static void write_af_bits(uint8_t bits)
+{
+    uint8_t last = atten_value; /* all pads in, if nothing was written yet */
+    uint8_t written = hal_last_written(REG_ATTEN, &last);
+    uint8_t value = (uint8_t)((last & ~(ATTEN_AF_PLL_STROBE | ATTEN_AF_RANGE)) | bits);
+
+    if (written && value == last)
+        return;
+    atten_written = value;
+    hal_write(REG_ATTEN, value);
+}
+
+void level_strobe_af_pll(void)
+{
+    write_af_bits((uint8_t)(ATTEN_AF_PLL_STROBE | af_range));
+    write_af_bits(af_range);
+}
+
+void level_set_af_range(uint8_t range)
+{
+    af_range = range;
+    atten_value = (uint8_t)((atten_value & ~ATTEN_AF_RANGE) | range);
+    write_af_bits(range);
 }
 
 void level_init(void)
@@ -174,32 +203,32 @@ void level_load_external_attenuators(void)
 void level_set_parked(uint8_t bnc)
 {
     one_port = 0;
-    set_attenuation(ATTENUATION_PARKED, (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | ATTEN_LOW_BITS));
+    set_attenuation(ATTENUATION_PARKED, (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range));
 }
 
 void level_set(int16_t tenths_dbm, uint8_t bnc)
 {
     one_port = 0;
     set_attenuation((int16_t)(-tenths_dbm - level_socket_loss(bnc)),
-                    (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | ATTEN_LOW_BITS));
+                    (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range));
 }
 
 void level_set_one_port(int16_t tenths_dbm)
 {
     one_port = 1;
-    set_attenuation((int16_t)(-tenths_dbm - ONE_PORT_LOSS_TENTHS_DB - external_attenuator[0]), ATTEN_LOW_BITS);
+    set_attenuation((int16_t)(-tenths_dbm - ONE_PORT_LOSS_TENTHS_DB - external_attenuator[0]), af_range);
 }
 
 void level_set_self_test(int16_t attenuation)
 {
     one_port = 1;
-    set_attenuation(attenuation, ATTEN_LOW_BITS);
+    set_attenuation(attenuation, af_range);
 }
 
 void level_set_lowest(void)
 {
     read_back();
-    set_attenuation(ATTENUATION_MAX, (uint8_t)((atten_value & ATTEN_BNC_SOCKET) | ATTEN_LOW_BITS));
+    set_attenuation(ATTENUATION_MAX, (uint8_t)((atten_value & ATTEN_BNC_SOCKET) | af_range));
 }
 
 /* Switches the pads in mask one at a time, those of REG_ATTEN from bit 7 down, then the 10 dB pad,

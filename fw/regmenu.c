@@ -8,6 +8,7 @@
 #include "regs.h"
 #include "screen.h"
 #include "service.h"
+#include "synth.h"
 
 #define ROW_REGISTER 2u
 #define ROW_FIRST_FIELD 4u
@@ -82,8 +83,8 @@ static const reg_field atten_fields[] = {
     {5, 5, 0, "COARSE ATTENUATOR BIT 5"},
     {4, 4, 0, "BNC SOCKET"},
     {3, 3, 0, "POWER RANGE"},
-    {2, 2, FIELD_LOCKED, "TUNER STROBE MAYBE"},
-    {1, 0, 0, "OTHER SWITCHES"},
+    {2, 2, FIELD_LOCKED, "AF PLL STROBE"},
+    {1, 0, 0, "AF COUNT RANGE"},
 };
 static const reg_field tracking_fields[] = {{7, 0, 0, "MODULATION TRACKING DAC"}};
 static const reg_field if_fields[] = {{7, 0, 0, "IF CORRECTION DAC"}};
@@ -187,6 +188,8 @@ static void write_register(const reg_page *p, uint8_t value)
         control_set(0xFFu, value);
     else
         hal_write(p->address, value);
+    if (p->address == REG_SYNTH_DATA)
+        synth_recover();
 }
 
 static void draw_common(const char *name)

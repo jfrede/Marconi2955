@@ -39,7 +39,7 @@ Where we only inferred a meaning, the text says so.
 | `E000` | write | Synthesizer band and divider |
 | `E001` | write | Digits for the synthesizer, see below. Bit 7 is one attenuator step. |
 | `E016` | write | Routing: low bits follow the RF band; AM, FM (bit 3) or PM (bit 2); transmit bit; AF generator range |
-| `E017` | write | Coarse attenuator (bits 7-5), socket changeover (bit 4, see below), power range (bit 3), strobe of the audio clock PLL (bit 2) |
+| `E017` | write | Coarse attenuator (bits 7-5), socket changeover (bit 4, see below), power range (bit 3), strobe of the audio clock PLL (bit 2), range of the audio frequency count (bits 1-0) |
 | `E018` | write | Modulation tracking DAC |
 | `E019` | write | IF correction DAC |
 | `E01A` | write | Fine level DAC low bits (bits 7-6), output mode (low nibble) |
@@ -77,7 +77,8 @@ more than the dividers take, and it has to be put there once after switching on:
 10 ms to empty the FIFOs, shift eight digits into each instead of seven (1 for the coarse divider,
 10 for the fine one, the digits that end every frequency), and give one reading pulse. Without this,
 or after a pulse that was too long, every frequency is off by a digit. The same sequence puts it
-right again.
+right again, so our firmware also runs it on a device clear and after `PO`, `DU` or a menu wrote to
+`E001`. The frequency is undefined meanwhile, so the level should be set before.
 
 ## Audio generator and modulation
 
@@ -95,6 +96,17 @@ high nibble of a word is the register, the low nibble the data, as in an MC14514
 2048 (registers 0 to 3) and the reference divider 3125 (registers 4 to 6), so the words are `00`,
 `10`, `28`, `30`, `45`, `53` and `6C`, and 10 MHz / 3125 x 2048 gives the clock. Write the audio
 frequency again afterwards.
+
+Bits 1-0 of `E017` go with the count, seen in the writes of the original firmware:
+
+| Audio frequency | Bits 1-0 | One count |
+|---|---|---|
+| Below 3276.8 Hz | 3 | 0.1 Hz |
+| Up to 10 kHz | 2 | 1 Hz |
+| Above 10 kHz | 0 | 1 Hz |
+
+The rest of `E017` sets the RF level and the sockets, so both uses must keep those bits as they are.
+`E014` holds anything after switching on, and with it the level at AF GEN OUTPUT.
 
 ## Measurement switching
 

@@ -7,6 +7,7 @@
 
 #define ONE_KHZ 10000u           /* in 0.1 Hz: the fixed 1 kHz source is used */
 #define COUNT_TENTHS_LIMIT 32768u /* below this the AF counter runs in 0.1 Hz units */
+#define COUNT_HIGH_LIMIT 100000u  /* above 10 kHz the count has a range of its own */
 #define FM_LOW_RANGE_LIMIT 63750u /* 6.375 kHz in 0.1 Hz */
 #define AM_LOW_RANGE_LIMIT 25u    /* percent */
 
@@ -36,6 +37,20 @@ static const struct {
 
 static uint8_t transmit_mode;
 static uint8_t transmit_nibble = AF_TRANSMIT_NIBBLE_DEFAULT;
+
+/*
+ * The clock of the variable oscillator: 10 MHz / 3125 x 2048 = 6.5536 MHz. Each word holds an address in
+ * the high nibble and data in the low one: divider 800h, then reference divider C35h.
+ */
+static const uint8_t pll_words[] = {0x00, 0x10, 0x28, 0x30, 0x45, 0x53, 0x6C};
+
+void modulation_init(void)
+{
+    for (uint8_t i = 0; i < sizeof pll_words; i++) {
+        hal_write(REG_AF_COUNT_LOW, pll_words[i]);
+        level_strobe_af_pll();
+    }
+}
 
 void modulation_silence(void)
 {
@@ -101,6 +116,8 @@ void modulation_apply(const modulation_state *s)
     while (i + 1u < sizeof af_ranges / sizeof af_ranges[0] && oscillator >= af_ranges[i].limit)
         i++;
 
+    level_set_af_range(oscillator < COUNT_TENTHS_LIMIT ? LEVEL_AF_RANGE_TENTHS
+                       : oscillator <= COUNT_HIGH_LIMIT ? LEVEL_AF_RANGE_HERTZ : LEVEL_AF_RANGE_HIGH);
     hal_write(REG_AF_COUNT_LOW, (uint8_t)count);
     hal_write(REG_AF_COUNT_HIGH, (uint8_t)(count >> 8));
     if (!transmit_mode) {

@@ -7,7 +7,9 @@
 #include "level.h"
 #include "params.h"
 #include "regmenu.h"
+#include "regs.h"
 #include "screen.h"
+#include "synth.h"
 
 #define KEY_ENTER_ADDRESS KEY_RX
 #define KEY_ENTER_DATA KEY_DUPLEX
@@ -178,6 +180,8 @@ static void write_byte(void)
     char text[DATA_DIGITS + 1u];
 
     hal_write(sv.address, (uint8_t)value);
+    if (sv.address == REG_SYNTH_DATA)
+        synth_recover();
     end_entry();
     put_decimal(text, value, DATA_DIGITS);
     print_field(COL_WRITE, VALUE_ROW, text, DATA_DIGITS);

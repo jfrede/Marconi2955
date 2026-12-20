@@ -27,6 +27,7 @@
 #include "../level.h"
 #include "../level_table.h"
 #include "../meter.h"
+#include "../modulation.h"
 #include "../overload.h"
 #include "../readings.h"
 #include "../regmenu.h"
@@ -138,10 +139,10 @@ static void trace_level_write(uint16_t addr, uint8_t value)
     }
 }
 /* Attenuator changes collected while capture_level is set: pads and socket (REG_ATTEN bits 7-4),
- * the 10 dB pad, DAC writes and waits. */
+ * the 10 dB pad, DAC writes and their waits, not those for the dividers of the synthesizer. */
 static char level_steps[512];
 static size_t level_steps_len;
-static int capture_level;
+static int capture_level, loading_dividers;
 static uint8_t captured_atten, captured_aux;
 static void add_level_step(const char *text)
 {
@@ -153,6 +154,7 @@ static void capture_level_write(uint16_t addr, uint8_t value)
 {
     char text[16];
 
+    loading_dividers = addr == REG_SYNTH_DATA && (value >> 7) == captured_aux;
     if (addr == REG_ATTEN && (value & 0xF0u) != captured_atten) {
         captured_atten = value & 0xF0u;
         snprintf(text, sizeof text, "E017=%02X", captured_atten);
@@ -229,7 +231,7 @@ void hal_delay_ms(uint16_t ms)
     if (level_trace)
         printf("wait %u ms\n", ms);
     snprintf(text, sizeof text, "%ums", ms);
-    if (capture_level)
+    if (capture_level && !loading_dividers)
         add_level_step(text);
 }
 void hal_delay_us(uint16_t us)
@@ -240,7 +242,7 @@ void hal_delay_us(uint16_t us)
     if (level_trace)
         printf("wait %u us\n", us);
     snprintf(text, sizeof text, "%uus", us);
-    if (capture_level)
+    if (capture_level && !loading_dividers)
         add_level_step(text);
 }
 
@@ -3372,6 +3374,251 @@ static void test_transmitter_settings_kept(void)
     end_realtime();
 }
 
+/* ---- RF and AF generator -------------------------------------------------------------------- */
+
+#define GENERATOR_SEEDS 10u
+#define LAST_REG(a) (m.io[(a) - IO_BASE])
+
+static uint32_t next_random(uint32_t *state, uint32_t below)
+{
+    *state = *state * 1103515245u + 12345u;
+    return (*state >> 8) % below;
+}
+
+/* What arrives in the dividers must be exactly the frequency asked for, given in 100 Hz units. */
+static void check_rf(long hundred_hz, const char *what)
+{
+    machine_state state;
+
+    run_us(2000);
+    state = rt_state();
+    if (!state.generator_locked || state.generator_hz != hundred_hz * 100.0) {
+        printf("FAIL: %s: %s at %.0f Hz instead of %.0f Hz\n", what, state.generator_locked ? "locked" : "not locked",
+               state.generator_hz, hundred_hz * 100.0);
+        failures++;
+    }
+}
+
+/* Every frequency arrives, from the first one after power-on, with anything in the FIFOs. */
+static void test_rf_generator(void)
+{
+    /* One inside every band, then both sides of every limit, in 100 Hz. */
+    static const long list[] = {
+        300000, 725001, 1000000, 1455000, 2000000, 3000000, 4339200, 6000000, 7000000, 9123456,
+        4000, 599999, 600000, 879999, 880000, 1299999, 1300000, 1649999, 1650000, 2599999, 2600000,
+        3999999, 4000000, 5299999, 5300000, 6299999, 6300000, 7999999, 8000000, 9999999, 10000000,
+    };
+
+    for (uint32_t seed = 1; seed <= GENERATOR_SEEDS; seed++) {
+        uint32_t random = seed;
+
+        power_on_realtime(seed);
+        check_rf(3000000, "generator after power-on");
+        for (size_t i = 0; i < sizeof list / sizeof list[0]; i++) {
+            synth_set_frequency((int32_t)(list[i] * 10));
+            check_rf(list[i], "generator, bands and their limits");
+        }
+        for (int i = 0; i < 50; i++) {
+            long freq = 4000 + (long)next_random(&random, 9996001);
+
+            synth_set_frequency((int32_t)(freq * 10));
+            check_rf(freq, "generator, random steps");
+        }
+        /* One after the other without a pause, as with the knob. */
+        for (long step = 0; step < 100; step++)
+            synth_set_frequency((int32_t)((1455000 + step) * 10));
+        check_rf(1455099, "generator, 100 steps at once");
+        check_value(m.rt.counts.synth_digits_lost > 16u, 0, "generator: digits lost after power-on");
+    }
+    end_realtime();
+}
+
+/* Register writes past the firmware put the dividers out of step. They come right again by themselves,
+ * and the 10 dB pad stays as it was written. */
+static void test_rf_generator_recovers(void)
+{
+    power_on_realtime(3);
+    m.eeprom[0x6BB] = 0; /* PO allowed */
+    synth_set_frequency(14550000);
+    check_rf(1455000, "generator before PO");
+
+    machine_gpib_set_remote(&m, true);
+    for (int pad_out = 0; pad_out < 2; pad_out++) {
+        gpib_send_line(pad_out ? "PO57345,176" : "PO57345,48"); /* E001: the enable, and never its end */
+        check_rf(1455000, "generator after PO to E001");
+        check_value(LAST_REG(REG_SYNTH_DATA) >> 7, pad_out, "10 dB pad after PO to E001");
+        gpib_send_line(pad_out ? "PO57345,225" : "PO57345,97"); /* E001: a digit too many */
+        check_rf(1455000, "generator after a digit by PO");
+        check_value(LAST_REG(REG_SYNTH_DATA) >> 7, pad_out, "10 dB pad after a digit by PO");
+    }
+    gpib_send_line("DU57344,0,48"); /* E000 and E001 */
+    check_rf(1455000, "generator after DU to the band too");
+    machine_gpib_set_remote(&m, false);
+    run_us(100000);
+
+    PRESS(KEY_HELP, KEY_BAR_CHART, KEY_HELP, KEY_2, KEY_9, KEY_5); /* the calibration data menu */
+    check_value(service_active(), 1, "calibration data menu");
+    PRESS(KEY_RX, KEY_5, KEY_7, KEY_3, KEY_4, KEY_5);
+    PRESS(KEY_DUPLEX, KEY_4, KEY_8, KEY_DUPLEX);
+    check_rf(1455000, "generator after the calibration data menu");
+    PRESS(KEY_TONES);
+    check_value(regmenu_active(), 1, "register menu");
+    for (int i = 0; i < 40 && !screen_has("SYNTH STROBES"); i++)
+        PRESS(KEY_FREQ_UP);
+    check_value(screen_has("SYNTH STROBES"), 1, "register menu: page of E001");
+    hal_write(REG_SYNTH_DATA, 0x30); /* out of step */
+    run_us(5000);
+    PRESS(KEY_SELECT);
+    check_rf(1455000, "generator after the register menu");
+    check_value(LAST_REG(REG_SYNTH_DATA) >> 7, 1, "10 dB pad after the register menu");
+
+    hal_write(REG_SYNTH_DATA, 0x30);
+    run_us(5000);
+    hal_write(REG_SYNTH_BAND, 0x8C);
+    hal_write(REG_SYNTH_DATA, 0x61);
+    app_init(); /* a device clear */
+    check_rf(3000000, "generator after a device clear");
+    end_realtime();
+}
+
+static void check_af(uint32_t tenths_hz, const char *what)
+{
+    machine_state state = rt_state();
+    double want = tenths_hz / 10.0, step = tenths_hz < 32768u ? 0.01 : 0.51;
+    uint8_t range = tenths_hz < 32768u ? 3 : (tenths_hz <= 100000u ? 2 : 0);
+
+    check_value(state.af_generator_locked, 1, what);
+    check_near(state.af_generator_hz, want, step, what);
+    check_value(LAST_REG(REG_ATTEN) & 0x07, range, what); /* strobe low, and the range of the count */
+}
+
+/* The PLL gets its words at power-on, and the range bits follow the frequency. */
+static void test_af_generator(void)
+{
+    static const uint32_t list[] = {
+        200, 299, 300, 670, 999, 1000, 2999, 3000, 4000, 9999, 10000, 10001, 29999, 30000, 32767, 32768,
+        32770, 40000, 99990, 100000, 100010, 163830, 163840, 163850, 199990, 200000,
+    };
+
+    for (uint32_t seed = 1; seed <= GENERATOR_SEEDS; seed++) {
+        uint32_t random = seed;
+
+        power_on_realtime(seed);
+        check_af(10000, "AF generator after power-on");
+        uint8_t others = LAST_REG(REG_ATTEN) & 0xF8u;
+        for (size_t i = 0; i < sizeof list / sizeof list[0] + 50; i++) {
+            size_t fixed = sizeof list / sizeof list[0];
+            modulation_state state = {.deviation = 15000u,
+                                      .freq = i < fixed ? list[i] : 200u + next_random(&random, 199801u)};
+
+            modulation_apply(&state);
+            check_af(state.freq, "AF generator frequency");
+            check_value(LAST_REG(REG_ATTEN) & 0xF8u, others, "attenuator and sockets after an AF change");
+        }
+    }
+
+    /* By the keys: MOD FREQ in the receiver test, then the AF generator in the transmitter test. */
+    PRESS(KEY_SET_MOD, KEY_FREQ, KEY_1, KEY_2, KEY_POINT, KEY_5, KEY_KHZ);
+    check_af(125000, "MOD FREQ 12.5 kHz");
+    PRESS(KEY_LEVEL, KEY_3, KEY_KHZ); /* the level of the modulation */
+    PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_4, KEY_0, KEY_DBM);
+    check_af(125000, "MOD FREQ after a level change");
+    PRESS(KEY_TX);
+    check_af(10000, "AF generator, 1 kHz");
+    PRESS(KEY_AF_GEN, KEY_FREQ, KEY_4, KEY_KHZ);
+    check_af(40000, "AF generator, 4 kHz");
+    PRESS(KEY_RX);
+    check_af(125000, "MOD FREQ after the transmitter test");
+
+    /* A strobe left on by PO would let every count into the PLL; a device clear programs it again. */
+    hal_write(REG_ATTEN, LAST_REG(REG_ATTEN) | 0x04u);
+    hal_write(REG_AF_COUNT_LOW, 0x07);
+    app_init();
+    check_af(10000, "AF generator after a device clear");
+    end_realtime();
+}
+
+static int af_out_early;
+static void note_af_out(void) { af_out_early = LAST_REG(REG_AF_RANGE_DAC); }
+
+/* The register of the AF GEN OUTPUT level holds anything at power-on: zero first, then 10 mV. */
+static void test_af_output_at_power_on(void)
+{
+    LAST_REG(REG_AF_RANGE_DAC) = 0xFF;
+    LAST_REG(REG_ROUTING) = 0x00;
+    af_out_early = -1;
+    delay_hook = note_af_out;
+    app_power_on();
+    check_value(af_out_early, 0, "AF GEN OUTPUT during power-on");
+    check_value(LAST_REG(REG_AF_RANGE_DAC), 10, "AF GEN OUTPUT after power-on: 10 mV");
+    check_value(LAST_REG(REG_ROUTING) & 0x70u, 0x30, "AF GEN OUTPUT after power-on: 1 mV per count, fixed source");
+}
+
+/* From here on the pads are in: see level_init, which has them out for a moment with the DAC at zero. */
+static void watch_after_pads(void)
+{
+    socket_peak[0] = socket_peak[1] = SOCKET_OFF;
+    watch_peaks = 1;
+}
+
+static void check_peaks(int allowed, const char *what)
+{
+    watch_peaks = 0;
+    for (int bnc = 0; bnc < 2; bnc++)
+        if (socket_peak[bnc] > allowed) {
+            printf("FAIL: %s: level %.1f dB above the one set\n", what, (socket_peak[bnc] - allowed) / 10.0);
+            failures++;
+        }
+}
+
+/* The level shares registers with both generators: the 10 dB pad with the digits for the dividers, the
+ * other pads and the sockets with the PLL and the range of the AF generator. Setting a generator up or
+ * changing its frequency never gives more level than is set, at any write. */
+static void test_level_with_generators(void)
+{
+    static const uint8_t digits[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
+    uint8_t calibration[0x17];
+    uint32_t random = 2955;
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration);
+
+    delay_hook = watch_after_pads;
+    app_power_on();
+    int level = socket_level(0);
+    check_peaks(level, "power-on");
+    check_value(level <= -800, 1, "the level after power-on is low"); /* -100 dBm less the socket pad */
+
+    for (int tenths = 0; tenths < 1300; tenths += 7) {
+        PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, digits[tenths / 1000], digits[tenths / 100 % 10],
+              digits[tenths / 10 % 10], KEY_POINT, digits[tenths % 10], KEY_DBM);
+        for (int n = 0; n < 8; n++)
+            PRESS(KEY_DELETE); /* a level out of range stays on the screen */
+        int before[2] = {socket_level(0), socket_level(1)};
+        uint8_t atten = LAST_REG(REG_ATTEN) & 0xF8u;
+
+        watch_after_pads();
+        synth_set_frequency((int32_t)(40000 + next_random(&random, 99960000)));
+        synth_recover();
+        modulation_init();
+        for (int i = 0; i < 4; i++) {
+            modulation_state state = {.deviation = 15000u, .freq = 200u + next_random(&random, 199801u)};
+
+            modulation_apply(&state);
+        }
+        watch_peaks = 0;
+        for (int bnc = 0; bnc < 2; bnc++)
+            if (socket_peak[bnc] != before[bnc] || socket_level(bnc) != before[bnc])
+                check_value(socket_peak[bnc], before[bnc], "level while the generators change");
+        check_value(LAST_REG(REG_ATTEN) & 0xF8u, atten, "attenuator and sockets after the generators change");
+        if (tenths % 3 == 0)
+            PRESS(KEY_SELECT);
+    }
+
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+}
+
 static void read_screen_lines(FILE *f, char lines[][LINE_SIZE], int count)
 {
     for (int i = 0; i < count; i++) {
@@ -3816,6 +4063,11 @@ int main(int argc, char **argv)
         test_rf_counter_waits();
         test_shared_socket();
         test_transmitter_settings_kept();
+        test_rf_generator();
+        test_rf_generator_recovers();
+        test_af_generator();
+        test_af_output_at_power_on();
+        test_level_with_generators();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

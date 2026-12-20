@@ -432,7 +432,9 @@ void app_init(void)
     readings_clear();
     level_entered(); /* no hysteresis from the level before a device clear */
     output_rf_level();
+    synth_init(); /* after the level, since the frequency is undefined meanwhile */
     output_rf_freq();
+    modulation_init();
     apply_modulation();
     meter_init();
     meter_set_mode((param_get(PARAM_SN_DEFAULT) & 1u) ? MEASURE_SN : MEASURE_SINAD);
@@ -2221,6 +2223,7 @@ void app_power_on(void)
     control_set(CONTROL_NOVRAM_RECALL, CONTROL_NOVRAM_RECALL);
     for (uint8_t i = 0; i < SETTINGS_IMAGE_SIZE; i++)
         last_session[i] = hal_read((uint16_t)(NOVRAM_START + i));
+    modulation_silence(); /* the DACs of the AF generator start with anything */
     level_init();
     /* HOLD DISPLAY held while switching on waits for new firmware: a way in when a firmware
      * does not answer over USB. Only after the recall, since the NOVRAM saves its RAM again
