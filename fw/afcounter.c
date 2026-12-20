@@ -21,6 +21,8 @@
 #define READING_US 250000u   /* the periods seen over this time make one reading */
 #define NO_SIGNAL_US 500000u /* without a period for this long, the reading is "no signal" */
 
+#define MAX_HZ 200000.0 /* ten times the audio range: above it, a period is a glitch */
+
 static struct {
     uint8_t samples, reported_none, maybe_none;
     uint16_t last_count;
@@ -62,7 +64,8 @@ double afcounter_hz(void)
 
 /*
  * The counter stands at 2 without edges, but also for a moment (0.2 us, 2 us below about 800 Hz)
- * after every edge. One 2 therefore tells nothing: the caller waits for the next one.
+ * after every edge. One 2 therefore tells nothing: the caller waits for the next one. The first edge
+ * after a pause copies the 2 to the hold register, so a period of 2 is not a measured one.
  */
 uint8_t afcounter_sample(double *hz)
 {
@@ -71,22 +74,21 @@ uint8_t afcounter_sample(double *hz)
     hal_write(REG_TIMER_CONTROL, CMD_SAVE_COUNTER3);
     uint16_t count = read_hold();
 
+    uint8_t stale = period == counter.last_count;
+    counter.last_count = count;
     if (count == COUNT_NO_EDGES) {
         if (!counter.maybe_none) {
             counter.maybe_none = 1;
             return 0;
         }
-        counter.last_count = COUNT_NO_EDGES;
         *hz = 0.0;
         return 1;
     }
     counter.maybe_none = 0;
-    uint8_t stale = period == counter.last_count;
-    counter.last_count = count;
-    if (stale || period == 0)
+    if (stale || period <= COUNT_NO_EDGES)
         return 0;
     *hz = clock_for_range(range) / period;
-    return 1;
+    return *hz <= MAX_HZ;
 }
 
 uint8_t afcounter_poll(void)

@@ -4135,6 +4135,44 @@ static void test_af_counter_time(void)
     end_realtime();
 }
 
+/* Short signals with pauses in between. The count stands at 2 in a pause, and the first edge after it
+ * copies that 2 to the hold register: it is not a period. What was made of it, 25000.000kHz, was also
+ * one character too long for its field, and the z stayed in the line below. */
+static void test_af_counter_after_pauses(void)
+{
+    double highest = 0.0;
+    int below = 0;
+
+    power_on_realtime(5);
+    for (unsigned i = 0; i < 600; i++) {
+        machine_set_af_input(&m, 0.5, 5000.0, 20.0);
+        run_us(4000 + i * 7919u % 30000u);
+        highest = afcounter_hz() > highest ? afcounter_hz() : highest;
+        machine_set_af_input(&m, 0.0, 0.0, 20.0);
+        run_us(125000 + i * 104729u % 30000u);
+        highest = afcounter_hz() > highest ? afcounter_hz() : highest;
+        screen_flush_all();
+        below += m.screen[12][0] != ' ';
+    }
+    check_value(highest > 1000.0 && highest < 5100.0, 1, "AF counter, short signals of 5 kHz: no reading above it");
+    check_value(below, 0, "AF counter, short signals: nothing in the line below the reading");
+    end_realtime();
+}
+
+/* A field ends at the right edge of the screen, whatever its text. */
+static void test_field_at_the_edge(void)
+{
+    screen_clear();
+    print_field(29, 11, "25000.000kHz", 11);
+    screen_flush_all();
+    check_value(m.screen[11][39], 'H', "field at the edge: last cell of its line");
+    check_value(m.screen[12][0], ' ', "field at the edge: the line below");
+    screen_clear();
+    print_field(29, 11, "1.000kHz", 11);
+    screen_flush_all();
+    check_value(m.screen[12][0], ' ', "field at the edge: padding stays in its line");
+}
+
 /* A sequence of the five CCIR tones with the same length each, without pauses, as the transmitter test sends. */
 static void test_tones_by_length(void)
 {
@@ -4883,6 +4921,8 @@ int main(int argc, char **argv)
         test_level_with_generators();
         test_key_polling();
         test_af_counter_time();
+        test_af_counter_after_pauses();
+        test_field_at_the_edge();
         test_tones_by_length();
         test_screen_sends_changes_only();
         test_screen_heals();

@@ -36,12 +36,16 @@ char *put_radians(char *out, uint32_t ten_thousandths)
 
 void print_field(uint8_t col, uint8_t row, const char *text, uint8_t width)
 {
+    char line[SCREEN_COLS + 1];
     uint8_t used = 0;
-    const char *p = text;
 
-    while (*p++)
+    /* A longer text ends at the edge: what went on in the next line, nobody would erase there. */
+    while (text[used] && col + used < SCREEN_COLS) {
+        line[used] = text[used];
         used++;
-    screen_print(col, row, text);
+    }
+    line[used] = 0;
+    screen_print(col, row, line);
     while (used < width)
         screen_put((uint8_t)(col + used++), row, ' ');
 }
