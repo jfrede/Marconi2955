@@ -1651,7 +1651,8 @@ static void test_eeprom_writes_only_changes(void)
     check_value((long)(m.eeprom_writes - writes), 0, "STORE of the same settings: no byte written");
     s.rf_hz = 123460000u;
     settings_store(1, &s);
-    check_value(m.eeprom_writes - writes >= 1 && m.eeprom_writes - writes <= 4, 1, "STORE of a new frequency: its bytes only");
+    check_value(m.eeprom_writes - writes >= 1 && m.eeprom_writes - writes <= 4, 1,
+                "STORE of a new frequency: its bytes only");
 
     machine_gpib_set_remote(&m, true);
     m.eeprom[PARAM_LEVEL_EMF - 0xF000u] = 0;
@@ -1712,8 +1713,9 @@ static void test_gpib_limits(void)
     check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0x28, "a value above 65535: data error");
     gpib_send_line("PG");
 
-    snprintf(line, sizeof line, "%s%s", "PO65280,92", ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
-             ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,");
+    strcpy(line, "PO65280,92");
+    memset(line + 10, ',', 134);
+    line[144] = 0;
     gpib_send_line(line);
     check_value(m.ram[RAM_FF00], 90, "a line too long is dropped, its start too");
     check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0x21, "a line too long: overflow");
@@ -4719,8 +4721,8 @@ static void test_tones_by_length(void)
     end_realtime();
 }
 
-/* One tone of 70 s, more periods than 16 bits count. The count ran over to 0 and the mean divided by it; the rest of the
- * tone still came through, so only a build with -fsanitize=float-divide-by-zero tells the difference. */
+/* One tone of 70 s, more periods than 16 bits count. The count ran over to 0 and the mean divided by it; the rest
+ * of the tone still came through, so only a build with -fsanitize=float-divide-by-zero tells the difference. */
 static void test_long_tone(void)
 {
     char text[32];
