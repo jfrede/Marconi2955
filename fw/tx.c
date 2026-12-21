@@ -349,6 +349,21 @@ static void tune_receiver(double hz)
         strobe_tuning_word((uint8_t)(((word >> (nibble * 4u)) & 0x0Fu) | (nibble << 4)));
 }
 
+/* The receiver follows a transmitter that has moved, after RETUNE_READINGS readings in a row that are off. */
+static void follow_transmitter(double hz)
+{
+    double error = hz - tx.tuned_hz;
+
+    if (hz > TUNE_MIN_HZ && (error < 0 ? -error : error) > RETUNE_HZ) {
+        if (--tx.retune_left == 0) {
+            tune_receiver(hz);
+            tx.retune_left = RETUNE_READINGS;
+        }
+    } else {
+        tx.retune_left = RETUNE_READINGS;
+    }
+}
+
 /* ---- measurement --------------------------------------------------------------------- */
 
 static void apply_power_range(uint8_t range)
@@ -958,14 +973,26 @@ static void draw_cursor(void)
     tx.cursor_shown = 1;
 }
 
-static void draw_mod_bars(void)
+/* The bars of the positive and negative peaks, at the columns of the transmitter test or of DUPLEX. */
+static void init_mod_bars(uint8_t title_col, uint8_t bar_col, uint8_t scale_col, uint8_t unit_col, uint8_t neg_bar_col)
 {
     static const uint8_t ranges[4][2] = {{0, 0}, {BAR_SCALE_10, BAR_SCALE_100}, {2, BAR_SCALE_30}, {2, BAR_SCALE_10}};
 
-    screen_print(MOD_TITLE_COL, BAR_TITLE_ROW, tx.mod == MOD_FM ? "FM" : (tx.mod == MOD_AM ? "AM" : MOD_TITLE_PHASE));
-    bargraph_init(&mod_bar, MOD_BAR_COL, MOD_BAR_COL + 1, MOD_SCALE_COL, MOD_UNIT_COL,
-                  ranges[tx.mod][0], ranges[tx.mod][1], 0);
-    bargraph_init_mirrored(&mod_neg_bar, MOD_NEG_BAR_COL);
+    screen_print(title_col, BAR_TITLE_ROW, tx.mod == MOD_FM ? "FM" : (tx.mod == MOD_AM ? "AM" : MOD_TITLE_PHASE));
+    bargraph_init(&mod_bar, bar_col, (uint8_t)(bar_col + 1u), scale_col, unit_col, ranges[tx.mod][0],
+                  ranges[tx.mod][1], 0);
+    bargraph_init_mirrored(&mod_neg_bar, neg_bar_col);
+}
+
+static void draw_mod_bars(void)
+{
+    init_mod_bars(MOD_TITLE_COL, MOD_BAR_COL, MOD_SCALE_COL, MOD_UNIT_COL, MOD_NEG_BAR_COL);
+}
+
+/* The unit beside the modulation bar, in its three places. */
+static const char *mod_bar_unit(void)
+{
+    return tx.mod == MOD_FM ? "kHz" : (tx.mod == MOD_AM ? "%  " : "RAD");
 }
 
 static void draw_power_bar(void)
@@ -1089,7 +1116,7 @@ static void draw_readings(void)
 
     bargraph_update(&power_bar, tx.power_mw, unit);
     if (!tx.mod_outdated) {
-        bargraph_update(&mod_bar, tx.mod_peak_pos, tx.mod == MOD_FM ? "kHz" : (tx.mod == MOD_AM ? "%  " : "RAD"));
+        bargraph_update(&mod_bar, tx.mod_peak_pos, mod_bar_unit());
         bargraph_update_mirrored(&mod_neg_bar, &mod_bar, tx.mod_peak_neg);
         draw_peak_values();
     }
@@ -1368,21 +1395,8 @@ void tx_poll(uint8_t update_display)
         tx.steady = tx.have_measurement && hz - tx.measured_hz < STEADY_HZ && tx.measured_hz - hz < STEADY_HZ;
         tx.measured_hz = hz;
         tx.have_measurement = 1;
-        if (!tx.manual) {
-            if (hz > TUNE_MIN_HZ) {
-                double error = hz - tx.tuned_hz;
-                if ((error < 0 ? -error : error) > RETUNE_HZ) {
-                    if (--tx.retune_left == 0) {
-                        tune_receiver(hz);
-                        tx.retune_left = RETUNE_READINGS;
-                    }
-                } else {
-                    tx.retune_left = RETUNE_READINGS;
-                }
-            } else {
-                tx.retune_left = RETUNE_READINGS;
-            }
-        }
+        if (!tx.manual)
+            follow_transmitter(hz);
         if (update_display) {
             draw_frequency();
             draw_offset();
@@ -1402,20 +1416,27 @@ static void entry_add(char c)
     tx.entry[tx.entry_len] = 0;
 }
 
-static void finish_rf_freq(int32_t scale_tenths, const char *unit)
+uint8_t tx_set_manual_frequency(const char *entry, uint8_t entry_len, int32_t scale, const char *unit)
 {
     int32_t value;
 
-    if (!parse_entry(tx.entry, tx.entry_len, scale_tenths, &value))
-        return;
+    if (!scale || !parse_entry(entry, entry_len, scale, &value))
+        return 0;
     double hz = value * 10.0;
     if (hz < TUNE_MIN_HZ || hz > TUNE_MAX_HZ)
+        return 0;
+    put_text(put_text(tx.manual_text, entry), unit);
+    tx.manual = 1;
+    tune_receiver(hz);
+    return 1;
+}
+
+static void finish_rf_freq(int32_t scale_tenths, const char *unit)
+{
+    if (!tx_set_manual_frequency(tx.entry, tx.entry_len, scale_tenths, unit))
         return;
     tx.group = GROUP_NONE;
     tx.field = FIELD_NONE;
-    put_text(put_text(tx.manual_text, tx.entry), unit);
-    tx.manual = 1;
-    tune_receiver(hz);
     entry_clear();
 }
 
@@ -2065,12 +2086,8 @@ static char saved_manual_text[sizeof tx.manual_text];
 
 static void duplex_draw_mod_bars(void)
 {
-    static const uint8_t ranges[4][2] = {{0, 0}, {BAR_SCALE_10, BAR_SCALE_100}, {2, BAR_SCALE_30}, {2, BAR_SCALE_10}};
-
-    screen_print(DUPLEX_MOD_TITLE_COL, BAR_TITLE_ROW, tx.mod == MOD_FM ? "FM" : (tx.mod == MOD_AM ? "AM" : MOD_TITLE_PHASE));
-    bargraph_init(&mod_bar, DUPLEX_MOD_BAR_COL, DUPLEX_MOD_BAR_COL + 1, DUPLEX_MOD_SCALE_COL, DUPLEX_MOD_UNIT_COL,
-                  ranges[tx.mod][0], ranges[tx.mod][1], 0);
-    bargraph_init_mirrored(&mod_neg_bar, DUPLEX_MOD_NEG_BAR_COL);
+    init_mod_bars(DUPLEX_MOD_TITLE_COL, DUPLEX_MOD_BAR_COL, DUPLEX_MOD_SCALE_COL, DUPLEX_MOD_UNIT_COL,
+                  DUPLEX_MOD_NEG_BAR_COL);
 }
 
 static void duplex_draw_static(void)
@@ -2276,7 +2293,7 @@ static void duplex_draw_readings(void)
     print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_MOD_LEVEL, text, DUPLEX_VALUE_WIDTH);
     readings_set(READING_MOD_LEVEL, text);
     bargraph_update(&power_bar, tx.power_mw, unit);
-    bargraph_update(&mod_bar, tx.mod_peak_pos, tx.mod == MOD_FM ? "kHz" : (tx.mod == MOD_AM ? "%  " : "RAD"));
+    bargraph_update(&mod_bar, tx.mod_peak_pos, mod_bar_unit());
     bargraph_update_mirrored(&mod_neg_bar, &mod_bar, tx.mod_peak_neg);
     draw_peak_values_at(DUPLEX_PEAK_LEFT_FIRST_COL, DUPLEX_PEAK_LEFT_LAST_COL, DUPLEX_PEAK_RIGHT_COL);
 }
@@ -2298,16 +2315,7 @@ uint8_t tx_duplex_poll(uint8_t update_display)
         tx.measured_hz = hz;
         tx.have_measurement = 1;
         if (!tx.manual) {
-            double error = hz - tx.tuned_hz;
-
-            if (hz > TUNE_MIN_HZ && (error < 0 ? -error : error) > RETUNE_HZ) {
-                if (--tx.retune_left == 0) {
-                    tune_receiver(hz);
-                    tx.retune_left = RETUNE_READINGS;
-                }
-            } else {
-                tx.retune_left = RETUNE_READINGS;
-            }
+            follow_transmitter(hz);
             if (update_display) {
                 char text[20];
 
@@ -2407,21 +2415,6 @@ void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8
     }
     screen_print_reverse(DUPLEX_PORT_COL, DUPLEX_ROW_AF_LEVEL, one_port ? "ONE PORT" : "TWO PORT");
     screen_put(DUPLEX_SEPARATOR_COL, DUPLEX_ROW_AF_LEVEL - 1u, DUPLEX_SEPARATOR);
-}
-
-uint8_t tx_duplex_set_frequency(const char *entry, uint8_t entry_len, int32_t scale, const char *unit)
-{
-    int32_t value;
-
-    if (!scale || !parse_entry(entry, entry_len, scale, &value))
-        return 0;
-    double hz = value * 10.0;
-    if (hz < TUNE_MIN_HZ || hz > TUNE_MAX_HZ)
-        return 0;
-    put_text(put_text(tx.manual_text, entry), unit);
-    tx.manual = 1;
-    tune_receiver(hz);
-    return 1;
 }
 
 uint8_t tx_duplex_set_af_level(const char *entry, uint8_t entry_len, uint8_t unit_key)

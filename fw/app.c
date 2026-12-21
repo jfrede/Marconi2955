@@ -2625,7 +2625,7 @@ static uint8_t duplex_key(uint8_t code)
     case KEY_HZ:
     case KEY_DBM:
         if (app.group == GROUP_TX && app.entry_len) {
-            if (code != KEY_DBM && tx_duplex_set_frequency(app.entry, app.entry_len, code == KEY_MHZ ? 100000L
+            if (code != KEY_DBM && tx_set_manual_frequency(app.entry, app.entry_len, code == KEY_MHZ ? 100000L
                                                            : (code == KEY_KHZ ? 100L : 0L),
                                                            code == KEY_MHZ ? "MHz" : (code == KEY_KHZ ? "kHz" : "")))
                 entry_clear();

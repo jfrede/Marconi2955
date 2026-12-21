@@ -92,7 +92,8 @@ uint8_t tx_duplex_poll(uint8_t update_display);
 void tx_duplex_draw_held_readings(void);
 void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8_t freq_selected, uint8_t field,
                     const char *entry, uint8_t entry_len);
-uint8_t tx_duplex_set_frequency(const char *entry, uint8_t entry_len, int32_t scale, const char *unit);
+/* A typed transmitter frequency, scale the unit of the entry in 10 Hz; returns 0 if the receiver cannot tune to it. */
+uint8_t tx_set_manual_frequency(const char *entry, uint8_t entry_len, int32_t scale, const char *unit);
 uint8_t tx_duplex_set_af_level(const char *entry, uint8_t entry_len, uint8_t unit_key);
 void tx_duplex_set_modulation(uint8_t mod_kind);
 /* A recalled generator level in 0.1 mV; a damaged one gives the start level of 10 mV. */
