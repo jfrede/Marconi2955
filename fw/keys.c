@@ -69,6 +69,16 @@ uint8_t keys_read(void)
     }
 }
 
+int8_t keys_digit(uint8_t code)
+{
+    static const uint8_t digit_keys[10] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
+
+    for (int8_t digit = 0; digit < 10; digit++)
+        if (digit_keys[digit] == code)
+            return digit;
+    return -1;
+}
+
 /* Clears the latch. A key that went down just before is not missed: scanning it sets the latch again. */
 static void rearm_and_look(void)
 {

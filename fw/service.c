@@ -200,19 +200,9 @@ static void finish_address(void)
     end_entry();
 }
 
-static int8_t key_digit(uint8_t code)
-{
-    static const uint8_t digit_keys[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
-
-    for (uint8_t i = 0; i < sizeof digit_keys; i++)
-        if (digit_keys[i] == code)
-            return (int8_t)i;
-    return -1;
-}
-
 static void entry_key(uint8_t code)
 {
-    int8_t digit = key_digit(code);
+    int8_t digit = keys_digit(code);
     uint8_t limit = sv.mode == MODE_ADDRESS ? ADDRESS_DIGITS : DATA_DIGITS;
 
     if (code == KEY_RETURN) {

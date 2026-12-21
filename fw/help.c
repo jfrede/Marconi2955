@@ -514,11 +514,10 @@ static void cancel_atten_entry(void)
 
 static int8_t atten_entry_char(uint8_t code)
 {
-    static const uint8_t digit_keys[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
+    int8_t digit = keys_digit(code);
 
-    for (uint8_t i = 0; i < sizeof digit_keys; i++)
-        if (digit_keys[i] == code)
-            return (int8_t)('0' + i);
+    if (digit >= 0)
+        return (int8_t)('0' + digit);
     return code == KEY_POINT ? '.' : 0;
 }
 

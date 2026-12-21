@@ -2173,20 +2173,10 @@ static void prompt_show_cursor(void)
     screen_put((uint8_t)(prompt_col() + app.prompt_digits), PROMPT_ROW + 1, SCREEN_CURSOR);
 }
 
-static int8_t digit_of_key(uint8_t code)
-{
-    static const uint8_t digit_keys[10] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
-
-    for (int8_t digit = 0; digit < 10; digit++)
-        if (digit_keys[digit] == code)
-            return digit;
-    return -1;
-}
-
 /* Collects the two digits of a slot number; returns 1 if the key was used up. */
 static uint8_t prompt_key(uint8_t code)
 {
-    int8_t digit = digit_of_key(code);
+    int8_t digit = keys_digit(code);
 
     if (code == KEY_DELETE) {
         prompt_erase_cursor();
