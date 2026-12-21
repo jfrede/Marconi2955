@@ -140,24 +140,11 @@ static struct {
 
 /* ---- values ------------------------------------------------------------------------------ */
 
-static uint16_t user_word(uint8_t index)
-{
-    uint16_t address = (uint16_t)(USER_FREQ_ADDRESS + index * 2u);
-
-    return (uint16_t)(param_get(address) | ((uint16_t)param_get((uint16_t)(address + 1u)) << 8));
-}
-
 static uint32_t user_tenths(uint8_t index)
 {
-    uint16_t word = user_word(index);
+    uint16_t word = param_get_word((uint16_t)(USER_FREQ_ADDRESS + index * 2u));
 
     return (word & USER_FREQ_HZ_FLAG) ? (uint32_t)(word & ~USER_FREQ_HZ_FLAG) * 10u : word;
-}
-
-static void store_word(uint16_t address, uint16_t value)
-{
-    param_set(address, (uint8_t)value);
-    param_set((uint16_t)(address + 1u), (uint8_t)(value >> 8));
 }
 
 static uint32_t standard_tenths(uint8_t number)
@@ -175,9 +162,7 @@ static uint32_t shifted_tenths(uint8_t number)
 static uint16_t base_duration_ms(void)
 {
     if (t.standard == USER_STANDARD) {
-        uint16_t tenths = (uint16_t)(param_get(USER_DURATION_ADDRESS)
-                                     | ((uint16_t)param_get((uint16_t)(USER_DURATION_ADDRESS + 1u)) << 8));
-        return (uint16_t)(tenths / 10u);
+        return (uint16_t)(param_get_word(USER_DURATION_ADDRESS) / 10u);
     }
     return standards[t.standard].duration_ms;
 }
@@ -1098,7 +1083,7 @@ static void user_key(uint8_t code)
         } else if (code == KEY_MILLISECONDS) {
             if (parse_entry(t.entry, t.entry_len, 1, &value) && value >= (int32_t)USER_DURATION_MIN_MS
                 && value <= (int32_t)USER_DURATION_MAX_MS) {
-                store_word(USER_DURATION_ADDRESS, (uint16_t)(value * 10));
+                param_set_word(USER_DURATION_ADDRESS, (uint16_t)(value * 10));
                 blank(27, 18, 7);
                 draw_user_duration();
                 start_entry(ENTRY_USER_FREQ);
@@ -1119,7 +1104,7 @@ static void user_key(uint8_t code)
 
         if (!parse_entry(t.entry, t.entry_len, scale, &value) || value < (int32_t)USER_MIN || value > (int32_t)USER_MAX)
             return;
-        store_word((uint16_t)(USER_FREQ_ADDRESS + t.user_cursor * 2u),
+        param_set_word((uint16_t)(USER_FREQ_ADDRESS + t.user_cursor * 2u),
                    (uint32_t)value < USER_FREQ_TENTHS_LIMIT ? (uint16_t)value
                                                             : (uint16_t)(USER_FREQ_HZ_FLAG | (uint16_t)(value / 10)));
         draw_user_row(t.user_cursor);
