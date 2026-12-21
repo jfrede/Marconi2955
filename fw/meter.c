@@ -198,12 +198,16 @@ static void choose_group(void)
         meter.group--;
 }
 
+/* The notch path's step into the next group is no range of the table: it is the group's first one
+ * with its own gain bits cleared, and may lie above the top of a millivolt scope scale. */
 static void select_path(uint8_t path, uint8_t range)
 {
-    uint8_t switches = range_switches[range + meter.switch_offset];
+    uint8_t switches;
 
     if (path == PATH_NOTCH && grouped() && range == group_first() + GROUP_RANGES && meter.group < GROUP_LAST)
         switches = range_switches[group_first() + meter.switch_offset] & (uint8_t)~RANGE_MASK_E3D;
+    else
+        switches = range_switches[clamp_range(range, meter.range_bottom, meter.range_top) + meter.switch_offset];
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~RANGE_MASK_E3E) | (switches & RANGE_MASK_E3E));
     meter.e3d = (uint8_t)((meter.e3d & (uint8_t)~(RANGE_MASK_E3D | PATH_MASK))
                           | (switches & RANGE_MASK_E3D) | path);
@@ -358,7 +362,7 @@ void meter_set_filter_extra(uint8_t mask, uint8_t value)
 /* Range switches without changing the measurement path. */
 void meter_select_range(uint8_t range)
 {
-    uint8_t switches = range_switches[range];
+    uint8_t switches = range_switches[range > RANGE_TOP ? RANGE_TOP : range];
 
     meter.e3e = (uint8_t)((meter.e3e & (uint8_t)~RANGE_MASK_E3E) | (switches & RANGE_MASK_E3E));
     meter.e3d = (uint8_t)((meter.e3d & (uint8_t)~RANGE_MASK_E3D) | (switches & RANGE_MASK_E3D));
@@ -442,6 +446,10 @@ void meter_set_scope_limits(uint8_t millivolt_scale)
     meter.range_bottom = millivolt_scale ? 0u : SCOPE_V_RANGE_BOTTOM;
     meter.range_top = millivolt_scale ? SCOPE_MV_RANGE_TOP : RANGE_TOP;
     meter.switch_offset = millivolt_scale ? SCOPE_SWITCH_OFFSET : 0u;
+    /* A range from before may be outside: the notch path would take it over from the volts path. */
+    meter.volts_range = clamp_range(meter.volts_range, meter.range_bottom, meter.range_top);
+    meter.notch_range = clamp_range(meter.notch_range, meter.range_bottom, meter.range_top);
+    meter.noise_range = clamp_range(meter.noise_range, meter.range_bottom, meter.range_top);
     limit_group();
 }
 

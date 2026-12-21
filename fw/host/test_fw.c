@@ -2432,6 +2432,41 @@ static void test_sat_entry(void)
     poll_all();
 }
 
+/* A millivolt scale on the scope narrows the voltmeter's ranges. No path may keep a range from
+ * before: the notch path takes the volts path's range over, and read past the table of switch
+ * settings with it. */
+static void test_scope_scale_ranges(void)
+{
+    uint8_t values[4], sn_default = m.eeprom[PARAM_SN_DEFAULT - 0xF000u];
+
+    m.eeprom[PARAM_SN_DEFAULT - 0xF000u] = 0; /* SINAD */
+    app_init();
+    m.af_model = true;
+    m.af_volts = 20.0;
+    m.af_notch_volts = 0.2;
+    m.status_in = 0x04;
+    for (int i = 0; i < 2000; i++)
+        poll_all();
+    meter_debug(values);
+    check_value(values[1] > 5u, 1, "20 V: the volts path above the millivolt scales' top range");
+    meter_set_scope_limits(1);
+    meter_debug(values);
+    check_value(values[1] <= 5u && values[3] <= 5u, 1, "millivolt scale: both paths within its ranges");
+    for (int i = 0; i < 500; i++) {
+        poll_all();
+        meter_debug(values);
+        if (values[1] > 5u || values[3] > 6u) { /* the notch path may step one beyond */
+            check_value(values[3], 6, "millivolt scale: a range beyond the table");
+            break;
+        }
+    }
+    meter_clear_scope_limits();
+    m.af_model = false;
+    m.eeprom[PARAM_SN_DEFAULT - 0xF000u] = sn_default;
+    app_init();
+    poll_all();
+}
+
 /* Typed on the keys: a value too big for the field stays on the screen as an entry, and one with
  * more decimals than the field holds is rounded. */
 static void test_typed_values(void)
@@ -5230,6 +5265,7 @@ int main(int argc, char **argv)
         test_parse_entry();
     test_typed_values();
     test_sat_entry();
+    test_scope_scale_ranges();
         test_firmware_update();
         test_power_on_boot_loader();
         test_model_adc();
