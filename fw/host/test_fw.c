@@ -4858,12 +4858,22 @@ static void test_tones_by_length(void)
             run_us(250000);
             rt_key(KEY_RX); /* CCIR */
             run_us(250000);
+            uint8_t traced = l == 1u && seed == 1u; /* with DG1, the counter's samples follow the sequence */
+
+            if (traced) {
+                debug_text[0] = 0;
+                hal_debug_output(1);
+            }
             for (size_t i = 0; i < 5; i++) {
                 machine_set_rf_modulation(&m, 3.0, sent[i]);
                 run_us(lengths_ms[l] * 1000u);
             }
             machine_set_rf_modulation(&m, 0.0, 1000.0);
             run_us(2000000);
+            if (traced) {
+                hal_debug_output(0);
+                check_value(strncmp(debug_text, "tones 0 ", 8) == 0, 1, "TONES: the counter's samples with DG1");
+            }
             for (uint8_t i = 0; i < 5; i++) {
                 tones_received_text(i, text);
                 check_near(strtod(text, NULL) * 1000.0, sent[i], lengths_ms[l] < 40u ? sent[i] * 0.01 : 6.0, what);

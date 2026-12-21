@@ -294,7 +294,8 @@ a program uses the port. Each key press gives one line, also when the instrument
 the key and whether it counted, the time until then, how many scans of the matrix were clear,
 unsure (more than one column released the row), open or saw several keys, and the row and the
 columns that released it in all scans and in any. A press that did not count shows what went
-wrong.
+wrong. When the TONES page has decoded a sequence, the last 256 samples of the audio counter
+follow, one line each: microseconds from the first, the count, `EE00` bits 4-3 and the frequency.
 
 ## Not done yet
 

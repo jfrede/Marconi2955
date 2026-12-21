@@ -444,6 +444,46 @@ static void draw_received(void)
     }
 }
 
+/* The last samples of the counter, sent as debug messages (DG1) when a sequence has been decoded:
+ * microseconds, count, EE00 bits 4-3 and Hz. They show what the counter does at the start of a tone. */
+#define TRACE_SIZE 256u
+
+typedef struct {
+    uint32_t us;
+    uint16_t count;
+    uint8_t range;
+    float hz;
+} trace_entry;
+
+static trace_entry trace[TRACE_SIZE];
+static uint16_t trace_next, trace_count;
+
+static void trace_sample(double hz, uint32_t us)
+{
+    uint16_t count;
+    uint8_t range;
+
+    afcounter_last_raw(&count, &range);
+    trace[trace_next] = (trace_entry){us, count, range, (float)hz};
+    trace_next = (uint16_t)((trace_next + 1u) % TRACE_SIZE);
+    if (trace_count < TRACE_SIZE)
+        trace_count++;
+}
+
+static void trace_send(void)
+{
+    uint16_t first = (uint16_t)((trace_next + TRACE_SIZE - trace_count) % TRACE_SIZE);
+    uint32_t start = trace[first].us;
+
+    for (uint16_t i = 0; i < trace_count; i++) {
+        const trace_entry *s = &trace[(first + i) % TRACE_SIZE];
+
+        hal_debug("tones %lu %u %u %.1f\n", (unsigned long)(s->us - start), (unsigned)s->count,
+                  (unsigned)(s->range >> 3), (double)s->hz);
+    }
+    trace_count = 0;
+}
+
 static void decode_reset(void)
 {
     for (uint8_t i = 0; i < RECEIVED_TONES_MAX; i++)
@@ -461,6 +501,7 @@ static void decode_finish(uint32_t now)
     t.decode = DECODE_DONE;
     draw_status("");
     draw_received();
+    trace_send();
 }
 
 static void decoder_poll(void)
@@ -477,6 +518,7 @@ static void decoder_poll(void)
             decode_finish(now);
         return;
     }
+    trace_sample(hz, us);
 
     if (hz < DECODE_MIN_HZ || hz > DECODE_MAX_HZ) {
         if (t.signal_present) {

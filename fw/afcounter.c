@@ -33,7 +33,8 @@
 #define MAX_HZ 200000.0 /* ten times the audio range: above it, a period is a glitch */
 
 static struct {
-    uint8_t samples, reported_none, maybe_none;
+    uint8_t samples, reported_none, maybe_none, raw_range;
+    uint16_t raw_count;
     uint16_t last_count;
     uint32_t last_poll, reading_since, last_period;
     uint32_t span_us; /* that the last period took to measure */
@@ -87,6 +88,8 @@ uint8_t afcounter_sample(double *hz)
 
     uint8_t stale = period == counter.last_count;
     counter.last_count = count;
+    counter.raw_count = period;
+    counter.raw_range = range;
     if (count == COUNT_NO_EDGES) {
         if (!counter.maybe_none) {
             counter.maybe_none = 1;
@@ -103,6 +106,12 @@ uint8_t afcounter_sample(double *hz)
         return 0;
     counter.span_us = (uint32_t)((range == STATUS_RANGE_HIGH ? 10e6 : 1e6) / *hz);
     return 1;
+}
+
+void afcounter_last_raw(uint16_t *count, uint8_t *range)
+{
+    *count = counter.raw_count;
+    *range = counter.raw_range;
 }
 
 static void insert_sorted(float hz)
