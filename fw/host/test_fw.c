@@ -4911,6 +4911,8 @@ static void test_tones_of_25_ms(void)
         {"CCIR 1-5, pauses of 100 ms", KEY_RX, 1, 100, 100, 5, {1124.0, 1197.0, 1275.0, 1358.0, 1446.0}},
         /* Over single periods the first count after a pause is a part of one: a tone of its own once. */
         {"DZVEI 12-14 mixed, 70 ms", KEY_TONES, 0, 70, 0, 6, {885.0, 2200.0, 825.0, 1400.0, 810.0, 2000.0}},
+        /* At 2400 Hz to 885 Hz an edge of its own may split a count in two parts, one of them above the range. */
+        {"ZVEI 12-14 mixed, 70 ms", KEY_DUPLEX, 1, 70, 0, 6, {970.0, 2400.0, 885.0, 1530.0, 2600.0, 2200.0}},
     };
 
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)

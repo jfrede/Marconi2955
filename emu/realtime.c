@@ -494,10 +494,11 @@ static void receiver_word(machine *m)
 
 /* Counter 3 counts a clock over one period of the audio signal, or over ten. Timers measure every period and
  * latches take their decision at the next edge; RC filters give the choice a hysteresis (AB4 § 145-146, which
- * says about 1.2 kHz and 800 Hz). On the instrument 885 Hz and below are always single periods, 930 Hz and
- * above ten, also right after a pause; around 900 Hz both. */
+ * says about 1.2 kHz and 800 Hz). On the instrument 880 Hz and below are always single periods, 930 Hz and
+ * above ten, also right after a pause; around 900 Hz both, and 885 Hz both after a higher tone. */
 #define PERIOD_TENS_FROM_HZ 910.0
 #define PERIOD_TENS_UNTIL_HZ 895.0
+#define PERIOD_TENS_MAYBE_HZ 880.0 /* down to here either: 885 Hz stayed on ten after 2400 Hz, not after 2600 Hz */
 #define PERIOD_FAST_FROM_HZ 800.0
 #define PERIOD_FAST_CLOCK 5e6
 #define PERIOD_SLOW_CLOCK 5e5
@@ -613,7 +614,8 @@ static void detectors_run(machine *m, uint64_t elapsed)
 
 static bool period_tens(const period_counter *c, double hz)
 {
-    return hz > PERIOD_TENS_FROM_HZ || (c->tens && hz >= PERIOD_TENS_UNTIL_HZ);
+    return hz > PERIOD_TENS_FROM_HZ
+           || (c->tens && (hz >= PERIOD_TENS_UNTIL_HZ || (hz >= PERIOD_TENS_MAYBE_HZ && c->keep_tens)));
 }
 
 static uint8_t period_status(const period_counter *c, double hz)
@@ -631,8 +633,22 @@ static void period_run(machine *m, uint64_t elapsed)
     audio a = counted_audio(m);
     bool signal = a.volts >= AF_TRIGGER_MIN_VOLTS && a.hz > 0.0;
 
+    if (signal && a.hz != c->last_hz)
+        c->keep_tens = random_between(&m->rt, 0.0, 1.0) < 0.5;
     if (signal)
         c->tens = period_tens(c, a.hz);
+    /* Seen on the instrument at 2400 Hz to 885 Hz: an edge of its own after the step splits one count in two,
+     * 3363.2 and 1476.3 Hz (the mix), or after the mix 4441.7 and 1106.0 Hz (the next tone). */
+    if (signal && c->last_hz > 0.0 && a.hz < c->last_hz / 2.0 && random_between(&m->rt, 0.0, 1.0) < 0.3)
+        c->glitch_at = m->cpu.cycles + TICKS(random_between(&m->rt, 1000.0, 12000.0));
+    c->last_hz = signal ? a.hz : 0.0;
+    if (c->glitch_at && m->cpu.cycles >= c->glitch_at) {
+        c->glitch_at = 0;
+        if (signal && !c->overflowed) {
+            c->hold = (uint16_t)(c->count + 1.0);
+            c->count = 0.0;
+        }
+    }
     double clock = (a.hz > PERIOD_FAST_FROM_HZ || c->tens) && (signal || !c->slow) ? PERIOD_FAST_CLOCK
                                                                                 : PERIOD_SLOW_CLOCK;
     double edges_per_second = c->tens ? a.hz / 10.0 : a.hz;

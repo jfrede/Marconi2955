@@ -56,6 +56,9 @@ typedef struct {
     int settling;                    /* single periods after a pause that the filters still pull */
     uint64_t tail_at;                /* one more edge after the end of a signal, 0 for none */
     bool slow;                       /* after that edge on the slow clock until the next signal */
+    double last_hz;                  /* of the signal before */
+    bool keep_tens;                  /* between 880 and 895 Hz: stays on ten periods, chosen at each step */
+    uint64_t glitch_at;              /* an edge of its own after a large step down, 0 for none */
     uint16_t hold;
 } period_counter;
 
