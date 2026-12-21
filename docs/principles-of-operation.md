@@ -271,9 +271,11 @@ stable signal between 0.4 and 200 MHz, it moves to a fine gate. The fine gate co
 Every start sets the gate timer up from scratch, so the counter also recovers when the timer was left
 in an odd state. For the first millisecond after a start the firmware does not look at the status,
 which still says "done" from the time before. The transmitter test and DUPLEX start a new count when
-they begin, and the transmitter test does when SELECT changes the socket. That count starts 20 ms
-later, once the input relays have settled; a gate opened while they move counts too little. The
-main loop does not wait for it.
+they begin, and the transmitter test does when SELECT changes the socket or when the power range
+moves the pad relays. That count starts 20 ms later, once the relays have settled; a gate open
+while they move counts too little. The main loop does not wait for it. After the change to the
+transmitter test, the power range first steps to the signal, so the first count comes a few tenths
+of a second later than it would without these waits.
 
 ### Measurement cycle
 

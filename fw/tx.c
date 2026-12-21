@@ -24,6 +24,7 @@
 #include "synth.h"
 
 #define ENTRY_SIZE 13
+#define POWER_RANGE_RELAYS 0x0Cu
 #define RELAYS_SETTLE_US 20000u /* input relays switching: the RF counter waits this long */
 #define UNIT_SIZE 4
 
@@ -363,8 +364,15 @@ static void follow_transmitter(double hz)
 static void apply_power_range(uint8_t range)
 {
     static const uint8_t power_range_switches[8] = {0x00, 0x8C, 0x4C, 0x0C, 0x84, 0x44, 0x04, 0x00};
+    static uint8_t relays = 0xFFu;
     uint8_t switches = power_range_switches[range > 7 ? 7 : range];
 
+    /* The pad relays (bits 3-2) also feed the RF counter: a count whose gate was open while they
+     * moved is short. Bits 7-6 only set the meter's gain. */
+    if ((switches & POWER_RANGE_RELAYS) != relays) {
+        relays = switches & POWER_RANGE_RELAYS;
+        rfcounter_start_after(RELAYS_SETTLE_US);
+    }
     meter_set_filter_extra(0xC0u, switches);
     rfcounter_set_control(RF_CONTROL_POWER_RANGE, switches);
     level_set_power_range_bit((switches & 0x04u) != 0);

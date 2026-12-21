@@ -106,8 +106,19 @@ uint32_t hal_micros(void)
     return (uint32_t)(clock_now() * 10u / (MACHINE_CPU_HZ / 100000u));
 }
 
+/* While set: the time from a change of the relay registers to the next start of the RF counter's
+ * gate, and the counts read whose gate was open while a relay changed. */
+static int watch_gate_after_relays;
+static int64_t relay_written_us = -1;
+static int64_t gate_after_relays_min_us;
+static int gates_after_relays, gate_running, gate_spoiled, spoiled_counts_read;
+
 uint8_t hal_read(uint16_t addr)
 {
+    if (watch_gate_after_relays && addr == REG_RF_DATA && gate_running) {
+        spoiled_counts_read += gate_spoiled;
+        gate_running = 0;
+    }
     if (m.rt.on) {
         bus_cycle();
         wait_for_bus();
@@ -203,23 +214,27 @@ static void note_peaks(void)
 }
 static unsigned screen_char_writes; /* characters sent to the screen memory */
 
-/* While set: the time from a change of the relay registers to the next start of the RF counter's gate. */
-static int watch_gate_after_relays;
-static int64_t relay_written_us = -1;
-static int64_t gate_after_relays_min_us;
-static int gates_after_relays;
 
 static void note_gate_after_relays(uint16_t addr, uint8_t value)
 {
     int64_t now = (int64_t)(clock_now() * 10u / (MACHINE_CPU_HZ / 100000u));
+    uint8_t old = m.io[addr - IO_BASE];
 
-    if ((addr == REG_ATTEN || addr == REG_ROUTING) && m.io[addr - IO_BASE] != value) {
+    if (((addr == REG_ATTEN || addr == REG_ROUTING) && old != value)
+        || (addr == REG_RF_CONTROL && ((old ^ value) & 0x08u))) { /* the power range relay */
         relay_written_us = now;
-    } else if (addr == REG_TIMER_CONTROL && value == 0x22u && relay_written_us >= 0) { /* arm counter 2 */
-        if (!gates_after_relays || now - relay_written_us < gate_after_relays_min_us)
-            gate_after_relays_min_us = now - relay_written_us;
-        gates_after_relays++;
-        relay_written_us = -1;
+        gate_spoiled |= gate_running;
+    } else if (addr == REG_TIMER_CONTROL && value == 0xC2u) { /* disarm counter 2: a new start */
+        gate_running = 0;
+    } else if (addr == REG_TIMER_CONTROL && value == 0x22u) { /* arm counter 2 */
+        gate_running = 1;
+        gate_spoiled = 0;
+        if (relay_written_us >= 0) {
+            if (!gates_after_relays || now - relay_written_us < gate_after_relays_min_us)
+                gate_after_relays_min_us = now - relay_written_us;
+            gates_after_relays++;
+            relay_written_us = -1;
+        }
     }
 }
 
@@ -3433,7 +3448,7 @@ static void test_rf_gate_after_relays(void)
     power_on_realtime(1);
     run_us(1000000);
     relay_written_us = -1;
-    gates_after_relays = 0;
+    gates_after_relays = gate_running = gate_spoiled = spoiled_counts_read = 0;
     watch_gate_after_relays = 1;
     machine_press_key(&m, 0, 0, ticks(80000)); /* TX */
     run_us(600000);
@@ -3444,6 +3459,7 @@ static void test_rf_gate_after_relays(void)
     run_us(600000);
     watch_gate_after_relays = 0;
     check_value(gates_after_relays >= 3, 1, "the RF counter starts after each switch");
+    check_value(spoiled_counts_read, 0, "no count read whose gate was open while a relay changed");
     check_value(gate_after_relays_min_us >= 20000, 1, "the RF counter's gate opens 20 ms after the relays");
     if (gate_after_relays_min_us < 20000)
         printf("  shortest: %lld us after a relay write\n", (long long)gate_after_relays_min_us);
@@ -4741,6 +4757,10 @@ static void test_field_at_the_edge(void)
     check_value(m.screen[12][0], ' ', "field at the edge: padding stays in its line");
 }
 
+/* The TONES page holds the receiver's tuning, so it opens once the receiver has tuned itself: after
+ * three counts, the first of them after the power range relays have settled, about 1.2 s. */
+#define TUNED_AFTER_TX_US 1500000u
+
 /* A sequence of the five CCIR tones with the same length each, without pauses, as the transmitter test sends. */
 static void test_tones_by_length(void)
 {
@@ -4756,7 +4776,7 @@ static void test_tones_by_length(void)
             power_on_realtime(seed);
             machine_set_rf_input(&m, 145500000u, 1000.0, false);
             rt_key(KEY_TX);
-            run_us(1000000);
+            run_us(TUNED_AFTER_TX_US);
             rt_key(KEY_TONES);
             run_us(250000);
             rt_key(KEY_RX); /* CCIR */
@@ -4786,7 +4806,7 @@ static void test_long_tone(void)
     power_on_realtime(1);
     machine_set_rf_input(&m, 145500000u, 1000.0, false);
     rt_key(KEY_TX);
-    run_us(1000000);
+    run_us(TUNED_AFTER_TX_US);
     rt_key(KEY_TONES);
     run_us(250000);
     rt_key(KEY_RX); /* CCIR */
