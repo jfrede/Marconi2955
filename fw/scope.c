@@ -54,6 +54,12 @@ static const char *const vertical_labels[VERTICAL_COUNT] = {
     "10 ", "20 ", "50 ", "100", "200", "500", "1  ", "2  ", "5  ", "10 ", "20 ",
 };
 
+/* The vertical scales each kind of trace can step through. */
+static const uint8_t vertical_first[SCOPE_PM + 1] = {0, VERTICAL_FIRST_AM, VERTICAL_FIRST_AM, VERTICAL_FIRST_PM};
+static const uint8_t vertical_last[SCOPE_PM + 1] = {
+    VERTICAL_COUNT - 1u, VERTICAL_LAST_AM, VERTICAL_LAST_TX, VERTICAL_LAST_TX,
+};
+
 /* Counter 5 load value for each timebase step; the first runs with the counter's fixed clock. */
 static const uint16_t timebase_counts[TIMEBASE_COUNT] = {
     0, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000,
@@ -263,11 +269,10 @@ void scope_show(scope_kind kind, uint8_t ac_coupled)
 
 void scope_step_vertical(int8_t direction)
 {
-    static const uint8_t first[SCOPE_PM + 1] = {0, VERTICAL_FIRST_AM, VERTICAL_FIRST_AM, VERTICAL_FIRST_PM};
-    static const uint8_t last[SCOPE_PM + 1] = {VERTICAL_COUNT - 1u, VERTICAL_LAST_AM, VERTICAL_LAST_TX, VERTICAL_LAST_TX};
     uint8_t *vertical = &scope.vertical[scope.kind];
 
-    if ((direction > 0 && *vertical >= last[scope.kind]) || (direction < 0 && *vertical <= first[scope.kind]))
+    if ((direction > 0 && *vertical >= vertical_last[scope.kind])
+        || (direction < 0 && *vertical <= vertical_first[scope.kind]))
         return;
     *vertical = (uint8_t)(*vertical + direction);
     apply_vertical();
@@ -297,12 +302,9 @@ void scope_get_settings(uint8_t *timebase, uint8_t vertical[SCOPE_PM + 1], uint8
 
 void scope_set_settings(uint8_t timebase, const uint8_t vertical[SCOPE_PM + 1], uint8_t single)
 {
-    static const uint8_t first[SCOPE_PM + 1] = {0, VERTICAL_FIRST_AM, VERTICAL_FIRST_AM, VERTICAL_FIRST_PM};
-    static const uint8_t last[SCOPE_PM + 1] = {VERTICAL_COUNT - 1u, VERTICAL_LAST_AM, VERTICAL_LAST_TX, VERTICAL_LAST_TX};
-
     scope.timebase = timebase < TIMEBASE_COUNT ? timebase : 0u;
     scope.single_sweep = single;
     for (uint8_t i = 0; i <= SCOPE_PM; i++)
-        if (vertical[i] >= first[i] && vertical[i] <= last[i])
+        if (vertical[i] >= vertical_first[i] && vertical[i] <= vertical_last[i])
             scope.vertical[i] = vertical[i];
 }
