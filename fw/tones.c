@@ -444,7 +444,8 @@ static void draw_received(void)
     }
 }
 
-/* The last samples of the counter, sent as debug messages (DG1) when a sequence has been decoded:
+/* The last samples of the counter, sent as debug messages (DG1) when a sequence has been decoded (of a silence
+ * only its first sample):
  * microseconds, count, EE00 bits 4-3 and Hz. They show what the counter does at the start of a tone. */
 #define TRACE_SIZE 256u
 
@@ -463,6 +464,8 @@ static void trace_sample(double hz, uint32_t us)
     uint16_t count;
     uint8_t range;
 
+    if (hz == 0.0 && trace_count && trace[(trace_next + TRACE_SIZE - 1u) % TRACE_SIZE].hz == 0.0f)
+        return; /* of a silence only its start */
     afcounter_last_raw(&count, &range);
     trace[trace_next] = (trace_entry){us, count, range, (float)hz};
     trace_next = (uint16_t)((trace_next + 1u) % TRACE_SIZE);
