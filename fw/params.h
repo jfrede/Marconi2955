@@ -19,6 +19,7 @@
 #define PARAM_POWER_ON_RECALL 0xF693u /* one byte, 1: power-on brings back the last session; else: defaults */
 
 uint8_t param_get(uint16_t address);
+/* For EEPROM addresses only: writes a byte that differs, and waits for the EEPROM. */
 void param_set(uint16_t address, uint8_t value);
 void param_toggle(uint16_t address);
 

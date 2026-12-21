@@ -1631,6 +1631,46 @@ static void gpib_send_line(const char *text)
         poll_all();
 }
 
+/* An EEPROM byte that holds the value already is not written again: STORE of the same settings, SE, EM and PO of a byte
+ * as it is. The original writes all 45 bytes of a STORE each time, 10 ms each. */
+static void test_eeprom_writes_only_changes(void)
+{
+    static uint8_t saved[sizeof m.eeprom];
+    instrument_settings s;
+    uint64_t writes;
+
+    memcpy(saved, m.eeprom, sizeof saved);
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0;
+    app_init();
+    poll_all();
+    app_get_settings(&s);
+    s.rf_hz = 123450000u;
+    check_value(settings_store(1, &s), 1, "STORE 01");
+    writes = m.eeprom_writes;
+    check_value(settings_store(1, &s), 1, "STORE 01 again");
+    check_value((long)(m.eeprom_writes - writes), 0, "STORE of the same settings: no byte written");
+    s.rf_hz = 123460000u;
+    settings_store(1, &s);
+    check_value(m.eeprom_writes - writes >= 1 && m.eeprom_writes - writes <= 4, 1, "STORE of a new frequency: its bytes only");
+
+    machine_gpib_set_remote(&m, true);
+    m.eeprom[PARAM_LEVEL_EMF - 0xF000u] = 0;
+    writes = m.eeprom_writes;
+    gpib_send_line("SEEM");
+    gpib_send_line("SEEM");
+    check_value((long)(m.eeprom_writes - writes), 1, "SE and EM twice: only the first EM written");
+    writes = m.eeprom_writes;
+    gpib_send_line("PO63160,1");  /* F6B8, as EM left it */
+    check_value((long)(m.eeprom_writes - writes), 0, "PO of an EEPROM byte as it is: not written");
+    gpib_send_line("PO63160,0");
+    check_value((long)(m.eeprom_writes - writes), 1, "PO of an EEPROM byte that changes: written");
+    machine_gpib_set_remote(&m, false);
+
+    memcpy(m.eeprom, saved, sizeof saved);
+    app_init();
+    poll_all();
+}
+
 /* Without the line sync, from a fault on the video board, a screen write waits only so long and then goes on, with
  * the sync bit stuck low or high: 1000 reads of the status, SYNC_READS in hal_screen.c. */
 static void test_screen_wait_without_sync(void)
@@ -5380,6 +5420,7 @@ int main(int argc, char **argv)
         test_level_entry_errors();
         test_gpib_limits();
         test_screen_wait_without_sync();
+        test_eeprom_writes_only_changes();
         test_restore_screen();
         test_device_clear_in_menus();
         test_settings_wait_for_menu();

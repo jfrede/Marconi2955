@@ -9,8 +9,11 @@ uint8_t param_get(uint16_t address)
     return hal_read(address);
 }
 
+/* A byte that holds the value already is not written again: that spares the EEPROM, and the wait. */
 void param_set(uint16_t address, uint8_t value)
 {
+    if (hal_read(address) == value)
+        return;
     hal_write(address, value);
     hal_delay_ms(EEPROM_WRITE_MS);
 }

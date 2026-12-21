@@ -547,7 +547,7 @@ static uint8_t atten_entry_key(uint8_t code)
         int16_t value = atten_entry_value();
 
         if (!atten_entry_len && atten_knob_used) {
-            if (atten_knob_value != attenuator_at(atten_entry_row)) /* spares the EEPROM */
+            if (atten_knob_value != attenuator_at(atten_entry_row)) /* else the bytes stay, the original's form too */
                 store_attenuator_at(atten_entry_row, atten_knob_value);
             cancel_atten_entry();
             return 1;

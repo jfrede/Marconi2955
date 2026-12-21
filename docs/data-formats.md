@@ -130,6 +130,7 @@ Images written by the original firmware pass it.
 | `F7A9` | Non-zero: 600 ohm dBm accessory fitted |
 | `F7AA` | Power meter correction, high bands |
 
-Wait 10 ms after each EEPROM write.
+Wait 10 ms after each EEPROM write. Our firmware writes only the bytes that change, also for STORE and
+`PO`/`DU`, and waits only after those.
 
 These values belong to one particular instrument. Back them up before experimenting.

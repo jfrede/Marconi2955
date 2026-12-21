@@ -7,7 +7,6 @@
 
 #define EEPROM_SLOTS 0xF000u
 #define SLOT_SIZE 45u
-#define EEPROM_WRITE_MS 10u
 
 /* Offsets within a slot. */
 #define OFS_RF_FREQ 0u
@@ -309,10 +308,8 @@ uint8_t settings_store(uint8_t slot, const instrument_settings *settings)
     if (!slot_valid(slot) || hal_read(PARAM_STORE_DISABLE))
         return 0;
     encode(bytes, settings);
-    for (uint8_t i = 0; i < SLOT_SIZE; i++) {
-        hal_write((uint16_t)(address + i), bytes[i]);
-        hal_delay_ms(EEPROM_WRITE_MS);
-    }
+    for (uint8_t i = 0; i < SLOT_SIZE; i++)
+        param_set((uint16_t)(address + i), bytes[i]);
     return 1;
 }
 

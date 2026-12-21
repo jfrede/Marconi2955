@@ -83,7 +83,6 @@
 #define MEMORY_READ_START 0xE000u
 #define EEPROM_START 0xF000u
 #define EEPROM_END 0xF800u
-#define EEPROM_WRITE_MS 10u
 #define MAX_POKE_BYTES 64u
 #define SETTINGS_RAM 0xEC00u
 #define SETTINGS_RAM_END (SETTINGS_RAM + SETTINGS_IMAGE_SIZE)
@@ -581,14 +580,14 @@ static void poke_memory(uint8_t max_bytes)
         if (address >= SETTINGS_RAM && address < SETTINGS_RAM_END) {
             gpib.settings_image[address - SETTINGS_RAM] = (uint8_t)value;
             gpib.settings_received = 1;
+        } else if (address >= EEPROM_START && address < EEPROM_END) {
+            param_set(address, (uint8_t)value);
         } else {
             hal_write(address, (uint8_t)value);
             screen_register_written(address);
             if (address == REG_SYNTH_DATA)
                 synth_written = 1;
         }
-        if (address >= EEPROM_START && address < EEPROM_END)
-            hal_delay_ms(EEPROM_WRITE_MS);
         address++;
         count++;
     }
@@ -654,12 +653,6 @@ static void restore_screen(void)
     if (received)
         settings_from_image(gpib.settings_image, &settings);
     app_return_to_measuring(received ? &settings : NULL);
-}
-
-static void write_poke_flag(uint8_t value)
-{
-    hal_write(PARAM_STORE_DISABLE, value);
-    hal_delay_ms(EEPROM_WRITE_MS);
 }
 
 static void reading_command(void)
@@ -776,10 +769,10 @@ static void run_command(char first, char second)
         poke_memory(MAX_POKE_BYTES);
         break;
     case ('S' << 8) | 'E':
-        write_poke_flag(0);
+        param_set(PARAM_STORE_DISABLE, 0);
         break;
     case ('S' << 8) | 'D':
-        write_poke_flag(1);
+        param_set(PARAM_STORE_DISABLE, 1);
         break;
     case ('P' << 8) | 'G':
         port()->output_head = port()->output_tail;
@@ -793,8 +786,7 @@ static void run_command(char first, char second)
         break;
     case ('P' << 8) | 'D':
     case ('E' << 8) | 'M':
-        hal_write(PARAM_LEVEL_EMF, first == 'E');
-        hal_delay_ms(EEPROM_WRITE_MS);
+        param_set(PARAM_LEVEL_EMF, first == 'E');
         app_level_type_changed();
         break;
     case ('C' << 8) | 'S':
