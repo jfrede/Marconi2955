@@ -5263,9 +5263,9 @@ int main(int argc, char **argv)
         test_serial();
         test_serial_opened_during_bus_line();
         test_parse_entry();
-    test_typed_values();
-    test_sat_entry();
-    test_scope_scale_ranges();
+        test_typed_values();
+        test_sat_entry();
+        test_scope_scale_ranges();
         test_firmware_update();
         test_power_on_boot_loader();
         test_model_adc();
@@ -5286,10 +5286,10 @@ int main(int argc, char **argv)
         test_transmitter_waits();
         test_duplex_deviation();
         test_rf_counter_waits();
-    test_selftest_results();
-    test_tx_freq_group();
-    test_rx_equals_tx();
-    test_rx_equals_tx_duplex();
+        test_selftest_results();
+        test_tx_freq_group();
+        test_rx_equals_tx();
+        test_rx_equals_tx_duplex();
         test_shared_socket();
         test_transmitter_settings_kept();
         test_rf_generator();
