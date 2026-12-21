@@ -100,14 +100,28 @@ void hal_debug_output(uint8_t on)
     debug_on = on != 0;
 }
 
+static void debug_vprintf(const char *format, va_list args)
+{
+    if (!debug_on)
+        return;
+    printf("# ");
+    vprintf(format, args);
+}
+
 void debug_printf(const char *format, ...)
 {
     va_list args;
 
-    if (!debug_on)
-        return;
-    printf("# ");
     va_start(args, format);
-    vprintf(format, args);
+    debug_vprintf(format, args);
+    va_end(args);
+}
+
+void hal_debug(const char *format, ...)
+{
+    va_list args;
+
+    va_start(args, format);
+    debug_vprintf(format, args);
     va_end(args);
 }

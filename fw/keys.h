@@ -69,6 +69,9 @@
 #define KEYS_PRESS_STABLE_US 5000u
 #define KEYS_RELEASE_QUIET_US 30000u
 #define KEYS_SCAN_INTERVAL_US 500u /* between two scans of the matrix while a key is down */
+/* From a change of the columns to the reading of the rows. A row that a key pulls down through a contact of some
+ * resistance falls slowly, and would still read as let go by the column before. The original leaves about 7 us. */
+#define KEYS_SETTLE_US 5u
 
 /* keys_scan returns this when more than one key is held. It is neither a press nor a release. */
 #define KEYS_MULTIPLE 0xFFu

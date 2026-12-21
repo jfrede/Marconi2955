@@ -137,6 +137,7 @@ int16_t hal_serial_read(void) { return -1; }
 uint16_t hal_serial_write(const uint8_t *data, uint16_t length) { (void)data; return length; }
 uint16_t hal_serial_session(void) { return 0; }
 void hal_debug_output(uint8_t on) { (void)on; }
+void hal_debug(const char *format, ...) { (void)format; }
 
 /* While set, our firmware stands still as in the boot loader of the RP2350 board. */
 static bool in_boot_loader;

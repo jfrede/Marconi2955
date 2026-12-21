@@ -211,6 +211,7 @@ is what the original firmware leaves, from traces in the emulator, the last what
 | Synthesizer: reading pulse | 500 us | more than 200 us, less than 1.4 ms |
 | Synthesizer: from one reading pulse to the next | 1.8 ms | 1.7 ms |
 | Receiver oscillator: strobe | 106 us | 30 ns (MC145145) |
+| Key: from a change of the columns to reading the rows | about 7 us | not known; a row pulled down through a contact falls slowly. The scan waits 5 us on top of the bus cycle (`KEYS_SETTLE_US`) |
 | Key: contact must stay the same | 40 ms | 5 ms to count, then none counts until 30 ms without a key (`keys.h`); 40 ms at power-on |
 | AF counter: how often it is read | 39 ms (RX), 207 ms (TX) | 10 ms; the reading averages 250 ms, "no signal" after 0.5 s (`afcounter.c`) |
 | TONES: how often the counter is read | | 1 ms (`tones.c`) |

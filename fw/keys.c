@@ -9,13 +9,23 @@
 #define POWER_ON_LIMIT_US 1000000u /* a key still not clear after this long counts as none */
 #define CONTROL_KEY_LATCH 0x20u  /* EE00 bit 5: a low pulse clears the key-pressed latch */
 
+/* The row and the columns that released it in the last scan, for the debug messages. */
+static uint8_t scan_row, scan_columns;
+
+static uint8_t read_rows(uint8_t columns)
+{
+    hal_write(REG_KEY_COLS, columns);
+    hal_delay_us(KEYS_SETTLE_US);
+    return hal_read(REG_KEY_ROWS);
+}
+
 uint8_t keys_scan(void)
 {
     uint8_t code = 0;
 
+    scan_columns = 0;
     /* Driving all columns low pulls down the row of a held key. */
-    hal_write(REG_KEY_COLS, 0x00);
-    uint8_t rows = hal_read(REG_KEY_ROWS);
+    uint8_t rows = read_rows(0x00);
     if (rows == NO_ROW)
         return 0;
 
@@ -26,6 +36,7 @@ uint8_t keys_scan(void)
     uint8_t row = 0;
     while (rows & (1u << row))
         row++;
+    scan_row = row;
 
     /* Raising only the held key's column releases its row. All columns are tried: a worn contact can read
      * open for a moment while another column is raised, and the first column that seems to release the row
@@ -33,9 +44,9 @@ uint8_t keys_scan(void)
     uint8_t releasing = 0;
 
     for (uint8_t col = 0; col < 8; col++) {
-        hal_write(REG_KEY_COLS, (uint8_t)(1u << col));
-        if (hal_read(REG_KEY_ROWS) == NO_ROW) {
+        if (read_rows((uint8_t)(1u << col)) == NO_ROW) {
             code = (uint8_t)(row * 8u + col + 1u);
+            scan_columns |= (uint8_t)(1u << col);
             releasing++;
         }
     }
@@ -93,10 +104,57 @@ static struct {
     uint32_t candidate_since, last_seen, last_scan;
 } poll;
 
+/* What the scans of one press saw until a key counted, for the debug messages (DG1): scans that were clear,
+ * unsure (more than one column released the row), open (no row low) or saw several keys, and the columns
+ * that released the row in all of them and in any. */
+static struct {
+    uint8_t active, row, columns_all, columns_any;
+    uint16_t clear, unsure, open, multiple;
+    uint32_t since;
+} seen;
+
+static void note_scan(uint8_t code, uint32_t now)
+{
+    if (!seen.active) {
+        if (code == 0)
+            return;
+        seen.active = 1;
+        seen.since = now;
+        seen.clear = seen.unsure = seen.open = seen.multiple = 0;
+        seen.columns_all = 0xFFu;
+        seen.columns_any = 0;
+        seen.row = scan_row;
+    }
+    if (code == 0) {
+        seen.open++;
+    } else if (code == KEYS_MULTIPLE) {
+        seen.multiple++;
+    } else {
+        if (code == KEYS_UNSURE)
+            seen.unsure++;
+        else
+            seen.clear++;
+        seen.columns_all &= scan_columns;
+        seen.columns_any |= scan_columns;
+    }
+}
+
+/* code 0: a key was down and has gone without counting. */
+static void report_press(uint8_t code, uint32_t now)
+{
+    hal_debug("key %u %s after %lu us: scans %u clear, %u unsure, %u open, %u several; row %u, columns %02X in all, "
+              "%02X in any\n", (unsigned)code, code ? "counted" : "NOT counted", (unsigned long)(now - seen.since),
+              (unsigned)seen.clear, (unsigned)seen.unsure, (unsigned)seen.open, (unsigned)seen.multiple,
+              (unsigned)seen.row, (unsigned)seen.columns_all, (unsigned)seen.columns_any);
+    seen.active = 0;
+}
+
 uint8_t keys_poll(uint8_t latched)
 {
     uint32_t now = hal_micros();
 
+    if (seen.active && !poll.held && (uint32_t)(now - poll.last_seen) >= KEYS_RELEASE_QUIET_US)
+        report_press(0, now);
     if (!latched && !poll.held)
         return 0; /* nothing pressed since the latch was cleared: do not scan */
     if (poll.last_scan && (uint32_t)(now - poll.last_scan) < KEYS_SCAN_INTERVAL_US)
@@ -105,6 +163,8 @@ uint8_t keys_poll(uint8_t latched)
 
     uint8_t code = keys_scan();
 
+    if (!poll.held)
+        note_scan(code, now);
     if (code == KEYS_UNSURE) {
         poll.last_seen = now; /* a key is down, which one is not clear: wait for the next scan */
         return 0;
@@ -139,6 +199,8 @@ uint8_t keys_poll(uint8_t latched)
         return 0;
     poll.held = code;
     poll.candidate = 0;
+    if (seen.active)
+        report_press(code, now);
     return code;
 }
 

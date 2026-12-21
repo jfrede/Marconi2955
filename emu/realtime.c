@@ -1015,17 +1015,22 @@ static bool contact_closed(const realtime_model *rt, const key_contact *k, uint6
     return now - k->press >= rt->bounce || contact_bounces(true, k->press, now - k->press);
 }
 
-static uint8_t key_rows(const machine *m, uint64_t now)
+static uint8_t key_rows_for(const machine *m, uint64_t now, uint8_t columns)
 {
     uint8_t rows = 0xFF;
 
     for (int i = 0; i < KEY_CONTACTS; i++) {
         const key_contact *k = &m->rt.keys[i];
 
-        if (contact_closed(&m->rt, k, now) && !(m->columns >> k->col & 1u))
+        if (contact_closed(&m->rt, k, now) && !(columns >> k->col & 1u))
             rows &= (uint8_t)~(1u << k->row);
     }
     return rows;
+}
+
+static uint8_t key_rows(const machine *m, uint64_t now)
+{
+    return key_rows_for(m, now, m->columns);
 }
 
 /* The latch behind RST 6.5 takes the moment a row goes low, and is held clear by EE00 bit 5. A scan
@@ -1138,6 +1143,10 @@ bool rt_write(machine *m, uint16_t a, uint8_t before)
             pll_write(rt->af_pll, reg(m, REG_AF_COUNT_LOW));
         return true;
     case REG_COLS:
+        if (v != m->columns) {
+            rt->columns_before = m->columns;
+            rt->columns_changed_at = m->cpu.cycles;
+        }
         m->columns = v;
         key_lines(m, m->cpu.cycles);
         return true;
@@ -1187,6 +1196,10 @@ bool rt_read(machine *m, uint16_t a, uint8_t *value)
     switch (a) {
     case REG_ROWS:
         *value = key_rows(m, m->cpu.cycles);
+        /* A row that a key pulls down through some resistance falls slowly: for a while after a change of
+         * the columns it still reads high where the columns before let it go. */
+        if (rt->row_fall && m->cpu.cycles - rt->columns_changed_at < rt->row_fall)
+            *value |= key_rows_for(m, m->cpu.cycles, rt->columns_before);
         /* A worn contact near the switching level: while the scan raises a single column, some looks in
          * eight, at random, see it open, as if that column had released the row. */
         if (rt->worn_eighths && *value != 0xFF && m->columns && !(m->columns & (m->columns - 1u))
@@ -1260,6 +1273,11 @@ void machine_set_key_worn(machine *m, uint8_t eighths)
 {
     m->rt.worn_eighths = eighths;
     m->rt.worn_reads = 0;
+}
+
+void machine_set_key_row_fall(machine *m, double us)
+{
+    m->rt.row_fall = TICKS(us);
 }
 
 void machine_set_key_bounce(machine *m, double ms)

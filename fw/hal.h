@@ -52,4 +52,7 @@ uint16_t hal_serial_session(void);
 /* Debug messages on the serial port, between the replies: 0 off, 1 on (GPIB command DG). */
 void hal_debug_output(uint8_t on);
 
+/* A debug message, sent only while they are on. */
+void hal_debug(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
 #endif

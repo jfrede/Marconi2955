@@ -290,7 +290,11 @@ When the port is closed, the GPIB board is in charge again. Each port has its ow
 byte and remote state. HELP returns to local, unless the controller has sent Local Lockout.
 
 Debug messages (`DG1`) start with `# `. They come between the replies, so leave them off while
-a program uses the port.
+a program uses the port. Each key press gives one line, also when the instrument is local again:
+the key and whether it counted, the time until then, how many scans of the matrix were clear,
+unsure (more than one column released the row), open or saw several keys, and the row and the
+columns that released it in all scans and in any. A press that did not count shows what went
+wrong.
 
 ## Not done yet
 

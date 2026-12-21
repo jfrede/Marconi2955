@@ -13,6 +13,7 @@
  * RP2350 board, see "time" below; run_us then runs the main loop for a number of microseconds.
  */
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -238,8 +239,11 @@ static void note_gate_after_relays(uint16_t addr, uint8_t value)
     }
 }
 
+static uint16_t last_written; /* the register written last */
+
 void hal_poke(uint16_t addr, uint8_t value)
 {
+    last_written = addr;
     if (watch_gate_after_relays)
         note_gate_after_relays(addr, value);
     if (level_trace)
@@ -304,7 +308,7 @@ void hal_delay_us(uint16_t us)
     if (level_trace)
         printf("wait %u us\n", us);
     snprintf(text, sizeof text, "%uus", us);
-    if (capture_level && !loading_dividers)
+    if (capture_level && !loading_dividers && last_written != REG_KEY_COLS) /* not the key scan's wait */
         add_level_step(text);
 }
 
@@ -353,6 +357,21 @@ static void serial_open(void)
 }
 static void serial_close(void) { serial.session = 0; }
 void hal_debug_output(uint8_t on) { debug_output_on = on; }
+
+/* The debug messages while they are on, for the tests to look at. */
+static char debug_text[2048];
+
+void hal_debug(const char *format, ...)
+{
+    size_t used = strlen(debug_text);
+    va_list args;
+
+    if (!debug_output_on || used + 1 >= sizeof debug_text)
+        return;
+    va_start(args, format);
+    vsnprintf(debug_text + used, sizeof debug_text - used, format, args);
+    va_end(args);
+}
 
 /* No boot loader here: note the call and what the instrument showed at that moment. */
 static int boot_loader_calls;
@@ -4508,6 +4527,42 @@ static void test_key_polling(void)
     expect_keys("a worn contact: the key pressed, not one beside it", db, 5);
     machine_set_key_worn(&m, 0);
     end_realtime();
+
+    /* A row that falls slowly once the scan has moved on to the next column, as through a contact of some
+     * resistance: the scan waits for the rows, as the original does, and every press counts. */
+    power_on_realtime(1);
+    machine_set_key_row_fall(&m, 6.0);
+    poll_keys_for(20000, 0);
+    polled_count = 0;
+    for (int i = 0; i < 5; i++) {
+        machine_press_key(&m, 5, 5, ticks(80000 + i * 7000));
+        poll_keys_for(250000, i & 1 ? 1000u : 0u);
+    }
+    expect_keys("a row that falls slowly: every press counts", db, 5);
+    machine_set_key_row_fall(&m, 0.0);
+    end_realtime();
+}
+
+/* With DG1 every press leaves one debug line: what the scans saw, and whether the key counted. */
+static void test_key_debug_messages(void)
+{
+    power_on_realtime(1);
+    poll_keys_for(20000, 0);
+    debug_text[0] = 0;
+    hal_debug_output(1);
+    machine_press_key(&m, 5, 5, ticks(80000));
+    poll_keys_for(250000, 0);
+    check_value(strstr(debug_text, "key 46 counted") != NULL, 1, "debug line for a key that counted");
+    debug_text[0] = 0;
+    machine_set_key_worn(&m, 8); /* every look with one column raised sees it open: no scan is sure */
+    machine_press_key(&m, 5, 5, ticks(80000));
+    poll_keys_for(250000, 0);
+    check_value(strstr(debug_text, "key 0 NOT counted") != NULL, 1, "debug line for a key that did not count");
+    check_value(strstr(debug_text, "row 5, columns FF in all") != NULL, 1, "debug line: row and columns");
+    hal_debug_output(0);
+    machine_set_key_worn(&m, 0);
+    polled_count = 0;
+    end_realtime();
 }
 
 /* A key held at power-on that never reads clearly, from a fault in the keyboard, counts as none after 1 s: the
@@ -5559,6 +5614,7 @@ int main(int argc, char **argv)
         test_af_output_at_power_on();
         test_level_with_generators();
         test_key_polling();
+        test_key_debug_messages();
         test_power_on_key_unclear();
         test_af_counter_time();
         test_af_counter_after_pauses();

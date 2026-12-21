@@ -80,6 +80,9 @@ typedef struct {
     uint64_t bounce;                 /* how long key contacts bounce, in T-states */
     uint8_t worn_eighths;            /* a held key reads open in this many looks of eight while one column is raised */
     uint32_t worn_reads;
+    uint64_t row_fall;               /* how long a row takes to fall when a column change pulls it low, in T-states */
+    uint8_t columns_before;          /* the columns before the last change, and when it came */
+    uint64_t columns_changed_at;
 
     /* ADC0809 and what feeds it */
     bool adc_busy;
