@@ -64,7 +64,6 @@ static int failures;
 #define WRITE_QUEUE 3u
 #define PASS_T 5u          /* what one pass of the main loop takes besides its bus cycles */
 #define CLOCK_READ_T 1u    /* reading a clock; a loop that waits for a time ends */
-#define STATUS_SCREEN_SYNC 0x80u
 
 static uint64_t cpu_time;
 
@@ -116,18 +115,22 @@ uint8_t hal_read(uint16_t addr)
     return m.cpu.read(&m, addr);
 }
 
-/* As in hal_screen.c. */
+/* hal_screen.c, built under these names. Outside the real-time model the time stands still while the firmware reads,
+ * so the sync bit never changes. */
+void bus_screen_wait(void);
+void bus_screen_done(void);
+
 void hal_screen_wait(void)
 {
-    if (!m.rt.on)
-        return;
-    while (!(hal_read(REG_STATUS) & STATUS_SCREEN_SYNC))
-        ;
-    while (hal_read(REG_STATUS) & STATUS_SCREEN_SYNC)
-        ;
+    if (m.rt.on)
+        bus_screen_wait();
 }
 
-void hal_screen_done(void) {}
+void hal_screen_done(void)
+{
+    if (m.rt.on)
+        bus_screen_done();
+}
 
 static int log_synth;
 /* Synthesizer writes collected while capture_synth is set. */
@@ -1626,6 +1629,23 @@ static void gpib_send_line(const char *text)
         poll_all();
     for (int i = 0; i < 200; i++)
         poll_all();
+}
+
+/* Without the line sync, from a fault on the video board, a screen write waits only so long and then goes on, with
+ * the sync bit stuck low or high: 1000 reads of the status, SYNC_READS in hal_screen.c. */
+static void test_screen_wait_without_sync(void)
+{
+    for (int high = 0; high < 2; high++) {
+        uint32_t before;
+
+        while (((hal_read(REG_STATUS) & 0x80u) != 0) != high)
+            m.cpu.cycles++;
+        before = m.io_reads[REG_STATUS - IO_BASE];
+        bus_screen_wait();
+        bus_screen_done();
+        check_value((long)(m.io_reads[REG_STATUS - IO_BASE] - before), 1000 + high,
+                    high ? "sync bit stuck high: the wait ends" : "sync bit stuck low: the wait ends");
+    }
 }
 
 /* A number above 65535 is refused with a data error; the original counts on from 0, so that 130816 is FF00. A line
@@ -5311,6 +5331,7 @@ int main(int argc, char **argv)
         test_af_level_knob();
         test_level_entry_errors();
         test_gpib_limits();
+        test_screen_wait_without_sync();
         test_restore_screen();
         test_device_clear_in_menus();
         test_settings_wait_for_menu();

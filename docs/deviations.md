@@ -61,6 +61,7 @@ These can change a displayed value in the last digit.
 | EIA tones | Not offered. The firmware we studied only has EEA. |
 | Self test | Uses the DUPLEX measuring cycle, without its receiver half, instead of a separate routine. Same frequencies, levels and limits as the manual. |
 | Self test screen | Shows the measured value and the deviation next to the result. The column layout differs for that. |
+| Screen without its line sync | After a fault on the video board, each character is written after about 3 ms without the sync, so that the keys, GPIB and USB keep working. The original stands still until the sync comes back. |
 | GPIB line or number too long | A line of more than 128 characters is dropped with the buffer overflow bit, and the next line is taken. A number above 65535 is refused with a data error. The original drops a line of more than 125 characters and LF, and the next line too. It counts numbers above 65535 on from 0, so a typing error could write to another address. |
 | GPIB during the self test | Commands are taken while the test runs. A query is answered at once, and `XG` (RETURN) ends the test early and goes back to HELP, as the key on the front panel does. The original takes no byte until the test is over, so the controller waits and may time out; a command that gets through acts after the test. |
 | `ADR` during HOLD | Goes off when the controller stops addressing the instrument, as outside HOLD. The original leaves it on until HOLD ends. |

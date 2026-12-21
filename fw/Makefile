@@ -16,8 +16,13 @@ $(VERSION_H): FORCE | $(BUILD)
 
 FORCE:
 
-$(BUILD)/test_fw: $(SRC) host/test_fw.c $(EMU)/script.c $(HDR) $(VERSION_H) $(EMU)/script.h | $(BUILD)
-	$(CC) $(CFLAGS_ALL) -o $@ $(SRC) $(EMU)/script.c host/test_fw.c -lm
+$(BUILD)/test_fw: $(SRC) host/test_fw.c $(EMU)/script.c $(HDR) $(VERSION_H) $(EMU)/script.h $(BUILD)/hal_screen_bus.o | $(BUILD)
+	$(CC) $(CFLAGS_ALL) -o $@ $(SRC) $(EMU)/script.c host/test_fw.c $(BUILD)/hal_screen_bus.o -lm
+
+# The screen wait of the targets on the bus, under other names: the tests run it in the real-time model, and on a
+# sync bit that never changes.
+$(BUILD)/hal_screen_bus.o: hal_screen.c hal.h regs.h | $(BUILD)
+	$(CC) $(CFLAGS_ALL) -Dhal_screen_wait=bus_screen_wait -Dhal_screen_done=bus_screen_done -c -o $@ hal_screen.c
 
 # The front panel in a web browser. PANEL_PAGE is where the program finds its page.
 PANEL_PAGE ?= $(CURDIR)/host/panel.html
