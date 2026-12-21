@@ -3516,6 +3516,35 @@ static void test_tx_freq_group(void)
 /* RX=TX FREQ fetches the frequency from the other test. */
 static double gen_mhz(void) { return strtod(readings_get(READING_GEN_FREQ), NULL); }
 
+/* In DUPLEX the key gives the generator the measured transmitter frequency, if it can have it;
+ * otherwise the generator stays where it is, and so does its frequency on the screen. */
+static void test_rx_equals_tx_duplex(void)
+{
+    bool rf_model = m.rf_model;
+
+    app_init();
+    poll_all();
+    PRESS(KEY_DUPLEX, KEY_RF_GEN, KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_MHZ);
+    m.rf_model = false;
+    machine_set_rf(&m, 300u, true); /* nothing but noise at the counter */
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    CAPTURE_SYNTH(PRESS(KEY_RX_EQUALS_TX); poll_all());
+    check_value(synth_writes_len, 0, "DUPLEX, RX=TX with 300 Hz measured: the generator stays");
+    check_text(readings_get(READING_GEN_FREQ), "145.00000MHz", "DUPLEX, RX=TX with 300 Hz measured: GEN FREQ stays");
+
+    machine_set_rf(&m, 433000000u, true);
+    for (int i = 0; i < 3000; i++)
+        poll_all();
+    CAPTURE_SYNTH(PRESS(KEY_RX_EQUALS_TX); poll_all());
+    check_generator(43300000, "DUPLEX, RX=TX with 433 MHz measured");
+    check_text(readings_get(READING_GEN_FREQ), "433.00000MHz", "DUPLEX, RX=TX with 433 MHz measured: GEN FREQ");
+    machine_set_rf(&m, 0u, false);
+    m.rf_model = rf_model;
+    app_init();
+    poll_all();
+}
+
 static void test_rx_equals_tx(void)
 {
     static const uint8_t mhz433[] = {KEY_RF_GEN, KEY_FREQ, KEY_4, KEY_3, KEY_3, KEY_MHZ};
@@ -5224,6 +5253,7 @@ int main(int argc, char **argv)
     test_selftest_results();
     test_tx_freq_group();
     test_rx_equals_tx();
+    test_rx_equals_tx_duplex();
         test_shared_socket();
         test_transmitter_settings_kept();
         test_rf_generator();

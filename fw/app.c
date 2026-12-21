@@ -2652,15 +2652,16 @@ static uint8_t duplex_key(uint8_t code)
             entry_clear();
         }
         break;
-    case KEY_RX_EQUALS_TX:
-        if (tx_measured_hz() > 0.0) {
-            app.rf_freq = (int32_t)floor(tx_measured_hz() / 10.0 + 0.5);
-            if (app.rf_freq >= RF_FREQ_MIN && app.rf_freq <= RF_FREQ_MAX)
-                output_rf_freq();
-            else
-                app.rf_freq = duplex_state.rf_freq;
+    case KEY_RX_EQUALS_TX: {
+        /* The transmitter's measured frequency; one that the generator cannot have leaves it as it is. */
+        double steps = floor(tx_measured_hz() / 10.0 + 0.5);
+
+        if (steps >= RF_FREQ_MIN && steps <= RF_FREQ_MAX && rf_freq_fits((int32_t)steps, app.sideband)) {
+            app.rf_freq = (int32_t)steps;
+            output_rf_freq();
         }
         break;
+    }
     case KEY_MHZ:
     case KEY_KHZ:
     case KEY_HZ:

@@ -462,7 +462,8 @@ always goes to the transmitter.
 
 `RX=TX FREQ` fetches the frequency from the other test. In the transmitter test the generator's
 frequency becomes `TX FREQ`, as if typed. In the receiver test the generator takes the transmitter's
-frequency, the typed one or the one measured last.
+frequency, the typed one or the one measured last. In DUPLEX it takes the one measured last. A
+frequency outside the generator's range leaves the generator as it is.
 
 `INCR` before the digits sets a step size for the arrow keys. The knob changes the value by
 its smallest step and ignores the step size.
