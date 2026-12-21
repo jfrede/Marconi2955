@@ -649,12 +649,30 @@ static void period_run(machine *m, uint64_t elapsed)
 
         c->hold = after_pause || counts >= PERIOD_COUNTS ? COUNTER_NO_EDGES : (uint16_t)(counts + 0.5);
         c->count = clock * (phase - edges) / edges_per_second;
-        if (after_pause && c->tens) /* what the divider had counted before */
-            phase = edges + fmin(phase - edges + random_between(&m->rt, 0.0, 1.0), 0.99);
+        if (after_pause && c->tens) /* seen on the instrument: one part, or a short one and then another */
+            c->partials = random_between(&m->rt, 0.0, 1.0) < 0.25 ? 2 : 1;
+        if (c->partials > 0 && c->tens) { /* what the divider had counted before */
+            double done = c->partials == 2 ? random_between(&m->rt, 0.8, 0.97) : random_between(&m->rt, 0.0, 1.0);
+
+            phase = edges + fmin(phase - edges + done, 0.99);
+            c->partials--;
+        }
         c->overflowed = false;
     } else {
         c->count += clock * seconds;
     }
+    if (!signal && c->had_signal) /* the filters ring on: one more edge, mostly a period far too long */
+        c->tail_at = m->cpu.cycles + TICKS(random_between(&m->rt, 2000.0, 40000.0));
+    c->had_signal = signal;
+    if (!signal && c->tail_at && m->cpu.cycles >= c->tail_at) {
+        c->tail_at = 0;
+        if (c->count < PERIOD_COUNTS) {
+            c->hold = (uint16_t)(c->count + 0.5);
+            c->count = 0.0;
+        }
+    }
+    if (signal)
+        c->tail_at = 0;
     c->overflowed |= c->count >= PERIOD_COUNTS;
     c->phase = phase - edges;
     if (!signal && c->overflowed && c->tens) /* the first edge after the pause comes with its first period */

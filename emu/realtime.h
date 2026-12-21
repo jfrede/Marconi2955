@@ -51,6 +51,9 @@ typedef struct {
     double count;                    /* clocks since the last edge */
     bool overflowed;                 /* no edge for a whole count; it stands still */
     bool tens;                       /* counts over ten periods; kept until the signal is low enough */
+    bool had_signal;
+    int partials;                    /* counts after a pause that cover only a part of ten periods */
+    uint64_t tail_at;                /* one more edge after the end of a signal, 0 for none */
     uint16_t hold;
 } period_counter;
 

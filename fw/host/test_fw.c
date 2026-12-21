@@ -4893,13 +4893,15 @@ static void test_tones_of_25_ms(void)
     static const struct {
         const char *name;
         uint8_t key;
+        unsigned pause_ms; /* between the tones */
         size_t count;
         double hz[12];
     } cases[] = {
-        {"CCIR 0-11", KEY_RX, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
-                                   2400.0, 930.0}},
-        {"ZVEI 1-5", KEY_DUPLEX, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
-        {"DZVEI low", KEY_TONES, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
+        {"CCIR 0-11", KEY_RX, 0, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
+                                      2400.0, 930.0}},
+        {"ZVEI 1-5", KEY_DUPLEX, 0, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
+        {"DZVEI low", KEY_TONES, 0, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
+        {"ZVEI 1-5, pauses of 30 ms", KEY_DUPLEX, 30, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
     };
 
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
@@ -4919,17 +4921,23 @@ static void test_tones_of_25_ms(void)
             rt_key(cases[c].key);
             run_us(250000 + seed * 3217u);
             for (size_t i = 0; i < cases[c].count; i++) {
+                if (i && cases[c].pause_ms) {
+                    machine_set_rf_modulation(&m, 0.0, 1000.0);
+                    run_us(cases[c].pause_ms * 1000u);
+                }
                 machine_set_rf_modulation(&m, 3.0, cases[c].hz[i]);
                 run_us(25000);
             }
             machine_set_rf_modulation(&m, 0.0, 1000.0);
             run_us(2000000);
+            uint8_t step = cases[c].pause_ms ? 2u : 1u; /* a pause is an entry, which reads empty */
+
             for (uint8_t i = 0; i < cases[c].count; i++) {
-                tones_received_text(i, text);
+                tones_received_text((uint8_t)(i * step), text);
                 check_near(strtod(text, NULL) * (strchr(text, 'k') ? 1000.0 : 1.0), cases[c].hz[i],
                            cases[c].hz[i] * 0.01, what);
             }
-            tones_received_text((uint8_t)cases[c].count, text);
+            tones_received_text((uint8_t)((cases[c].count - 1u) * step + 1u), text);
             check_text(text, "", what);
         }
     end_realtime();

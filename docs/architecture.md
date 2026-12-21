@@ -298,7 +298,7 @@ comparisons stay as they are.
 | AF generator | Its PLL needs seven words after power-on (`E010`, taken over by `E017` bit 2), else every frequency is wrong. |
 | Measuring receiver | Its oscillator follows the words for its PLL (`E005`, taken over by `E006` bit 0). Modulation and power appear only with an IF near 110 kHz and enough signal; otherwise there is noise, and no power. |
 | 20 dB pad, `E006` bit 3 | It takes the signal from the RF counter and the receiver too. Without it, the counter needs about 5 mW at the N socket. |
-| AF counter | Gets what `E03D` bits 7-6 connect. Counter 3 runs through 1, 2, 3 after every edge. Without edges it stands at 2. Ten periods from 1.2 kHz on, kept down to 800 Hz; after a pause the divider starts somewhere in its ten. A step of the trigger gain (`E03E` bits 6, 3 and 1) adds an edge, as seen on the instrument: bit 1 also belongs to the voltmeter's range. |
+| AF counter | Gets what `E03D` bits 7-6 connect. Counter 3 runs through 1, 2, 3 after every edge. Without edges it stands at 2. Ten periods from 1.2 kHz on, kept down to 800 Hz; after a pause the divider starts somewhere in its ten, sometimes with a short part first. After the end of a signal the filters give one more edge 2 to 40 ms later. A step of the trigger gain (`E03E` bits 6, 3 and 1) adds an edge, as seen on the instrument: bit 1 also belongs to the voltmeter's range. |
 | Keys | The latch behind RST 6.5, several keys at once, contacts that bounce. A scan of two keys at once reads as `KEYS_MULTIPLE` and counts as neither a press nor a release. |
 
 With the splitter for one-port duplex (`E017` bit 3 clear) the generator reaches the measuring side.
