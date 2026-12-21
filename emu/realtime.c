@@ -492,8 +492,11 @@ static void receiver_word(machine *m)
 #define PATH_SWITCHES 0x0Fu           /* E03D without the scope */
 #define RANGE_SWITCHES 0xB3u          /* E03E without the scope's gain and the coupling */
 
-/* Counter 3 counts a clock over one period of the audio signal, or over ten. */
+/* Counter 3 counts a clock over one period of the audio signal, or over ten. Timers measure every period and
+ * latches take their decision at the next edge; RC filters give the choice of ten periods a hysteresis (AB4
+ * § 145-146). On the instrument a tone of 930 Hz after one of 2400 Hz is still counted over ten periods. */
 #define PERIOD_TENS_FROM_HZ 1200.0
+#define PERIOD_TENS_UNTIL_HZ 800.0
 #define PERIOD_FAST_FROM_HZ 800.0
 #define PERIOD_FAST_CLOCK 5e6
 #define PERIOD_SLOW_CLOCK 5e5
@@ -607,22 +610,33 @@ static void detectors_run(machine *m, uint64_t elapsed)
         rt->peak = fmax(peak, rt->peak * exp(-(double)elapsed / PEAK_DECAY_T));
 }
 
-static uint8_t period_status(double hz)
+static bool period_tens(const period_counter *c, double hz)
 {
-    return hz > PERIOD_TENS_FROM_HZ ? STATUS_AF_CLOCK : (hz > PERIOD_FAST_FROM_HZ ? 0x08u : 0x00u);
+    return hz > PERIOD_TENS_FROM_HZ || (c->tens && hz >= PERIOD_TENS_UNTIL_HZ);
+}
+
+static uint8_t period_status(const period_counter *c, double hz)
+{
+    return period_tens(c, hz) ? STATUS_AF_CLOCK : (hz > PERIOD_FAST_FROM_HZ ? 0x08u : 0x00u);
 }
 
 /* Each edge copies the count to the hold register and starts again from 1. Without an edge the
- * counter runs to its end and then stands at COUNTER_NO_EDGES. */
+ * counter runs to its end and then stands at COUNTER_NO_EDGES; the first edge after that copies it. Over ten
+ * periods the divider starts somewhere in its ten, so the next count is only a part of ten periods: a
+ * frequency far too high, as the instrument shows after a pause. */
 static void period_run(machine *m, uint64_t elapsed)
 {
     period_counter *c = &m->rt.period;
     audio a = counted_audio(m);
-    double clock = a.hz > PERIOD_FAST_FROM_HZ ? PERIOD_FAST_CLOCK : PERIOD_SLOW_CLOCK;
-    double edges_per_second = a.hz > PERIOD_TENS_FROM_HZ ? a.hz / 10.0 : a.hz;
+    bool signal = a.volts >= AF_TRIGGER_MIN_VOLTS && a.hz > 0.0;
+
+    if (signal)
+        c->tens = period_tens(c, a.hz);
+    double clock = a.hz > PERIOD_FAST_FROM_HZ || c->tens ? PERIOD_FAST_CLOCK : PERIOD_SLOW_CLOCK;
+    double edges_per_second = c->tens ? a.hz / 10.0 : a.hz;
     double seconds = (double)elapsed / MACHINE_CPU_HZ;
 
-    if (a.volts < AF_TRIGGER_MIN_VOLTS)
+    if (!signal)
         edges_per_second = 0.0;
     double phase = c->phase + edges_per_second * seconds, edges = floor(phase);
 
@@ -631,14 +645,20 @@ static void period_run(machine *m, uint64_t elapsed)
         double counts = whole ? clock / edges_per_second
                               : c->count + clock * (1.0 - c->phase) / edges_per_second;
 
-        c->hold = (!whole && c->overflowed) || counts >= PERIOD_COUNTS ? COUNTER_NO_EDGES : (uint16_t)(counts + 0.5);
+        bool after_pause = !whole && c->overflowed;
+
+        c->hold = after_pause || counts >= PERIOD_COUNTS ? COUNTER_NO_EDGES : (uint16_t)(counts + 0.5);
         c->count = clock * (phase - edges) / edges_per_second;
+        if (after_pause && c->tens) /* what the divider had counted before */
+            phase = edges + fmin(phase - edges + random_between(&m->rt, 0.0, 1.0), 0.99);
         c->overflowed = false;
     } else {
         c->count += clock * seconds;
     }
     c->overflowed |= c->count >= PERIOD_COUNTS;
     c->phase = phase - edges;
+    if (!signal && c->overflowed && c->tens) /* the first edge after the pause comes with its first period */
+        c->phase = 0.9;
 }
 
 /* A step of the trigger amplifier's gain makes an edge of its own. */
@@ -1172,7 +1192,7 @@ static uint8_t read_status(machine *m)
     audio a = counted_audio(m);
 
     if (m->af_counter_model || a.hz > 0.0)
-        value = (uint8_t)((value & ~STATUS_AF_CLOCK) | (a.volts < AF_TRIGGER_MIN_VOLTS ? 0 : period_status(a.hz)));
+        value = (uint8_t)((value & ~STATUS_AF_CLOCK) | (a.volts < AF_TRIGGER_MIN_VOLTS ? 0 : period_status(&m->rt.period, a.hz)));
     if (m->cpu.cycles >= m->rt.settled_at)
         value |= STATUS_SETTLED;
     if (m->overheat || machine_bnc_tripped(m))

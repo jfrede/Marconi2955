@@ -63,10 +63,10 @@
 #define DECODE_TOLERANCE 0.025
 #define DECODE_MIN_TONE_MS 10u
 #define DECODE_MIN_PAUSE_MS 25u
-#define DECODE_SPLIT_MS 10u
 #define DECODE_END_PAUSE_MS 800u
-#define DECODE_MIN_TONE_SAMPLES 2u /* a single period can be a mix of two tones */
-#define DECODE_TRIM_FROM_SAMPLES 3u /* from this many periods on, the lowest and the highest do not count */
+#define DECODE_TRIM_FROM_SAMPLES 3u /* from this many samples on, the lowest and the highest do not count */
+#define DECODE_MIX_MARGIN 0.005     /* clean samples of a tone are closer; a mix lies between two tones */
+#define DECODE_SINGLES_MAX 6u       /* single samples between two sure tones; more are noise */
 #define DECODE_POLL_US 1000u /* between two looks at the counter: short against the shortest tone */
 #define MATCH_LIMIT_PERCENT 5.0
 #define ERROR_WARN_PERCENT 2.0
@@ -130,11 +130,13 @@ static struct {
     decode_state decode;
     received_tone received[RECEIVED_TONES_MAX];
     uint8_t received_count;
-    double candidate_sum, candidate_min, candidate_max;
-    uint32_t candidate_samples; /* 16 bits would run over after a tone of about 65 s */
-    uint32_t candidate_start, silent_since, polled_at;
-    uint32_t last_start, last_end; /* of the last tone in received[] */
-    uint8_t signal_present, candidate_valid;
+    double run_sum, run_min, run_max, run_first, run_newest; /* samples close to their mean */
+    uint32_t run_samples; /* without the newest; 16 bits would run over after a tone of about 65 s */
+    uint32_t run_start, silent_since, out_of_range_at, polled_at;
+    double singles[DECODE_SINGLES_MAX + 1u]; /* runs of one sample since the last sure tone */
+    uint8_t single_count;
+    double left_hz; /* the last sure tone, 0 for a pause */
+    uint8_t signal_present, run_valid, run_suspect, first_suspect, out_of_range, suspect_next, adjacent;
     uint8_t report_numbers; /* GPIB reads tone numbers and errors rather than frequencies */
 } t;
 
@@ -339,52 +341,6 @@ static void add_received(double hz, uint32_t ms, uint8_t pause)
     t.received_count++;
 }
 
-static void close_candidate(uint32_t now)
-{
-    if (!t.candidate_valid)
-        return;
-    t.candidate_valid = 0;
-    uint32_t ms = now - t.candidate_start;
-
-    if (ms < DECODE_MIN_TONE_MS || t.candidate_samples < DECODE_MIN_TONE_SAMPLES)
-        return;
-    /* The first and the last period of a tone may reach into its neighbour: leave out the extremes. */
-    double sum = t.candidate_sum;
-    uint32_t samples = t.candidate_samples;
-
-    if (samples >= DECODE_TRIM_FROM_SAMPLES) {
-        sum -= t.candidate_min + t.candidate_max;
-        samples -= 2u;
-    }
-    double hz = sum / samples;
-
-    /* The same tone right after it: a wrong period had split it. */
-    if (t.received_count && !t.received[t.received_count - 1u].pause
-        && t.candidate_start - t.last_end <= DECODE_SPLIT_MS) {
-        received_tone *last = &t.received[t.received_count - 1u];
-        double difference = hz > last->hz ? hz - last->hz : last->hz - hz;
-
-        if (difference <= last->hz * DECODE_TOLERANCE) {
-            if (ms > last->ms)
-                last->hz = hz;
-            last->ms = now - t.last_start;
-            t.last_end = now;
-            return;
-        }
-    }
-    add_received(hz, ms, 0);
-    t.last_start = t.candidate_start;
-    t.last_end = now;
-}
-
-static void start_candidate(double hz, uint32_t now)
-{
-    t.candidate_valid = 1;
-    t.candidate_sum = t.candidate_min = t.candidate_max = hz;
-    t.candidate_samples = 1;
-    t.candidate_start = now;
-}
-
 /* The nearest tone number of the standard, and how far off it is in percent. */
 static int8_t match_tone(double hz, double *error_percent)
 {
@@ -404,6 +360,221 @@ static int8_t match_tone(double hz, double *error_percent)
         }
     }
     return best;
+}
+
+/* The decoder takes the samples of the audio counter. From about 1 kHz on the counter measures ten periods,
+ * so that a tone of 25 ms, the shortest the instrument decodes, has only two or three samples. One of them
+ * mostly reaches over the step from the tone before, and after a pause the first is a part of ten periods
+ * only (docs/deviations.md). Samples close to each other make a run; a run of two or more is a sure tone.
+ * A run of one sample is held back until the next sure tone or pause shows what it was: a mix lies between
+ * the tones on both sides of it, and there is at most one mix between two tones. Out of the decoder's range
+ * one sample alone is ignored; two in a row, or a counter without edges, are a pause. */
+
+static uint8_t same_tone(double a, double b)
+{
+    double difference = a > b ? a - b : b - a;
+
+    return difference <= a * DECODE_TOLERANCE;
+}
+
+static uint8_t between(double hz, double a, double b)
+{
+    double low = a < b ? a : b, high = a < b ? b : a;
+
+    return hz >= low * (1.0 - DECODE_MIX_MARGIN) && hz <= high * (1.0 + DECODE_MIX_MARGIN);
+}
+
+/* A tone right after the same tone is one tone: a wrong sample had split it. The longer part gives the
+ * frequency. */
+static void emit_tone(double hz, uint32_t ms)
+{
+    if (t.adjacent && t.received_count && !t.received[t.received_count - 1u].pause) {
+        received_tone *last = &t.received[t.received_count - 1u];
+
+        if (same_tone(last->hz, hz)) {
+            if (ms > last->ms)
+                last->hz = hz;
+            last->ms += ms;
+            return;
+        }
+    }
+    add_received(hz, ms, 0);
+    t.adjacent = 1;
+}
+
+/* Tries one way to call each single sample from the first on a tone or a mix (bit set). A mix needs a tone on
+ * both sides and must lie between them. Returns how often two different tones follow each other without a
+ * mix, which means that the step fell exactly between two samples: rare. 0xFF: not possible. */
+static uint8_t count_steps(uint8_t first, uint8_t mixes, double right, double *error)
+{
+    double previous = t.left_hz;
+    uint8_t steps = 0, mixed = 0, count = t.single_count;
+
+    *error = 0.0;
+    for (uint8_t i = first; i < count; i++) {
+        double hz = t.singles[i];
+
+        if (mixes >> i & 1u) {
+            double next = i + 1u < count ? t.singles[i + 1u] : right;
+
+            if (mixed || (mixes >> (i + 1u) & 1u) || previous == 0.0 || next == 0.0
+                || !(between(hz, previous, next) || same_tone(previous, next)))
+                return 0xFFu;
+            mixed = 1;
+        } else {
+            double tone_error;
+
+            if (previous != 0.0 && !mixed && !same_tone(previous, hz)) {
+                /* Right before a pause, a sample that comes straight after a sure tone and differs from it
+                 * is the end of that tone, made longer by the filters. */
+                if (right == 0.0 && i + 1u == count && i == first)
+                    return 0xFFu;
+                steps++;
+            }
+            match_tone(hz, &tone_error);
+            *error += tone_error < 0.0 ? -tone_error : tone_error;
+            previous = hz;
+            mixed = 0;
+        }
+    }
+    if (right != 0.0 && !mixed && !same_tone(previous, right))
+        steps++;
+    return steps;
+}
+
+/* Which of the single samples since the last sure tone are tones, now that the next one is known (0 for a
+ * pause). The way with the fewest steps without a mix wins, if it needs at most one; of two ways alike, the
+ * one whose tones are closer to the standard. The first sample after a pause may be a part of ten periods:
+ * it may also be left out, and is when that is as good. */
+static void resolve_singles(double right)
+{
+    uint8_t count = t.single_count, best_first = 0, best_mixes = 0, found = 0;
+    uint8_t best_steps = 0;
+    double best_error = 0.0;
+
+    if (count && count <= DECODE_SINGLES_MAX)
+        for (uint8_t first = t.first_suspect ? 1u : 0u; first != 0xFFu; first = first ? 0u : 0xFFu)
+            for (uint8_t mixes = 0; mixes < (uint8_t)(1u << count); mixes++) {
+                double error;
+                uint8_t steps;
+
+                if (mixes & ((1u << first) - 1u))
+                    continue;
+                steps = count_steps(first, mixes, right, &error);
+                if (steps > 1u || (found && (steps > best_steps || (steps == best_steps && error >= best_error))))
+                    continue;
+                if (found && first < best_first && steps == best_steps)
+                    continue; /* left out wins a tie */
+                found = 1;
+                best_first = first;
+                best_mixes = mixes;
+                best_steps = steps;
+                best_error = error;
+            }
+    t.single_count = 0;
+    t.first_suspect = 0;
+    if (!found)
+        return;
+    for (uint8_t i = best_first; i < count; i++)
+        if (!(best_mixes >> i & 1u))
+            emit_tone(t.singles[i], 0);
+}
+
+static void sure_tone(double hz, uint32_t ms)
+{
+    resolve_singles(hz);
+    emit_tone(hz, ms);
+    t.left_hz = hz;
+}
+
+static void run_commit(void)
+{
+    double hz = t.run_newest;
+
+    t.run_sum += hz;
+    t.run_min = !t.run_samples || hz < t.run_min ? hz : t.run_min;
+    t.run_max = !t.run_samples || hz > t.run_max ? hz : t.run_max;
+    t.run_samples++;
+}
+
+static void run_add(double hz, uint32_t now, uint8_t suspect)
+{
+    if (t.run_valid) {
+        run_commit();
+    } else {
+        t.run_valid = 1;
+        t.run_suspect = suspect;
+        t.run_sum = 0.0;
+        t.run_samples = 0;
+        t.run_start = now;
+        t.run_first = hz;
+    }
+    t.run_newest = hz;
+}
+
+static uint8_t run_takes(double hz)
+{
+    return t.run_valid && same_tone((t.run_sum + t.run_newest) / (t.run_samples + 1u), hz);
+}
+
+static void add_single(double hz, uint8_t suspect)
+{
+    if (!t.single_count)
+        t.first_suspect = suspect;
+    if (t.single_count <= DECODE_SINGLES_MAX)
+        t.singles[t.single_count++] = hz;
+}
+
+/* Two samples further apart than clean ones are a tone and a mix, or a tone and its end, which the filters
+ * made longer: they are two single samples. From three on, the lowest and the highest do not count. */
+static void run_close(uint32_t now)
+{
+    if (!t.run_valid)
+        return;
+    t.run_valid = 0;
+    run_commit();
+
+    double sum = t.run_sum;
+    uint32_t samples = t.run_samples;
+
+    if (samples == 2u && t.run_max - t.run_min > t.run_min * DECODE_MIX_MARGIN) {
+        add_single(t.run_first, t.run_suspect);
+        add_single(t.run_sum - t.run_first, 0);
+        return;
+    }
+    if (samples >= DECODE_TRIM_FROM_SAMPLES) {
+        sum -= t.run_min + t.run_max;
+        samples -= 2u;
+    }
+    if (t.run_samples < 2u || now - t.run_start < DECODE_MIN_TONE_MS) {
+        add_single(sum / samples, t.run_suspect && t.run_samples == 1u);
+        return;
+    }
+    sure_tone(sum / samples, now - t.run_start);
+}
+
+static void go_silent(uint32_t at)
+{
+    run_close(at);
+    resolve_singles(0.0);
+    t.left_hz = 0.0;
+    t.signal_present = 0;
+    t.out_of_range = 0;
+    t.silent_since = at;
+}
+
+static void draw_status(const char *text);
+
+static void signal_back(uint32_t now)
+{
+    if (t.decode == DECODE_ACTIVE && now - t.silent_since >= DECODE_MIN_PAUSE_MS)
+        add_received(0.0, now - t.silent_since, 1);
+    t.signal_present = 1;
+    t.adjacent = 0;
+    if (t.decode == DECODE_READY) {
+        t.decode = DECODE_ACTIVE;
+        draw_status("ACTIVE");
+    }
 }
 
 static void draw_status(const char *text)
@@ -492,15 +663,21 @@ static void decode_reset(void)
     for (uint8_t i = 0; i < RECEIVED_TONES_MAX; i++)
         blank(2, (uint8_t)(8u + i * 2u), 26);
     t.received_count = 0;
-    t.candidate_valid = 0;
+    t.run_valid = 0;
+    t.single_count = 0;
+    t.first_suspect = 0;
+    t.left_hz = 0.0;
     t.signal_present = 0;
+    t.out_of_range = 0;
+    t.suspect_next = 1;
     t.decode = DECODE_READY;
     draw_status("READY");
 }
 
 static void decode_finish(uint32_t now)
 {
-    close_candidate(now);
+    if (t.signal_present)
+        go_silent(now);
     t.decode = DECODE_DONE;
     draw_status("");
     draw_received();
@@ -523,42 +700,32 @@ static void decoder_poll(void)
     }
     trace_sample(hz, us);
 
-    if (hz < DECODE_MIN_HZ || hz > DECODE_MAX_HZ) {
-        if (t.signal_present) {
-            close_candidate(now);
-            t.signal_present = 0;
-            t.silent_since = now;
-        }
-        if (t.decode == DECODE_ACTIVE && now - t.silent_since >= DECODE_END_PAUSE_MS)
-            decode_finish(now);
-        return;
-    }
-
-    if (!t.signal_present) {
-        if (t.decode == DECODE_ACTIVE && now - t.silent_since >= DECODE_MIN_PAUSE_MS)
-            add_received(0.0, now - t.silent_since, 1);
-        t.signal_present = 1;
-        start_candidate(hz, now);
-        if (t.decode == DECODE_READY) {
-            t.decode = DECODE_ACTIVE;
-            draw_status("ACTIVE");
+    if (hz == 0.0) { /* no edges: a pause, and the next sample may be a part of ten periods */
+        t.suspect_next = 1;
+        if (t.signal_present)
+            go_silent(now);
+    } else if (hz < DECODE_MIN_HZ || hz > DECODE_MAX_HZ) { /* one alone is ignored, two in a row are a pause */
+        t.suspect_next = 0;
+        if (t.signal_present && t.out_of_range)
+            go_silent(t.out_of_range_at);
+        else if (t.signal_present) {
+            t.out_of_range = 1;
+            t.out_of_range_at = now;
         }
     } else {
-        double mean = t.candidate_sum / t.candidate_samples;
-        double difference = hz > mean ? hz - mean : mean - hz;
-
-        if (difference <= mean * DECODE_TOLERANCE) {
-            t.candidate_sum += hz;
-            t.candidate_samples++;
-            if (hz < t.candidate_min)
-                t.candidate_min = hz;
-            if (hz > t.candidate_max)
-                t.candidate_max = hz;
-        } else {
-            close_candidate(now);
-            start_candidate(hz, now);
+        t.out_of_range = 0;
+        if (!t.signal_present)
+            signal_back(now);
+        if (run_takes(hz))
+            run_add(hz, now, 0);
+        else {
+            run_close(now);
+            run_add(hz, now, t.suspect_next);
         }
+        t.suspect_next = 0;
     }
+    if (t.decode == DECODE_ACTIVE && !t.signal_present && now - t.silent_since >= DECODE_END_PAUSE_MS)
+        decode_finish(now);
     if (t.received_count >= RECEIVED_TONES_MAX)
         decode_finish(now);
 }

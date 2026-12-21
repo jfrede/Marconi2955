@@ -4884,6 +4884,57 @@ static void test_tones_by_length(void)
     end_realtime();
 }
 
+/* Tones of 25 ms, the shortest in the specification, as the instrument counts them: over ten periods from 1200 Hz
+ * on, and still from 800 Hz on after a higher tone, so that a sample comes only every 9 to 12 ms. One of them
+ * reaches over the step to the next tone, and after a pause the first is only a part of ten periods. A tone
+ * of 930 Hz then has one clean sample only; the decoder asked for two and lost it, or the first tone of ZVEI. */
+static void test_tones_of_25_ms(void)
+{
+    static const struct {
+        const char *name;
+        uint8_t key;
+        size_t count;
+        double hz[12];
+    } cases[] = {
+        {"CCIR 0-11", KEY_RX, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
+                                   2400.0, 930.0}},
+        {"ZVEI 1-5", KEY_DUPLEX, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
+        {"DZVEI low", KEY_TONES, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
+    };
+
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
+        for (uint32_t seed = 1; seed <= 12; seed++) {
+            char what[64];
+            char text[32];
+
+            snprintf(what, sizeof what, "TONES of 25 ms, %s, seed %u", cases[c].name, seed);
+            power_on_realtime(seed);
+            machine_set_rf_input(&m, 145500000u, 1000.0, false);
+            rt_key(KEY_TX);
+            machine_set_rf_modulation(&m, 3.0, 2400.0); /* the counter goes over to ten periods, as on the instrument */
+            run_us(TUNED_AFTER_TX_US);
+            machine_set_rf_modulation(&m, 0.0, 1000.0);
+            rt_key(KEY_TONES);
+            run_us(250000);
+            rt_key(cases[c].key);
+            run_us(250000 + seed * 3217u);
+            for (size_t i = 0; i < cases[c].count; i++) {
+                machine_set_rf_modulation(&m, 3.0, cases[c].hz[i]);
+                run_us(25000);
+            }
+            machine_set_rf_modulation(&m, 0.0, 1000.0);
+            run_us(2000000);
+            for (uint8_t i = 0; i < cases[c].count; i++) {
+                tones_received_text(i, text);
+                check_near(strtod(text, NULL) * (strchr(text, 'k') ? 1000.0 : 1.0), cases[c].hz[i],
+                           cases[c].hz[i] * 0.01, what);
+            }
+            tones_received_text((uint8_t)cases[c].count, text);
+            check_text(text, "", what);
+        }
+    end_realtime();
+}
+
 /* One tone of 70 s, more periods than 16 bits count. The count ran over to 0 and the mean divided by it; the rest
  * of the tone still came through, so only a build with -fsanitize=float-divide-by-zero tells the difference. */
 static void test_long_tone(void)
@@ -5656,6 +5707,7 @@ int main(int argc, char **argv)
         test_no_signal();
         test_field_at_the_edge();
         test_tones_by_length();
+        test_tones_of_25_ms();
         test_long_tone();
         test_screen_sends_changes_only();
         test_screen_heals();

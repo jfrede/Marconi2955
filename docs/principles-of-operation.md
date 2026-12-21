@@ -426,10 +426,16 @@ sets the level to zero. Burst sends the list once. Continuous repeats it with a 
 lengths, and shows `TS` on the main screen. The fifth tone from the end can be extended, and all
 tones can be shifted by up to 9 %.
 
-**Receiving calling tones (TX).** The firmware reads single periods from the audio counter. A tone
-is a run of readings within 2.5 %. It must last at least 20 ms. 800 ms of silence, or 12 entries,
-ends the measurement. Each tone is matched to the nearest number in the standard if it is within
-5 %, and marked with `X` if the error is over 2 %. (The character set has no asterisk.)
+**Receiving calling tones (TX).** The firmware takes every new reading of the audio counter. From
+about 1.2 kHz on, and after a higher tone down to about 800 Hz, the counter measures ten periods, so
+a tone of 25 ms, the shortest in the specification, gives only two or three readings, and one of
+them mostly spans the step from the tone before. Readings outside 300 Hz to 3.4 kHz are ignored. A
+tone is taken when two readings in a row differ by more than 10 Hz from the last tone, and its
+frequency is the second of them; whether the two agree is not checked. So a tone with one clean
+reading is not lost, but when the reading over the next step comes second, that mix is taken as its
+frequency. 800 ms of silence, or 12 entries, ends the measurement. Each tone is matched to the
+nearest number in the standard if it is within 5 %, and marked with `X` if the error is over 2 %.
+(The character set has no asterisk.)
 
 **User-defined standard.** 15 frequencies and one duration, kept in the EEPROM. They replace a
 standard for both sending and receiving.

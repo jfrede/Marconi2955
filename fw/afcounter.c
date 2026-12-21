@@ -36,7 +36,7 @@ static struct {
     uint8_t samples, reported_none, maybe_none, raw_range;
     uint16_t raw_count;
     uint16_t last_count;
-    uint32_t last_poll, reading_since, last_period;
+    uint32_t last_poll, reading_since, last_period, saved_at;
     uint32_t span_us; /* that the last period took to measure */
     float seen[PERIODS_MAX]; /* sorted, in Hz */
     double hz;
@@ -78,6 +78,11 @@ double afcounter_hz(void)
  * The counter stands at 2 without edges, but also for a moment (0.2 us, 2 us below about 800 Hz)
  * after every edge. One 2 therefore tells nothing: the caller waits for the next one. The first edge
  * after a pause copies the 2 to the hold register, so a period of 2 is not a measured one.
+ *
+ * An edge between reading the hold register and the save puts its period there, and the save writes over
+ * it at once; so does an edge between the save and reading what it saved. The counter has started again
+ * then, and counts less than at the last save. Over ten periods, which take longer than the time between two
+ * looks, the period is what the counter had at the last save, and what it counted since, up to the edge.
  */
 uint8_t afcounter_sample(double *hz)
 {
@@ -85,8 +90,19 @@ uint8_t afcounter_sample(double *hz)
     uint8_t range = hal_read(REG_STATUS) & STATUS_RANGE_MASK;
     hal_write(REG_TIMER_CONTROL, CMD_SAVE_COUNTER3);
     uint16_t count = read_hold();
+    uint32_t saved_at = hal_micros(), since_save = saved_at - counter.saved_at;
 
     uint8_t stale = period == counter.last_count;
+    if (stale && range == STATUS_RANGE_HIGH && count < counter.last_count && count > COUNT_NO_EDGES
+        && counter.last_count > COUNT_NO_EDGES) {
+        double lost = counter.last_count + CLOCK_RANGE_HIGH / 10.0 * 1e-6 * since_save - count;
+
+        if (lost > count && lost < 65535.0) {
+            period = (uint16_t)(lost + 0.5);
+            stale = 0;
+        }
+    }
+    counter.saved_at = saved_at;
     counter.last_count = count;
     counter.raw_count = period;
     counter.raw_range = range;

@@ -50,6 +50,7 @@ typedef struct {
     double phase;                    /* since the last edge, in periods */
     double count;                    /* clocks since the last edge */
     bool overflowed;                 /* no edge for a whole count; it stands still */
+    bool tens;                       /* counts over ten periods; kept until the signal is low enough */
     uint16_t hold;
 } period_counter;
 
