@@ -55,7 +55,6 @@
 #define AF_FREQ_LABEL_COL 23
 #define AF_FREQ_VALUE_COL 29
 #define AF_FREQ_VALUE_WIDTH 11
-#define AF_FREQ_HZ_LIMIT 10000u /* tenths of a hertz: from here the reading is shown in kHz */
 #define FILTER_LABEL_COL 21
 #define FILTER_VALUE_COL 28
 #define FILTER_VALUE_WIDTH 10
@@ -666,18 +665,6 @@ static void format_rf_level(char *out)
     put_text(out, "dBm");
 }
 
-static void format_mod_freq(char *out)
-{
-    uint32_t f = app.mod.freq;
-
-    if (f < 10000u)
-        put_text(put_fixed(out, f, 1), "Hz");
-    else if (f < (uint32_t)MOD_FREQ_FINE_LIMIT)
-        put_text(put_fixed(out, f, 4), "kHz");
-    else
-        put_text(put_fixed(out, (f + 5u) / 10u, 3), "kHz");
-}
-
 static void format_deviation(char *out, uint32_t deviation)
 {
     if (deviation < 10000u)
@@ -860,7 +847,7 @@ static void redraw_duplex(void)
         print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_LEVEL, text, DUPLEX_VALUE_WIDTH);
         readings_set(READING_GEN_LEVEL, text);
     }
-    format_mod_freq(text);
+    put_audio_freq(text, app.mod.freq);
     print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_MOD_FREQ, text, DUPLEX_VALUE_WIDTH);
     readings_set(READING_MOD_SET_FREQ, text);
     if (entry_shown_in(GROUP_MOD, FIELD_LEVEL)) {
@@ -897,19 +884,12 @@ static void redraw_duplex(void)
 static void draw_af_frequency(void)
 {
     char text[20];
-    uint32_t tenths = round_scaled(afcounter_hz(), 10.0);
 
-    if (tenths < AF_FREQ_HZ_LIMIT)
-        put_text(put_fixed(text, tenths, 1), "Hz");
-    else
-        put_text(put_fixed(text, round_scaled(afcounter_hz(), 1.0), 3), "kHz");
+    put_measured_freq(text, afcounter_hz());
     print_field(AF_FREQ_VALUE_COL, 11, text, AF_FREQ_VALUE_WIDTH);
     readings_set(READING_AF_FREQ, text);
     readings_set(READING_MOD_FREQ, text);
 }
-
-/* The 300 in the filter name uses the character set's small-size digits. */
-static const uint8_t filter_300_text[] = {6, 3, 3};
 
 static uint8_t filter_row(void)
 {
@@ -918,18 +898,8 @@ static uint8_t filter_row(void)
 
 static void draw_filter(void)
 {
-    if (app.filter == AF_FILTER_BAND_PASS) {
-        print_field(FILTER_VALUE_COL, filter_row(), "0.3-3.4kHz", FILTER_VALUE_WIDTH);
-        readings_set(READING_FILTER, "0.3-3.4kHz");
-    } else if (app.filter == AF_FILTER_LOW_PASS_50K) {
-        print_field(FILTER_VALUE_COL, filter_row(), "50kHz LP", FILTER_VALUE_WIDTH);
-        readings_set(READING_FILTER, "50kHz LP");
-    } else {
-        print_field(FILTER_VALUE_COL, filter_row(), "   Hz LP", FILTER_VALUE_WIDTH);
-        readings_set(READING_FILTER, "300Hz LP");
-        for (uint8_t i = 0; i < sizeof filter_300_text; i++)
-            screen_put((uint8_t)(FILTER_VALUE_COL + i), filter_row(), filter_300_text[i]);
-    }
+    readings_set(READING_FILTER,
+                 print_filter_name(FILTER_VALUE_COL, filter_row(), FILTER_VALUE_WIDTH, app.filter, "50kHz LP"));
 }
 
 static void select_filter(af_filter filter)
@@ -1137,10 +1107,10 @@ void app_redraw(void)
         print_field(VALUE_COL, 6, app.entry, VALUE_WIDTH);
     } else if (app.mod_freq_text[0] && app.group == GROUP_MOD && app.field == FIELD_FREQ) {
         print_field(VALUE_COL, 6, app.mod_freq_text, VALUE_WIDTH);
-        format_mod_freq(text);
+        put_audio_freq(text, app.mod.freq);
         readings_set(READING_MOD_SET_FREQ, text);
     } else {
-        format_mod_freq(text);
+        put_audio_freq(text, app.mod.freq);
         print_field(VALUE_COL, 6, text, VALUE_WIDTH);
         readings_set(READING_MOD_SET_FREQ, text);
     }

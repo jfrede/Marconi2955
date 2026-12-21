@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include "meter.h"
 #include "screen.h"
 
 char *put_fixed(char *out, uint32_t value, uint8_t decimals)
@@ -40,6 +41,24 @@ char *put_hex(char *out, uint16_t value, uint8_t digits)
     return out + digits;
 }
 
+char *put_audio_freq(char *out, uint32_t tenths)
+{
+    if (tenths < 10000u)
+        return put_text(put_fixed(out, tenths, 1), "Hz");
+    if (tenths < 32768u)
+        return put_text(put_fixed(out, tenths, 4), "kHz");
+    return put_text(put_fixed(out, (tenths + 5u) / 10u, 3), "kHz");
+}
+
+char *put_measured_freq(char *out, double hz)
+{
+    uint32_t tenths = round_scaled(hz, 10.0);
+
+    if (tenths < 10000u)
+        return put_text(put_fixed(out, tenths, 1), "Hz");
+    return put_text(put_fixed(out, round_scaled(hz, 1.0), 3), "kHz");
+}
+
 char *put_radians(char *out, uint32_t ten_thousandths)
 {
     return put_text(put_fixed(out, (ten_thousandths + 50u) / 100u, 2), "RAD");
@@ -59,6 +78,24 @@ void print_field(uint8_t col, uint8_t row, const char *text, uint8_t width)
     screen_print(col, row, line);
     while (used < width)
         screen_put((uint8_t)(col + used++), row, ' ');
+}
+
+const char *print_filter_name(uint8_t col, uint8_t row, uint8_t width, uint8_t filter, const char *wide)
+{
+    static const uint8_t small_300[] = {6, 3, 3};
+
+    if (filter == AF_FILTER_BAND_PASS) {
+        print_field(col, row, "0.3-3.4kHz", width);
+        return "0.3-3.4kHz";
+    }
+    if (filter == AF_FILTER_LOW_PASS_50K) {
+        print_field(col, row, wide, width);
+        return wide;
+    }
+    print_field(col, row, "   Hz LP", width);
+    for (uint8_t i = 0; i < sizeof small_300; i++)
+        screen_put((uint8_t)(col + i), row, small_300[i]);
+    return "300Hz LP";
 }
 
 /*

@@ -13,8 +13,20 @@ char *put_hex(char *out, uint16_t value, uint8_t digits);
 /* A phase deviation given in 0.0001 rad, as "1.25RAD". */
 char *put_radians(char *out, uint32_t ten_thousandths);
 
+/* An audio frequency set in 0.1 Hz: Hz below 1 kHz, then kHz with 0.1 Hz, from 3276.8 Hz on, where the settings
+ * go in steps of 1 Hz, with 1 Hz. */
+char *put_audio_freq(char *out, uint32_t tenths);
+
+/* A measured audio frequency: Hz with 0.1 Hz below 1 kHz, then kHz with 1 Hz. */
+char *put_measured_freq(char *out, double hz);
+
 /* Prints text and blanks the rest of the field. */
 void print_field(uint8_t col, uint8_t row, const char *text, uint8_t width);
+
+/* The name of an AF filter in its field; wide names the 50 kHz low pass, which the transmitter tests call 15kHz LP.
+ * The 300 of the 300 Hz low pass is drawn in the small digits of the character set. Returns the name in plain
+ * characters. */
+const char *print_filter_name(uint8_t col, uint8_t row, uint8_t width, uint8_t filter, const char *wide);
 
 /* Converts a keypad entry to a value scaled by scale, rounded to the nearest whole step; returns
  * 0 for malformed input or a value that does not fit 32 bits. */

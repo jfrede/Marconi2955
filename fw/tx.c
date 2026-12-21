@@ -603,18 +603,6 @@ static void draw_peak_values(void)
     draw_peak_values_at(MOD_PEAK_LEFT_COL, MOD_PEAK_LEFT_LAST_COL, MOD_PEAK_RIGHT_COL);
 }
 
-static void format_af_freq(char *out)
-{
-    uint32_t f = (uint32_t)tx.af_freq;
-
-    if (f < 10000u)
-        put_text(put_fixed(out, f, 1), "Hz");
-    else if (f < 32768u)
-        put_text(put_fixed(out, f, 4), "kHz");
-    else
-        put_text(put_fixed(out, (f + 5u) / 10u, 3), "kHz");
-}
-
 /* An AF level in 0.1 mV: below 1 mV in uV, then mV, from 1 V in V. Nothing at all stays 0.0mV. */
 static void format_af_level(char *out, double tenths_mv)
 {
@@ -864,20 +852,8 @@ static void draw_frequency(void)
 
 static void draw_filter(void)
 {
-    static const uint8_t code_300[] = {6, 3, 3};
-
-    if (tx.filter == AF_FILTER_BAND_PASS) {
-        print_field(FILTER_VALUE_COL, FILTER_ROW, "0.3-3.4kHz", FILTER_VALUE_WIDTH);
-        readings_set(READING_FILTER, "0.3-3.4kHz");
-    } else if (tx.filter == AF_FILTER_LOW_PASS_50K) {
-        print_field(FILTER_VALUE_COL, FILTER_ROW, "15kHz LP", FILTER_VALUE_WIDTH);
-        readings_set(READING_FILTER, "15kHz LP");
-    } else {
-        print_field(FILTER_VALUE_COL, FILTER_ROW, "   Hz LP", FILTER_VALUE_WIDTH);
-        readings_set(READING_FILTER, "300Hz LP");
-        for (uint8_t i = 0; i < sizeof code_300; i++)
-            screen_put((uint8_t)(FILTER_VALUE_COL + i), FILTER_ROW, code_300[i]);
-    }
+    readings_set(READING_FILTER,
+                 print_filter_name(FILTER_VALUE_COL, FILTER_ROW, FILTER_VALUE_WIDTH, tx.filter, "15kHz LP"));
 }
 
 /* A selected value is shown in reverse field, without its unit. */
@@ -926,7 +902,7 @@ static void draw_af(void)
     if (typing_value && tx.field == FIELD_FREQ) {
         print_value(AF_FREQ_ROW, tx.entry, AF_FREQ_WIDTH, 0);
     } else {
-        format_af_freq(text);
+        put_audio_freq(text, (uint32_t)tx.af_freq);
         print_value(AF_FREQ_ROW, text, AF_FREQ_WIDTH, af && tx.field == FIELD_FREQ && !tx.entering_inc);
         readings_set(READING_AF_GEN_FREQ, text);
     }
@@ -1124,12 +1100,8 @@ static void draw_readings(void)
 static void draw_af_counter(void)
 {
     char text[20];
-    uint32_t tenths = round_scaled(afcounter_hz(), 10.0);
 
-    if (tenths < 10000u)
-        put_text(put_fixed(text, tenths, 1), "Hz");
-    else
-        put_text(put_fixed(text, round_scaled(afcounter_hz(), 1.0), 3), "kHz");
+    put_measured_freq(text, afcounter_hz());
     print_field(VALUE_COL, 6, text, VALUE_WIDTH);
     readings_set(READING_MOD_FREQ, text);
     readings_set(READING_AF_FREQ, text);
@@ -1192,7 +1164,7 @@ void tx_publish_settings(void)
 {
     char text[20];
 
-    format_af_freq(text);
+    put_audio_freq(text, (uint32_t)tx.af_freq);
     readings_set(READING_AF_GEN_FREQ, text);
     format_shown_af_level(text, tx.af_level);
     readings_set(READING_AF_GEN_LEVEL, text);
@@ -1986,7 +1958,7 @@ void tx_audio_draw(void)
     if (tx.entry_len && freq_field && !tx.entering_inc) {
         print_field(AUDIO_VALUE_COL, AUDIO_FREQ_ROW, tx.entry, AUDIO_VALUE_WIDTH);
     } else {
-        format_af_freq(text);
+        put_audio_freq(text, (uint32_t)tx.af_freq);
         print_field(AUDIO_VALUE_COL, AUDIO_FREQ_ROW, text, AUDIO_VALUE_WIDTH);
         readings_set(READING_AF_GEN_FREQ, text);
     }
@@ -2133,12 +2105,8 @@ static void duplex_draw_static(void)
 static void duplex_draw_counter(void)
 {
     char text[20];
-    uint32_t tenths = round_scaled(afcounter_hz(), 10.0);
 
-    if (tenths < 10000u)
-        put_text(put_fixed(text, tenths, 1), "Hz");
-    else
-        put_text(put_fixed(text, round_scaled(afcounter_hz(), 1.0), 3), "kHz");
+    put_measured_freq(text, afcounter_hz());
     print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_MOD_FREQ, text, DUPLEX_VALUE_WIDTH);
     readings_set(READING_MOD_FREQ, text);
 }
@@ -2374,7 +2342,6 @@ uint8_t tx_duplex_poll(uint8_t update_display)
 void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8_t freq_selected, uint8_t field,
                     const char *entry, uint8_t entry_len)
 {
-    static const uint8_t code_300[] = {6, 3, 3};
     char text[20];
     uint8_t typing_freq = freq_selected && entry_len;
     uint8_t level_selected = af_selected && field == FIELD_LEVEL;
@@ -2398,18 +2365,8 @@ void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8
         print_field(DUPLEX_FREQ_COL, DUPLEX_ROW_FREQ, "", DUPLEX_VALUE_WIDTH);
     }
 
-    if (filter == AF_FILTER_BAND_PASS) {
-        print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FILTER, "0.3-3.4kHz", DUPLEX_VALUE_WIDTH);
-        readings_set(READING_FILTER, "0.3-3.4kHz");
-    } else if (filter == AF_FILTER_LOW_PASS_50K) {
-        print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FILTER, "15kHz LP", DUPLEX_VALUE_WIDTH);
-        readings_set(READING_FILTER, "15kHz LP");
-    } else {
-        print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FILTER, "   Hz LP", DUPLEX_VALUE_WIDTH);
-        readings_set(READING_FILTER, "300Hz LP");
-        for (uint8_t i = 0; i < sizeof code_300; i++)
-            screen_put((uint8_t)(DUPLEX_VALUE_COL + i), DUPLEX_ROW_FILTER, code_300[i]);
-    }
+    readings_set(READING_FILTER,
+                 print_filter_name(DUPLEX_VALUE_COL, DUPLEX_ROW_FILTER, DUPLEX_VALUE_WIDTH, filter, "15kHz LP"));
 
     for (uint8_t col = DUPLEX_LABEL_AF_COL; col < DUPLEX_LABEL_AF_COL + 6u; col++)
         screen_put(col, DUPLEX_ROW_AF_FREQ - 1u, ' ');
@@ -2419,7 +2376,7 @@ void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8
     } else {
         screen_print(DUPLEX_LABEL_AF_COL, DUPLEX_ROW_AF_FREQ, "AF GEN");
     }
-    format_af_freq(text);
+    put_audio_freq(text, (uint32_t)tx.af_freq);
     print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_AF_FREQ, text, DUPLEX_VALUE_WIDTH);
     for (uint8_t col = DUPLEX_VALUE_COL; col < DUPLEX_VALUE_COL + 7u; col++)
         screen_put(col, DUPLEX_ROW_AF_LEVEL - 1u, ' ');
