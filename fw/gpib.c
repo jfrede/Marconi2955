@@ -132,6 +132,7 @@ typedef struct {
     uint8_t input[INPUT_SIZE];
     uint8_t input_len;
     uint8_t line_ready;
+    uint8_t line_too_long; /* bytes were lost: the line is dropped at its end */
     uint8_t output[OUTPUT_SIZE];
     uint16_t output_head, output_tail;
     uint8_t output_added;
@@ -447,21 +448,30 @@ static uint8_t is_number_char(char c)
 
 static uint8_t has_more(void) { return line_pos < line_end; }
 
-/* Reads an unsigned number; returns 0 for a missing one. */
+/* Reads an unsigned number; returns 0 for a missing one, and after a data error for one above 65535. The
+ * original counts on from 0 there, so that a typing error could write to another address. */
 static uint8_t read_number(uint16_t *value)
 {
-    uint8_t digits = 0;
+    uint32_t number = 0;
+    uint8_t found = 0;
 
     *value = 0;
     while (has_more() && (*line_pos == ' '))
         line_pos++;
     while (has_more() && is_digit(*line_pos)) {
-        *value = (uint16_t)(*value * 10u + (uint16_t)(*line_pos++ - '0'));
-        digits++;
+        if (number <= UINT16_MAX)
+            number = number * 10u + (uint32_t)(*line_pos - '0');
+        line_pos++;
+        found = 1;
     }
     if (has_more() && (*line_pos == ',' || *line_pos == ';'))
         line_pos++;
-    return digits != 0;
+    if (number > UINT16_MAX) {
+        report_error(ERROR_DATA);
+        return 0;
+    }
+    *value = (uint16_t)number;
+    return found;
 }
 
 static uint8_t read_single_digit(uint8_t limit, uint8_t *digit)
@@ -1013,6 +1023,7 @@ static void reset_port(uint8_t p)
 
     q->input_len = 0;
     q->line_ready = 0;
+    q->line_too_long = 0;
     q->output_head = q->output_tail = 0;
     q->output_added = 0;
     q->remote = q->lockout = 0;
@@ -1077,17 +1088,32 @@ void gpib_init(void)
     hal_write(REG_AUX, AUX_CLEAR);
 }
 
+/* A line too long for the input buffer is dropped as a whole, as in the original: the part that fits could
+ * end inside a number and write a wrong value. Unlike the original, the next line is taken again. */
+static void end_line(uint8_t p)
+{
+    gpib_port *q = &gpib.ports[p];
+
+    if (q->line_too_long) {
+        q->line_too_long = 0;
+        q->input_len = 0;
+        return;
+    }
+    q->line_ready = 1;
+}
+
 static void receive_byte(uint8_t p, uint8_t byte)
 {
     gpib_port *q = &gpib.ports[p];
 
     if (byte == TERM_LF || byte == TERM_ETX || byte == TERM_ETB) {
-        q->line_ready = 1;
+        end_line(p);
         return;
     }
     if (q->input_len < INPUT_SIZE) {
         q->input[q->input_len++] = byte;
-    } else {
+    } else if (!q->line_too_long) {
+        q->line_too_long = 1;
         gpib.current = p;
         report_error(ERROR_OVERFLOW);
     }
@@ -1101,7 +1127,7 @@ static void poll_bus(void)
     if (isr1 & ISR1_DATA_IN)
         receive_byte(PORT_BUS, hal_read(REG_DATA));
     if (isr1 & ISR1_END)
-        BUS.line_ready = 1;
+        end_line(PORT_BUS);
     if (isr1 & ISR1_DATA_OUT)
         gpib.data_out_ready = 1;
     if (isr1 & ISR1_DEVICE_CLEAR) {
@@ -1202,7 +1228,7 @@ void gpib_serial_receive(uint8_t byte, uint8_t eoi)
 {
     receive_byte(PORT_SERIAL, byte);
     if (eoi)
-        SERIAL.line_ready = 1;
+        end_line(PORT_SERIAL);
     if (SERIAL.line_ready)
         run_line(PORT_SERIAL);
 }

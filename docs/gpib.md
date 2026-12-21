@@ -1,7 +1,9 @@
 # GPIB
 
 The instrument is controlled with two-letter commands. Numbers can follow a command.
-Lines end with LF, ETX, ETB or EOI.
+Lines end with LF, ETX, ETB or EOI. A line can have up to 128 characters before its end; a longer
+one is dropped as a whole and sets the buffer overflow bit of the status byte. A number after a
+command goes up to 65535; a larger one is refused with a data error.
 
 Number characters typed in a command act like the keypad.
 
@@ -105,7 +107,9 @@ In the original firmware:
   rest goes to the start of the same page.
 - While memory writes are blocked (`F6BB` not zero), the numbers after the refused command act like
   the keypad. Read `F6BB` with `PE63163` first.
-- A line can have up to 126 characters, LF included.
+- A line can have up to 126 characters, LF included. A longer one is dropped with the buffer
+  overflow bit, and so is the line after it.
+- Numbers above 65535 count on from 0: `PO130816,1` writes to `FF00`.
 
 `tools/eeprom_backup.py` saves the EEPROM to a file, compares it with a file and restores it. It
 takes care of these points. `backup` and `diff` only read; `restore` shows the changes and asks

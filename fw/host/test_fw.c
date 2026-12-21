@@ -1628,6 +1628,61 @@ static void gpib_send_line(const char *text)
         poll_all();
 }
 
+/* A number above 65535 is refused with a data error; the original counts on from 0, so that 130816 is FF00. A line
+ * too long for the input buffer is dropped as a whole with the overflow bit, and the next line is taken again; the
+ * original loses that one too. */
+static void test_gpib_limits(void)
+{
+    enum { RAM_FF00 = 0xFF00 - 0xF800, ERROR_BITS = 0x2F };
+    char line[200];
+
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    m.ram[RAM_FF00] = 0;
+    gpib_send_line("PO65280,90");
+    check_value(m.ram[RAM_FF00], 90, "PO within range");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0, "PO within range: no error");
+    gpib_send_line("PO130816,91");
+    check_value(m.ram[RAM_FF00], 90, "an address above 65535 writes nothing");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0x28, "an address above 65535: data error");
+    gpib_send_line("PG");
+    gpib_send_line("PO65280,65628");
+    check_value(m.ram[RAM_FF00], 90, "a value above 65535 writes nothing");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0x28, "a value above 65535: data error");
+    gpib_send_line("PG");
+
+    snprintf(line, sizeof line, "%s%s", "PO65280,92", ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,"
+             ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,");
+    gpib_send_line(line);
+    check_value(m.ram[RAM_FF00], 90, "a line too long is dropped, its start too");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0x21, "a line too long: overflow");
+    gpib_send_line("PG");
+    gpib_send_line("PO65280,93");
+    check_value(m.ram[RAM_FF00], 93, "the line after one too long");
+    memset(line, ',', 118);
+    strcpy(line + 118, "PO65280,94"); /* 128 characters before the LF fit */
+    gpib_send_line(line);
+    check_value(m.ram[RAM_FF00], 94, "a line of 128 characters");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0, "a line of 128 characters: no error");
+
+    /* The serial port, as the AR488 part sends a line there: its last byte with EOI and no LF. */
+    strcpy(line, "PO65280,95");
+    memset(line + 10, ',', 140);
+    line[150] = 0;
+    for (size_t i = 0; line[i]; i++)
+        gpib_serial_receive((uint8_t)line[i], line[i + 1] == 0);
+    poll_all();
+    check_value(m.ram[RAM_FF00], 94, "a line too long on the serial port, ended by EOI");
+    for (const char *c = "PO65280,96"; *c; c++)
+        gpib_serial_receive((uint8_t)*c, c[1] == 0);
+    poll_all();
+    check_value(m.ram[RAM_FF00], 96, "the next line on the serial port");
+    machine_gpib_set_remote(&m, false);
+    app_init();
+    poll_all();
+}
+
 /* ER tells a controller which way a rejected RF level was out of range, typed in volts too. */
 static void test_level_entry_errors(void)
 {
@@ -5255,6 +5310,7 @@ int main(int argc, char **argv)
         test_af_default();
         test_af_level_knob();
         test_level_entry_errors();
+        test_gpib_limits();
         test_restore_screen();
         test_device_clear_in_menus();
         test_settings_wait_for_menu();
