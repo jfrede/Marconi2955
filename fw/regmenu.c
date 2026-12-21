@@ -19,7 +19,6 @@
 #define VALUE_WIDTH 3u
 #define COL_LOCK 34u
 #define COL_ENTRY 34u
-#define LABEL_WIDTH 25u
 #define ENTRY_DIGITS 3u
 #define RETURN_POSITION 6u
 #define RETURN_WIDTH 6u

@@ -56,7 +56,7 @@
 #define EOS_CR 1u
 #define EOS_LF 2u
 #define EOS_NONE 3u
-#define EOS_MAX 3u
+#define EOS_MAX EOS_NONE
 
 /* ++eor: what ends a read without a parameter. */
 #define EOR_EOI 7u

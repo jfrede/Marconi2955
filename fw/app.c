@@ -51,7 +51,6 @@
 #define SENS_LINES 4
 #define OFF_COL 20
 #define AF_VALUE_WIDTH 12
-#define SINAD_VALUE_COL 11
 #define SINAD_VALUE_WIDTH 9
 #define AF_FREQ_LABEL_COL 23
 #define AF_FREQ_VALUE_COL 29
@@ -465,7 +464,6 @@ static void gate_modulation(uint8_t enable)
     state.off = (uint8_t)(app.mod.off || !enable);
     modulation_apply(&state);
 }
-static void draw_af_frequency(void);
 static void draw_mod_mark(void);
 
 static void capture_settings(instrument_settings *s);

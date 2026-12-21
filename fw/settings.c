@@ -49,8 +49,6 @@
 #define INC_KIND_AF 3u
 #define BCD_BYTES 5u
 
-/* Pd in volts at 0 dBm into 50 ohms. */
-#define VOLTS_AT_0DBM 0.2236068
 /* AM depth is stored as (percent + 1/8) / 39.0625, the modulator's drive level. */
 #define AM_LEVEL_DIVISOR 39.0625
 #define AM_LEVEL_OFFSET 0.125

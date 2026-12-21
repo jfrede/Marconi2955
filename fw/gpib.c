@@ -440,9 +440,10 @@ static uint8_t is_letter(char c) { return c >= 'A' && c <= 'Z'; }
 static uint8_t is_digit(char c) { return c >= '0' && c <= '9'; }
 static uint8_t is_separator(char c) { return c == ' ' || c == ',' || c == ';' || c == '\r'; }
 
+/* A '+' is passed over before: number_keys starts at '-'. */
 static uint8_t is_number_char(char c)
 {
-    return c == '/' || c == '+' || c == '-' || c == '.' || is_digit(c);
+    return c == '/' || c == '-' || c == '.' || is_digit(c);
 }
 
 static uint8_t has_more(void) { return line_pos < line_end; }

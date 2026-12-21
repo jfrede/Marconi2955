@@ -37,7 +37,6 @@
 #define ATTEN_KNOB_STEP 10 /* 1 dB, in 0.1 dB */
 #define ACCESS_KEYS 3u
 #define TITLE_LABEL_COL 1u
-#define TITLE_KEYS_COL 20u
 
 typedef enum {
     VIEW_CLOSED,
