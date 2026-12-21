@@ -12,6 +12,7 @@
  * wait, and 0.4 ms in each pass of the main loop. With the real-time model on, time passes as on the
  * RP2350 board, see "time" below; run_us then runs the main loop for a number of microseconds.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2349,6 +2350,66 @@ static void test_parse_entry(void)
     check_value(parse_entry("2147483648", 10, 1, &whole), 0, "entry beyond 32 bits");
     check_value(parse_entry_number("2147483648", 10, &number) && number == 2147483648.0, 1,
                 "number beyond 32 bits");
+
+    /* More decimals than the scale holds round to the nearest step instead of giving 0. */
+    check_value(parse_entry("1.23456", 7, 10000, &whole) && whole == 12346, 1, "1.23456 kHz at 0.1 Hz");
+    check_value(parse_entry("100.123456", 10, 100000, &whole) && whole == 10012346, 1,
+                "100.123456 MHz at 10 Hz");
+    check_value(parse_entry("1.23455", 7, 10000, &whole) && whole == 12346, 1, "a half step rounds up");
+    check_value(parse_entry("-1.23455", 8, 10000, &whole) && whole == -12346, 1,
+                "a negative half step rounds away from zero");
+    check_value(parse_entry("0.04", 4, 10, &whole) && whole == 0, 1, "less than half a step is 0");
+    /* Too big for 32 bits once scaled: refused, not wrapped round. */
+    check_value(parse_entry("43000", 5, 100000, &whole), 0, "43000 MHz at 10 Hz");
+    check_value(parse_entry("-21475", 6, 100000, &whole), 0, "-21475 MHz at 10 Hz");
+    check_value(parse_entry("21474.83647", 11, 100000, &whole) && whole == INT32_MAX, 1,
+                "the largest value at 10 Hz");
+
+    /* Any number of decimals, and no reading or writing past a buffer. */
+    char text[24];
+    put_fixed(text, 5u, 12);
+    check_text(text, "0.000000000005", "5 with 12 decimals");
+    put_fixed(text, UINT32_MAX, 2);
+    check_text(text, "42949672.95", "the largest value with 2 decimals");
+    put_fixed(text, 0u, 0);
+    check_text(text, "0", "0 without decimals");
+    put_fixed(text, 7u, 3);
+    check_text(text, "0.007", "7 with 3 decimals");
+
+    /* round_scaled stays within 32 bits, as the processor of the board converts. */
+    check_value(round_scaled(2.45, 10.0), 25, "2.45 at 0.1");
+    check_value(round_scaled(-3.0, 10.0), 0, "a negative value gives 0");
+    check_value(round_scaled(1.0e10, 1.0), (long)UINT32_MAX, "too large gives the largest value");
+    check_value(round_scaled(NAN, 1.0), 0, "not a number gives 0");
+}
+
+/* Typed on the keys: a value too big for the field stays on the screen as an entry, and one with
+ * more decimals than the field holds is rounded. */
+static void test_typed_values(void)
+{
+    instrument_settings s;
+
+    app_init();
+    poll_all();
+    PRESS(KEY_RF_GEN, KEY_FREQ, KEY_4, KEY_3, KEY_0, KEY_0, KEY_0, KEY_MHZ);
+    poll_all();
+    app_get_settings(&s);
+    check_value((long)s.rf_hz, 300000000L, "43000 MHz refused: the generator stays at 300 MHz");
+    check_row(2, "43000", "43000 MHz refused: the entry stays");
+
+    PRESS(KEY_DELETE, KEY_DELETE, KEY_DELETE, KEY_DELETE, KEY_DELETE);
+    PRESS(KEY_1, KEY_0, KEY_0, KEY_POINT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_MHZ);
+    poll_all();
+    app_get_settings(&s);
+    check_value((long)s.rf_hz, 100123460L, "100.123456 MHz: rounded to 10 Hz");
+
+    PRESS(KEY_SET_MOD, KEY_LEVEL, KEY_1, KEY_POINT, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_KHZ);
+    poll_all();
+    app_get_settings(&s);
+    /* 1.2346 kHz, then down to the 25 Hz step of the DAC, as the original shows it too. */
+    check_value((long)s.deviation, 12250L, "1.23456 kHz of deviation: 1.225 kHz, not 0");
+    app_init();
+    poll_all();
 }
 
 /* Before a firmware update, in TX where the AF generator runs: the most attenuation with the
@@ -5089,6 +5150,7 @@ int main(int argc, char **argv)
         test_serial();
         test_serial_opened_during_bus_line();
         test_parse_entry();
+    test_typed_values();
         test_firmware_update();
         test_power_on_boot_loader();
         test_model_adc();

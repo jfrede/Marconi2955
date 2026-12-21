@@ -41,6 +41,7 @@ The emulator's hardware model is a simplification. It has no real analog circuit
 | AM of 0 % | A small residual DAC value | Exactly 0 |
 | Zero with a sign | Can show `-0.0` | Shows `0.0` |
 | Voltage display near a digit change | Truncates | Rounds, so 999.96 uV shows `1.000mV` |
+| Typed value with more decimals than its field holds | Takes some, such as `1.23456` kHz of deviation, and refuses others, such as `100.123456` MHz | Rounds to the resolution of the field, a half step away from zero, so `100.123456` MHz sets 100.12346 MHz |
 
 These can change a displayed value in the last digit.
 

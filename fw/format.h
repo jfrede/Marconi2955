@@ -14,13 +14,14 @@ char *put_radians(char *out, uint32_t ten_thousandths);
 /* Prints text and blanks the rest of the field. */
 void print_field(uint8_t col, uint8_t row, const char *text, uint8_t width);
 
-/* Converts a keypad entry to a value scaled by scale; returns 0 for malformed input or digits
- * that do not fit 32 bits. */
+/* Converts a keypad entry to a value scaled by scale, rounded to the nearest whole step; returns
+ * 0 for malformed input or a value that does not fit 32 bits. */
 uint8_t parse_entry(const char *entry, uint8_t length, int32_t scale, int32_t *result);
 
 /* The same as a plain number, for entries with more decimals than a fixed scale holds. */
 uint8_t parse_entry_number(const char *entry, uint8_t length, double *result);
 
+/* value times scale, rounded to a whole number: 0 when negative, UINT32_MAX when too large. */
 uint32_t round_scaled(double value, double scale);
 
 #endif

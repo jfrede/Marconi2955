@@ -1,20 +1,23 @@
 #include "format.h"
 
+#include <math.h>
+
 #include "screen.h"
 
 char *put_fixed(char *out, uint32_t value, uint8_t decimals)
 {
-    char digits[11];
+    char digits[10]; /* as many as a 32-bit value has */
     uint8_t count = 0;
 
     do {
-        digits[count++] = (char)('0' + value % 10);
-        value /= 10;
-    } while (value || count <= decimals);
+        digits[count++] = (char)('0' + value % 10u);
+        value /= 10u;
+    } while (value);
 
-    while (count--) {
-        *out++ = digits[count];
-        if (count == decimals && decimals)
+    /* From the highest place down; places above the digits are the zeros around the point. */
+    for (uint16_t place = count > decimals ? count : decimals + 1u; place-- > 0;) {
+        *out++ = place < count ? digits[place] : '0';
+        if (place == decimals && decimals)
             *out++ = '.';
     }
     *out = 0;
@@ -87,14 +90,20 @@ uint8_t parse_entry(const char *entry, uint8_t length, int32_t scale, int32_t *r
 {
     double mantissa;
     uint8_t decimals;
-    int32_t divisor = 1;
+    double divisor = 1.0;
 
-    if (!scan_entry(entry, length, &mantissa, &decimals) || decimals > 9
-        || mantissa > INT32_MAX || mantissa < -INT32_MAX)
+    if (!scan_entry(entry, length, &mantissa, &decimals))
         return 0;
     while (decimals--)
-        divisor *= 10;
-    *result = (int32_t)mantissa * (scale / divisor);
+        divisor *= 10.0;
+    /* One division by an exact power of ten, so that a half step stays a half step. More decimals
+     * than the scale holds round to the nearest step, a half step away from zero. */
+    double value = mantissa * scale / divisor;
+
+    value = value < 0.0 ? -floor(-value + 0.5) : floor(value + 0.5);
+    if (!(value <= INT32_MAX && value >= -INT32_MAX))
+        return 0;
+    *result = (int32_t)value;
     return 1;
 }
 
@@ -114,5 +123,10 @@ uint8_t parse_entry_number(const char *entry, uint8_t length, double *result)
 
 uint32_t round_scaled(double value, double scale)
 {
-    return (uint32_t)(value * scale + 0.5);
+    double scaled = value * scale + 0.5;
+
+    /* As the processor of the board converts: below zero and not a number give 0, too much the most. */
+    if (!(scaled > 0.0))
+        return 0;
+    return scaled < 4294967296.0 ? (uint32_t)scaled : UINT32_MAX;
 }
