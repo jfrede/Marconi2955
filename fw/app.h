@@ -48,8 +48,10 @@ uint8_t app_sat_is_am(void);
 uint8_t app_sat_is_pm(void);
 uint32_t app_sat_freq(void);
 uint32_t app_sat_level(void);
-void app_sat_set_freq(uint32_t tenths);
-void app_sat_set_level(uint32_t value);
+/* Both refuse a value out of range and return 0: 20 Hz to 20 kHz; up to 99 % with AM, else
+ * SAT_LEVEL_MAX. */
+uint8_t app_sat_set_freq(uint32_t tenths);
+uint8_t app_sat_set_level(uint32_t value);
 void app_sat_toggle(void);
 
 /* The self test borrows the generator and the measuring circuits from the current mode. */

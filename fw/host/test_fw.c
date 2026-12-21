@@ -2383,6 +2383,55 @@ static void test_parse_entry(void)
     check_value(round_scaled(NAN, 1.0), 0, "not a number gives 0");
 }
 
+/* The level of the sub-audible tone takes only the unit of the generator's modulation kind, nothing
+ * below 0 and no AM depth above 99 %. Another modulation kind switches the tone off, as in the
+ * original. The soft keys: TX is SUB-AUDIBLE in the menu, TONES is MOD LEVEL, SCOPE sends the tone and
+ * HOLD DISPLAY returns. */
+static void test_sat_entry(void)
+{
+    app_init();
+    poll_all();
+    PRESS(KEY_TONES, KEY_TX, KEY_TONES);
+    PRESS(KEY_MINUS, KEY_5, KEY_HZ);
+    check_value((long)app_sat_level(), 5000, "FM: -5 Hz refused, 500 Hz kept");
+    check_row(11, "-5", "FM: -5 Hz stays as an entry");
+    PRESS(KEY_DELETE, KEY_DELETE, KEY_2, KEY_5, KEY_AM_PERCENT);
+    check_value((long)app_sat_level(), 5000, "FM: % does not suit");
+    PRESS(KEY_PM);
+    check_value((long)app_sat_level(), 5000, "FM: rad does not suit");
+    PRESS(KEY_HZ);
+    check_value((long)app_sat_level(), 250, "FM: 25 Hz");
+    PRESS(KEY_TONES, KEY_3, KEY_KHZ);
+    check_value((long)app_sat_level(), (long)SAT_LEVEL_MAX, "FM: 3 kHz sets the most, 2.55 kHz");
+    PRESS(KEY_SCOPE, KEY_HOLD_DISPLAY);
+    check_value(app_sat_on() && !tones_active(), 1, "tone on, back on the receiver screen");
+
+    /* The same kind keeps the tone, another one switches it off. */
+    PRESS(KEY_SET_MOD, KEY_LEVEL, KEY_2, KEY_KHZ);
+    check_value(app_sat_on(), 1, "FM deviation typed: the tone stays");
+    PRESS(KEY_SET_MOD, KEY_LEVEL, KEY_3, KEY_0, KEY_AM_PERCENT);
+    check_value(app_sat_on(), 0, "AM typed: the tone is off");
+    check_value((long)app_sat_level(), 0, "AM typed: 2.55 kHz is no AM depth, so 0 %");
+
+    PRESS(KEY_TONES, KEY_TX, KEY_TONES);
+    PRESS(KEY_1, KEY_5, KEY_0, KEY_AM_PERCENT);
+    check_value((long)app_sat_level(), 0, "AM: 150 % refused");
+    PRESS(KEY_DELETE, KEY_DELETE, KEY_DELETE, KEY_4, KEY_0, KEY_HZ);
+    check_value((long)app_sat_level(), 0, "AM: Hz does not suit");
+    PRESS(KEY_AM_PERCENT);
+    check_value((long)app_sat_level(), 40, "AM: 40 %");
+    PRESS(KEY_HOLD_DISPLAY);
+
+    PRESS(KEY_SET_MOD, KEY_LEVEL, KEY_2, KEY_PM);
+    PRESS(KEY_TONES, KEY_TX, KEY_TONES, KEY_1, KEY_KHZ);
+    check_value((long)app_sat_level(), 40, "PM: kHz does not suit");
+    PRESS(KEY_PM);
+    check_value((long)app_sat_level(), 10000, "PM: 1 rad");
+    PRESS(KEY_HOLD_DISPLAY);
+    app_init();
+    poll_all();
+}
+
 /* Typed on the keys: a value too big for the field stays on the screen as an entry, and one with
  * more decimals than the field holds is rounded. */
 static void test_typed_values(void)
@@ -5151,6 +5200,7 @@ int main(int argc, char **argv)
         test_serial_opened_during_bus_line();
         test_parse_entry();
     test_typed_values();
+    test_sat_entry();
         test_firmware_update();
         test_power_on_boot_loader();
         test_model_adc();

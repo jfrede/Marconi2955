@@ -1337,6 +1337,19 @@ static void finish_mod_freq(int32_t scale, const char *unit)
     draw_mod_mark();
 }
 
+/* A new modulation kind switches the sub-audible tone off, as in the original, and sets a tone
+ * level that the new kind does not take to 0: the tone shares the generator's modulation kind. */
+static void set_mod_kind(uint8_t am, uint8_t pm)
+{
+    if (am != app.mod.am || pm != app.mod.pm) {
+        app.mod.sat_on = 0;
+        if (app.mod.sat_level > (am ? AM_MAX_PERCENT : SAT_LEVEL_MAX))
+            app.mod.sat_level = 0;
+    }
+    app.mod.am = am;
+    app.mod.pm = pm;
+}
+
 static uint32_t round_deviation(int32_t raw)
 {
     if (raw > DEV_COARSE_ABOVE)
@@ -1365,8 +1378,7 @@ static void finish_mod_deviation(int32_t scale, uint8_t pm)
         return;
     }
     app.mod.deviation = round_deviation(value);
-    app.mod.am = 0;
-    app.mod.pm = pm;
+    set_mod_kind(0, pm);
     entry_clear();
     apply_modulation();
 }
@@ -1391,8 +1403,7 @@ static void finish_mod_am(void)
         return;
     }
     app.mod.am_percent = (uint8_t)((value + 5) / 10);
-    app.mod.am = 1;
-    app.mod.pm = 0;
+    set_mod_kind(1, 0);
     entry_clear();
     apply_modulation();
 }
@@ -1418,8 +1429,7 @@ static void preset_modulation(uint8_t am, uint8_t pm, uint8_t sideband)
     app.mod.freq = PRESET_MOD_FREQ;
     app.mod_freq_text[0] = 0;
     app.mod.sat_on = 0;
-    app.mod.am = am;
-    app.mod.pm = pm;
+    set_mod_kind(am, pm);
     if (am)
         app.mod.am_percent = app.sideband != SIDEBAND_NONE ? 0u : PRESET_AM_PERCENT;
     else
@@ -2457,16 +2467,23 @@ static void apply_sat(void)
     apply_modulation();
 }
 
-void app_sat_set_freq(uint32_t tenths)
+uint8_t app_sat_set_freq(uint32_t tenths)
 {
+    if (tenths < SAT_FREQ_MIN || tenths > SAT_FREQ_MAX)
+        return 0;
     app.mod.sat_freq = tenths;
     apply_sat();
+    return 1;
 }
 
-void app_sat_set_level(uint32_t value)
+/* The same limits as for a recalled tone. */
+uint8_t app_sat_set_level(uint32_t value)
 {
+    if (value > (app.mod.am ? AM_MAX_PERCENT : SAT_LEVEL_MAX))
+        return 0;
     app.mod.sat_level = value;
     apply_sat();
+    return 1;
 }
 
 void app_sat_toggle(void)

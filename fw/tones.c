@@ -886,6 +886,27 @@ static void entry_add(uint8_t code, uint8_t col, uint8_t row, uint8_t width)
     }
 }
 
+/*
+ * The scale of the tone level for a unit key, or 0 if the key does not suit the modulation: the
+ * kind is the generator's, so only % for AM, the PM key (rad) for PM, and Hz or kHz for FM.
+ */
+static int32_t sat_level_scale(uint8_t code)
+{
+    if (app_sat_is_am())
+        return code == KEY_AM_PERCENT ? 1 : 0;
+    if (app_sat_is_pm())
+        return code == KEY_PM ? 10000 : 0; /* 0.0001 rad */
+    return code == KEY_HZ ? 10 : (code == KEY_KHZ ? 10000 : 0);
+}
+
+static void end_sat_entry(uint8_t row)
+{
+    blank(16, (uint8_t)(row + 1u), 10);
+    start_entry(ENTRY_NONE);
+    draw_sat_values();
+}
+
+/* A value that does not fit, or a unit key that does not suit, leaves the entry open. */
 static void sat_key(uint8_t code)
 {
     int32_t value;
@@ -906,28 +927,17 @@ static void sat_key(uint8_t code)
         if (t.entry_len)
             t.entry_len--;
         show_entry(16, row, 10);
-    } else if (t.entry_kind != ENTRY_NONE && (code == KEY_HZ || code == KEY_KHZ || code == KEY_AM_PERCENT
-                                              || (code == KEY_PM && t.entry_kind == ENTRY_SAT_LEVEL))) {
-        int32_t scale = code == KEY_KHZ || code == KEY_PM ? 10000 : 10; /* PM: 1 rad counts as 1 kHz */
-
-        if (code == KEY_AM_PERCENT)
-            scale = 1;
-        if (!parse_entry(t.entry, t.entry_len, scale, &value))
+    } else if (t.entry_kind == ENTRY_SAT_FREQ && (code == KEY_HZ || code == KEY_KHZ)) {
+        if (parse_entry(t.entry, t.entry_len, code == KEY_KHZ ? 10000 : 10, &value) && value >= 0
+            && app_sat_set_freq((uint32_t)value))
+            end_sat_entry(row);
+    } else if (t.entry_kind == ENTRY_SAT_LEVEL && sat_level_scale(code)) {
+        if (!parse_entry(t.entry, t.entry_len, sat_level_scale(code), &value) || value < 0)
             return;
-        if (t.entry_kind == ENTRY_SAT_FREQ && code != KEY_AM_PERCENT) {
-            if (value < (int32_t)SAT_FREQ_MIN || value > (int32_t)SAT_FREQ_MAX)
-                return;
-            app_sat_set_freq((uint32_t)value);
-        } else if (t.entry_kind == ENTRY_SAT_LEVEL) {
-            if (value > (int32_t)SAT_LEVEL_MAX && code != KEY_AM_PERCENT)
-                value = SAT_LEVEL_MAX;
-            app_sat_set_level((uint32_t)value);
-        } else {
-            return;
-        }
-        blank(16, (uint8_t)(row + 1u), 10);
-        start_entry(ENTRY_NONE);
-        draw_sat_values();
+        if (!app_sat_is_am() && value > (int32_t)SAT_LEVEL_MAX)
+            value = SAT_LEVEL_MAX; /* FM and PM: as far as the DAC goes */
+        if (app_sat_set_level((uint32_t)value))
+            end_sat_entry(row);
     }
 }
 

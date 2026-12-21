@@ -407,6 +407,12 @@ The `TONES` key opens a menu. It offers different things in the receiver and tra
 the low tone on top. FM uses a fine range of 10 Hz per DAC count. `SAT` appears beside the
 modulation frequency. Entering a new modulation frequency switches it off.
 
+The tone has the modulation kind of the generator, so its level takes only that unit: `%` for AM, up
+to 99 %; the PM key (rad) for PM; Hz or kHz for FM. FM and PM go up to 2.55 kHz or 2.55 rad, and a
+larger value sets that. Another unit key, or a value below 0 or above 99 %, leaves the entry open.
+Typing a modulation level of another kind switches the tone off, and a tone level that the new kind
+does not take becomes 0.
+
 **Two tones (TX).** The AF generator output carries the variable frequency and the fixed 1 kHz at
 the same level. `2T` appears beside the AF generator.
 
