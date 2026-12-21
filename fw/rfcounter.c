@@ -51,6 +51,8 @@ static struct {
     double last_hz;
     uint32_t started_at;  /* in microseconds */
     uint8_t opening;      /* the gate may not be open yet */
+    uint8_t start_pending; /* no gate until settle_us have passed since settle_from */
+    uint32_t settle_from, settle_us;
 } rf;
 
 void rfcounter_set_control(uint8_t mask, uint8_t value)
@@ -82,7 +84,7 @@ static void select_fine(void)
  * for good. It is loaded twice because the first load of a count of 1 starts an overflow, which
  * the second one ends. Clearing the count comes after that, so that only the new gate counts.
  */
-void rfcounter_start(void)
+static void start_gate(void)
 {
     control_set(CONTROL_COUNTERS_ENABLE, 0);
     hal_write(REG_TIMER_CONTROL, CMD_DISARM_COUNTER2);
@@ -99,11 +101,32 @@ void rfcounter_start(void)
     rf.opening = 1;
 }
 
+static uint8_t settling(void)
+{
+    return rf.start_pending && (uint32_t)(hal_micros() - rf.settle_from) < rf.settle_us;
+}
+
+void rfcounter_start(void)
+{
+    if (settling())
+        return;
+    rf.start_pending = 0;
+    start_gate();
+}
+
+void rfcounter_start_after(uint32_t us)
+{
+    rf.start_pending = 1;
+    rf.settle_from = hal_micros();
+    rf.settle_us = us;
+}
+
 void rfcounter_init(void)
 {
     rf.control = RF_CONTROL_DEFAULT;
     rf.unstable_left = UNSTABLE_READINGS;
     rf.last_hz = 0.0;
+    rf.start_pending = 0;
     hal_write(REG_RF_CONTROL, rf.control);
     for (uint8_t i = 0; i < sizeof timer_setup / sizeof timer_setup[0]; i++)
         hal_write(timer_setup[i][0] ? REG_TIMER_CONTROL : REG_TIMER_DATA, timer_setup[i][1]);
@@ -114,6 +137,11 @@ void rfcounter_init(void)
 
 uint8_t rfcounter_poll(double *hz)
 {
+    if (rf.start_pending) {
+        if (!settling())
+            rfcounter_start();
+        return 0;
+    }
     /* Not a wait for the status to become 0: between two calls the gate may open and close. */
     if (rf.opening && (uint32_t)(hal_micros() - rf.started_at) < GATE_OPENS_US)
         return 0;

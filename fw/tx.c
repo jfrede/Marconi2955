@@ -24,6 +24,7 @@
 #include "synth.h"
 
 #define ENTRY_SIZE 13
+#define RELAYS_SETTLE_US 20000u /* input relays switching: the RF counter waits this long */
 #define UNIT_SIZE 4
 
 #define VALUE_COL 11
@@ -1350,7 +1351,7 @@ void tx_enter(void)
 
     meter_set_filter((af_filter)tx.filter);
     meter_set_filter_extra(0x03u, tx.mod == MOD_AM ? 0x00u : (tx.mod == MOD_FM ? 0x02u : 0x01u));
-    rfcounter_start();
+    rfcounter_start_after(RELAYS_SETTLE_US);
     if (tx.manual_recalled) {
         double hz = tx.tuned_hz;
         char *out = put_fixed(tx.manual_text, (uint32_t)(hz / 10.0 + 0.5), 5);
@@ -1776,6 +1777,7 @@ uint8_t tx_key(uint8_t code)
     case KEY_SELECT:
         tx.sel = !tx.sel;
         level_set_parked(tx.sel);
+        rfcounter_start_after(RELAYS_SETTLE_US);
         draw_external_attenuator();
         tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
         if (!tx.scope_shown) {
@@ -2199,7 +2201,7 @@ void tx_duplex_begin(uint8_t mod_kind_value)
     meter_set_scope_gain_following(0);
     meter_set_filter_extra(0x03u, duplex_filter());
     duplex_apply_af();
-    rfcounter_start();
+    rfcounter_start_after(RELAYS_SETTLE_US);
     duplex_draw_static();
     duplex_draw_counter();
     duplex_go_receiver();

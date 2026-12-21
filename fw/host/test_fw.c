@@ -202,8 +202,31 @@ static void note_peaks(void)
             socket_peak[bnc] = socket_level(bnc);
 }
 static unsigned screen_char_writes; /* characters sent to the screen memory */
+
+/* While set: the time from a change of the relay registers to the next start of the RF counter's gate. */
+static int watch_gate_after_relays;
+static int64_t relay_written_us = -1;
+static int64_t gate_after_relays_min_us;
+static int gates_after_relays;
+
+static void note_gate_after_relays(uint16_t addr, uint8_t value)
+{
+    int64_t now = (int64_t)(clock_now() * 10u / (MACHINE_CPU_HZ / 100000u));
+
+    if ((addr == REG_ATTEN || addr == REG_ROUTING) && m.io[addr - IO_BASE] != value) {
+        relay_written_us = now;
+    } else if (addr == REG_TIMER_CONTROL && value == 0x22u && relay_written_us >= 0) { /* arm counter 2 */
+        if (!gates_after_relays || now - relay_written_us < gate_after_relays_min_us)
+            gate_after_relays_min_us = now - relay_written_us;
+        gates_after_relays++;
+        relay_written_us = -1;
+    }
+}
+
 void hal_poke(uint16_t addr, uint8_t value)
 {
+    if (watch_gate_after_relays)
+        note_gate_after_relays(addr, value);
     if (level_trace)
         trace_level_write(addr, value);
     if (capture_level)
@@ -3403,6 +3426,30 @@ static void test_realtime_firmware(void)
     end_realtime();
 }
 
+/* The input relays still move after the switch to the transmitter test, to DUPLEX and to the
+ * other socket: the RF counter's gate opens only 20 ms after them, and the main loop goes on. */
+static void test_rf_gate_after_relays(void)
+{
+    power_on_realtime(1);
+    run_us(1000000);
+    relay_written_us = -1;
+    gates_after_relays = 0;
+    watch_gate_after_relays = 1;
+    machine_press_key(&m, 0, 0, ticks(80000)); /* TX */
+    run_us(600000);
+    check_row(0, "TRANSMITTER TEST", "TX test for the gate after the relays");
+    machine_press_key(&m, 1, 6, ticks(80000)); /* SELECT: the other socket */
+    run_us(600000);
+    machine_press_key(&m, 7, 0, ticks(80000)); /* DUPLEX */
+    run_us(600000);
+    watch_gate_after_relays = 0;
+    check_value(gates_after_relays >= 3, 1, "the RF counter starts after each switch");
+    check_value(gate_after_relays_min_us >= 20000, 1, "the RF counter's gate opens 20 ms after the relays");
+    if (gate_after_relays_min_us < 20000)
+        printf("  shortest: %lld us after a relay write\n", (long long)gate_after_relays_min_us);
+    end_realtime();
+}
+
 /* ---- waiting for the hardware --------------------------------------------------------------- */
 
 static void rt_key(uint8_t code)
@@ -5507,6 +5554,7 @@ int main(int argc, char **argv)
         test_screen_sent_in_parts();
         test_screen_before_overload_wait();
         test_overload_tone_pitch();
+        test_rf_gate_after_relays();
         test_screen_output_off();
         test_knob_steps_at_once();
         test_knob_steps_set_hardware_once();
