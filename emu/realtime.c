@@ -633,7 +633,8 @@ static void period_run(machine *m, uint64_t elapsed)
 
     if (signal)
         c->tens = period_tens(c, a.hz);
-    double clock = a.hz > PERIOD_FAST_FROM_HZ || c->tens ? PERIOD_FAST_CLOCK : PERIOD_SLOW_CLOCK;
+    double clock = (a.hz > PERIOD_FAST_FROM_HZ || c->tens) && (signal || !c->slow) ? PERIOD_FAST_CLOCK
+                                                                                : PERIOD_SLOW_CLOCK;
     double edges_per_second = c->tens ? a.hz / 10.0 : a.hz;
     double seconds = (double)elapsed / MACHINE_CPU_HZ;
 
@@ -646,14 +647,18 @@ static void period_run(machine *m, uint64_t elapsed)
         double counts = whole ? clock / edges_per_second
                               : c->count + clock * (1.0 - c->phase) / edges_per_second;
 
-        bool after_pause = !whole && c->overflowed;
+        bool after_pause = !whole && (c->overflowed || c->slow);
+
+        if (after_pause && c->slow) /* 47527 after 94 ms of a pause, read as 1052 Hz over ten periods */
+            counts = c->count;
 
         if (c->settling > 0 && !c->tens) { /* 894.8, 891.9, 876.6, 887.9 Hz at 885 Hz on the instrument */
             counts *= 1.0 + random_between(&m->rt, -0.012, 0.012);
             c->settling--;
         }
 
-        c->hold = after_pause || counts >= PERIOD_COUNTS ? COUNTER_NO_EDGES : (uint16_t)(counts + 0.5);
+        c->hold = (after_pause && c->overflowed) || counts >= PERIOD_COUNTS ? COUNTER_NO_EDGES
+                                                                             : (uint16_t)(counts + 0.5);
         c->count = clock * (phase - edges) / edges_per_second;
         if (after_pause)
             c->settling = 4;
@@ -666,11 +671,13 @@ static void period_run(machine *m, uint64_t elapsed)
             c->partials--;
         }
         c->overflowed = false;
+        c->slow = false;
     } else {
         c->count += clock * seconds;
     }
-    if (!signal && c->had_signal) /* the filters ring on: one more edge, mostly a period far too long */
-        c->tail_at = m->cpu.cycles + TICKS(random_between(&m->rt, 2000.0, 40000.0));
+    if (!signal && c->had_signal) /* the filters ring on: one more edge, mostly a period far too long, 3 to 9 ms
+                                   * after the last on the instrument */
+        c->tail_at = m->cpu.cycles + TICKS(random_between(&m->rt, 2000.0, 10000.0));
     c->had_signal = signal;
     if (!signal && c->tail_at && m->cpu.cycles >= c->tail_at) {
         c->tail_at = 0;
@@ -678,6 +685,9 @@ static void period_run(machine *m, uint64_t elapsed)
             c->hold = (uint16_t)(c->count + 0.5);
             c->count = 0.0;
         }
+        /* Seen on the instrument: after the edge the slow clock (41.4 Hz), so that the counter stands at
+         * COUNTER_NO_EDGES only after 131 ms, and the first count of the next tone is the time since. */
+        c->slow = random_between(&m->rt, 0.0, 1.0) < 0.4;
     }
     if (signal)
         c->tail_at = 0;

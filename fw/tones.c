@@ -139,7 +139,9 @@ static struct {
     double left_hz; /* the last sure tone, 0 for a pause */
     double left_mix, right_mix; /* the last sample of the last sure tone, the first of the next, if a mix */
     uint32_t good_at; /* the last sample in range */
+    uint32_t sampled_at; /* the last sample */
     uint8_t signal_present, run_valid, run_suspect, run_tens, out_of_range, suspect_next, adjacent, last_tens;
+    uint8_t stale_next; /* silent, and the counter has not run over since its last edge */
     uint8_t report_numbers; /* GPIB reads tone numbers and errors rather than frequencies */
 } t;
 
@@ -449,14 +451,16 @@ static uint8_t count_steps(uint8_t first, uint8_t mixes, double right, double *e
 }
 
 /* A sample after a pause that may be a part of ten periods is kept, when leaving it out explains the rest as
- * well, only if a tone follows, it is near a tone of the standard and it is not the tone after it. */
+ * well, only if it is near a tone of the standard and it is not the tone after it, and a tone follows or it is
+ * the only sample before the next pause: parts come only when a signal comes back, so it is that tone. */
 static uint8_t worth_keeping(uint8_t from, uint8_t to, double right)
 {
     for (uint8_t i = from; i < to; i++) {
         double error, next = i + 1u < t.single_count ? t.singles[i + 1u] : right;
 
         match_tone(t.singles[i], &error);
-        if (right == 0.0 || (error < 0.0 ? -error : error) > MATCH_LIMIT_PERCENT || same_tone(t.singles[i], next))
+        if ((right == 0.0 && t.single_count > 1u) || (error < 0.0 ? -error : error) > MATCH_LIMIT_PERCENT
+            || same_tone(t.singles[i], next))
             return 0;
     }
     return 1;
@@ -603,6 +607,7 @@ static void go_silent(uint32_t now)
     t.signal_present = 0;
     t.out_of_range = 0;
     t.suspect_next = DECODE_SUSPECTS;
+    t.stale_next = 1;
     t.silent_since = t.good_at;
 }
 
@@ -737,16 +742,32 @@ static void decoder_poll(void)
         return;
     t.polled_at = us;
     if (!afcounter_sample(&hz)) {
+        /* The last count of a tone, far too low, may leave the counter on its slow clock, which runs over only
+         * after 131 ms: no sample for so long is a pause. Over a tone one comes at least every 11 ms. */
+        if (t.signal_present && now - t.good_at >= DECODE_MIN_PAUSE_MS)
+            go_silent(now);
         if (t.decode == DECODE_ACTIVE && !t.signal_present && now - t.silent_since >= DECODE_END_PAUSE_MS)
             decode_finish(now);
         return;
     }
     trace_sample(hz, us);
+    /* No edge for as long as a pause, and the counter did not run over: the count is the time since. */
+    uint8_t stale = t.stale_next && now - t.sampled_at >= DECODE_MIN_PAUSE_MS;
+
+    t.stale_next = 0;
+    t.sampled_at = now;
 
     if (hz == 0.0) { /* no edges: a pause, and the next sample in range may be a part of ten periods */
         t.suspect_next = DECODE_SUSPECTS;
         if (t.signal_present)
             go_silent(now);
+        t.stale_next = 0;
+    } else if (stale) { /* the time since the last edge (47527 at 500 kHz, read as 1052 Hz): no part of a tone */
+        t.out_of_range = 0;
+        if (!t.signal_present && hz >= DECODE_MIN_HZ && hz <= DECODE_MAX_HZ) {
+            t.good_at = now;
+            signal_back(now);
+        }
     } else if (hz < DECODE_MIN_HZ || hz > DECODE_MAX_HZ) { /* one alone is ignored, two in a row are a pause */
         if (t.signal_present && t.out_of_range)
             go_silent(now);
