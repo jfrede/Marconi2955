@@ -4679,6 +4679,31 @@ static void test_tones_by_length(void)
     end_realtime();
 }
 
+/* One tone of 70 s, more periods than 16 bits count. The count ran over to 0 and the mean divided by it; the rest of the
+ * tone still came through, so only a build with -fsanitize=float-divide-by-zero tells the difference. */
+static void test_long_tone(void)
+{
+    char text[32];
+
+    power_on_realtime(1);
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    rt_key(KEY_TX);
+    run_us(1000000);
+    rt_key(KEY_TONES);
+    run_us(250000);
+    rt_key(KEY_RX); /* CCIR */
+    run_us(250000);
+    machine_set_rf_modulation(&m, 3.0, 1124.0);
+    run_us(70000000);
+    machine_set_rf_modulation(&m, 0.0, 1000.0);
+    run_us(2000000);
+    tones_received_text(0, text);
+    check_near(strtod(text, NULL) * 1000.0, 1124.0, 6.0, "a tone of 70 s");
+    tones_received_text(1, text);
+    check_text(text, "", "a tone of 70 s, alone");
+    end_realtime();
+}
+
 /*
  * ---- the screen buffer and the VARIABLE control ----------------------------------------------
  */
@@ -5407,6 +5432,7 @@ int main(int argc, char **argv)
         test_no_signal();
         test_field_at_the_edge();
         test_tones_by_length();
+        test_long_tone();
         test_screen_sends_changes_only();
         test_screen_heals();
         test_screen_sent_in_parts();

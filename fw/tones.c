@@ -106,7 +106,7 @@ static const tone_standard standards[STANDARD_COUNT] = {
 
 typedef struct {
     double hz;
-    uint16_t ms;
+    uint32_t ms;
     uint8_t pause;
 } received_tone;
 
@@ -131,7 +131,7 @@ static struct {
     received_tone received[RECEIVED_TONES_MAX];
     uint8_t received_count;
     double candidate_sum, candidate_min, candidate_max;
-    uint16_t candidate_samples;
+    uint32_t candidate_samples; /* 16 bits would run over after a tone of about 65 s */
     uint32_t candidate_start, silent_since, polled_at;
     uint32_t last_start, last_end; /* of the last tone in received[] */
     uint8_t signal_present, candidate_valid;
@@ -345,7 +345,7 @@ static void sequencer_poll(void)
 
 /* ---- the decoder -------------------------------------------------------------------------- */
 
-static void add_received(double hz, uint16_t ms, uint8_t pause)
+static void add_received(double hz, uint32_t ms, uint8_t pause)
 {
     if (t.received_count >= RECEIVED_TONES_MAX)
         return;
@@ -366,7 +366,7 @@ static void close_candidate(uint32_t now)
         return;
     /* The first and the last period of a tone may reach into its neighbour: leave out the extremes. */
     double sum = t.candidate_sum;
-    uint16_t samples = t.candidate_samples;
+    uint32_t samples = t.candidate_samples;
 
     if (samples >= DECODE_TRIM_FROM_SAMPLES) {
         sum -= t.candidate_min + t.candidate_max;
@@ -383,12 +383,12 @@ static void close_candidate(uint32_t now)
         if (difference <= last->hz * DECODE_TOLERANCE) {
             if (ms > last->ms)
                 last->hz = hz;
-            last->ms = (uint16_t)(now - t.last_start);
+            last->ms = now - t.last_start;
             t.last_end = now;
             return;
         }
     }
-    add_received(hz, (uint16_t)ms, 0);
+    add_received(hz, ms, 0);
     t.last_start = t.candidate_start;
     t.last_end = now;
 }
@@ -507,7 +507,7 @@ static void decoder_poll(void)
 
     if (!t.signal_present) {
         if (t.decode == DECODE_ACTIVE && now - t.silent_since >= DECODE_MIN_PAUSE_MS)
-            add_received(0.0, (uint16_t)(now - t.silent_since), 1);
+            add_received(0.0, now - t.silent_since, 1);
         t.signal_present = 1;
         start_candidate(hz, now);
         if (t.decode == DECODE_READY) {
