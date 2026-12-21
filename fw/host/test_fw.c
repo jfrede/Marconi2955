@@ -4541,6 +4541,28 @@ static void test_key_polling(void)
     expect_keys("a row that falls slowly: every press counts", db, 5);
     machine_set_key_row_fall(&m, 0.0);
     end_realtime();
+
+    /* A light touch closes the contact for a few milliseconds only, or opens it for a moment on the way: it
+     * counts once. Two short touches far apart count neither. */
+    static const uint8_t one_db[] = {KEY_DB};
+
+    power_on_realtime(1);
+    poll_keys_for(20000, 0);
+    polled_count = 0;
+    machine_press_key(&m, 5, 5, ticks(3000));
+    poll_keys_for(100000, 0);
+    expect_keys("a touch of 3 ms counts", one_db, 1);
+    machine_press_key(&m, 5, 5, ticks(1500));
+    poll_keys_for(2100, 0);
+    machine_press_key(&m, 5, 5, ticks(1500));
+    poll_keys_for(100000, 0);
+    expect_keys("a touch open for a moment on the way counts once", one_db, 1);
+    machine_press_key(&m, 5, 5, ticks(1000));
+    poll_keys_for(100000, 0);
+    machine_press_key(&m, 5, 5, ticks(1000));
+    poll_keys_for(100000, 0);
+    expect_keys("two touches of 1 ms far apart count neither", one_db, 0);
+    end_realtime();
 }
 
 /* With DG1 every press leaves one debug line: what the scans saw, and whether the key counted. */

@@ -162,6 +162,8 @@ uint8_t keys_poll(uint8_t latched)
     poll.last_scan = now ? now : 1u;
 
     uint8_t code = keys_scan();
+    /* No key for longer than a press needs: a key now is a new press, not the one before. */
+    uint8_t new_press = (uint32_t)(now - poll.last_seen) >= KEYS_PRESS_STABLE_US;
 
     if (!poll.held)
         note_scan(code, now);
@@ -177,11 +179,14 @@ uint8_t keys_poll(uint8_t latched)
         return 0;
     }
     if (code == 0) {
-        poll.candidate = 0;
         if (!poll.held) {
+            /* A contact that reads open for a moment keeps its time; one that stays open loses it. */
+            if (new_press)
+                poll.candidate = 0;
             rearm_and_look(); /* contact that bounced open: wait for the next one */
             return 0;
         }
+        poll.candidate = 0;
         if ((uint32_t)(now - poll.last_seen) >= KEYS_RELEASE_QUIET_US) {
             poll.held = 0;
             poll.last_scan = 0;
@@ -191,7 +196,7 @@ uint8_t keys_poll(uint8_t latched)
     }
     if (code == poll.held)
         return 0; /* held, or bouncing after the press */
-    if (code != poll.candidate) {
+    if (code != poll.candidate || new_press) {
         poll.candidate = code;
         poll.candidate_since = now;
     }

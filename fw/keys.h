@@ -65,8 +65,9 @@
 
 /* How a key press is told from contact bounce, in microseconds. keys_poll counts a key once it has
  * read the same for KEYS_PRESS_STABLE_US, and ignores every key until none was seen for
- * KEYS_RELEASE_QUIET_US. A shorter press is lost, a longer bounce counts twice. */
-#define KEYS_PRESS_STABLE_US 5000u
+ * KEYS_RELEASE_QUIET_US. A contact that reads open for less than KEYS_PRESS_STABLE_US meanwhile
+ * keeps its time. A shorter press is lost, a longer bounce counts twice. */
+#define KEYS_PRESS_STABLE_US 2000u
 #define KEYS_RELEASE_QUIET_US 30000u
 #define KEYS_SCAN_INTERVAL_US 500u /* between two scans of the matrix while a key is down */
 /* From a change of the columns to the reading of the rows. A row that a key pulls down through a contact of some
