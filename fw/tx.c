@@ -101,13 +101,6 @@
 /* The box around the AUTO TUNE soft key. */
 #define AUTO_BOX_COL 29u
 #define AUTO_BOX_WIDTH 10u
-#define BOX_TOP_LEFT 0x3Cu
-#define BOX_TOP_RIGHT 0x5Bu
-#define BOX_BOTTOM_LEFT 0x3Eu
-#define BOX_BOTTOM_RIGHT 0x5Cu
-#define BOX_HORIZONTAL 0x40u
-#define BOX_LEFT 0x3Fu
-#define BOX_RIGHT 0x5Du
 
 /* Frequency limits for manual tuning and automatic search. */
 #define TUNE_MIN_HZ 1390000.0
@@ -740,14 +733,16 @@ static void draw_box(uint8_t show)
     for (uint8_t col = AUTO_BOX_COL; col < AUTO_BOX_COL + AUTO_BOX_WIDTH; col++) {
         uint8_t edge = col == AUTO_BOX_COL || col == AUTO_BOX_COL + AUTO_BOX_WIDTH - 1u;
         uint8_t first = col == AUTO_BOX_COL;
+        uint8_t top = first ? SCREEN_BOX_TOP_LEFT : SCREEN_BOX_TOP_RIGHT;
+        uint8_t bottom = first ? SCREEN_BOX_BOTTOM_LEFT : SCREEN_BOX_BOTTOM_RIGHT;
 
-        screen_put(col, 0, show ? (edge ? (first ? BOX_TOP_LEFT : BOX_TOP_RIGHT) : BOX_HORIZONTAL) : ' ');
-        screen_put(col, 2, show ? (edge ? (first ? BOX_BOTTOM_LEFT : BOX_BOTTOM_RIGHT) : BOX_HORIZONTAL) : ' ');
+        screen_put(col, 0, show ? (edge ? top : SCREEN_BOX_HORIZONTAL) : ' ');
+        screen_put(col, 2, show ? (edge ? bottom : SCREEN_BOX_HORIZONTAL) : ' ');
     }
     if (show) {
-        screen_put(AUTO_BOX_COL, 1, BOX_LEFT);
+        screen_put(AUTO_BOX_COL, 1, SCREEN_BOX_SIDE);
         screen_print(AUTO_BOX_COL + 1, 1, "AUTO TUNE");
-        screen_put(AUTO_BOX_COL + AUTO_BOX_WIDTH, 1, BOX_RIGHT);
+        screen_put(AUTO_BOX_COL + AUTO_BOX_WIDTH, 1, SCREEN_BOX_TIP);
     } else {
         for (uint8_t col = AUTO_BOX_COL; col <= AUTO_BOX_COL + AUTO_BOX_WIDTH; col++)
             screen_put(col, 1, ' ');

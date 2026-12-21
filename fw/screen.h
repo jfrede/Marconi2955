@@ -12,6 +12,16 @@
 #define SCREEN_OHM "&" /* the character generator has the omega at the code of & */
 #define SCREEN_REVERSE_TOP 59u /* top edge of reverse-field text, in the row above it */
 
+/* Box characters. A box beside a mode key ends in a tip that points at the key: its corners on the right lead to the
+ * tip, which sits in the middle row, in the column after them. */
+#define SCREEN_BOX_TOP_LEFT 0x3Cu
+#define SCREEN_BOX_BOTTOM_LEFT 0x3Eu
+#define SCREEN_BOX_SIDE 0x3Fu
+#define SCREEN_BOX_HORIZONTAL 0x40u
+#define SCREEN_BOX_TOP_RIGHT 0x5Bu
+#define SCREEN_BOX_BOTTOM_RIGHT 0x5Cu
+#define SCREEN_BOX_TIP 0x5Du
+
 /* While off, screen_put writes nothing; for the GPIB command that stops the display updating. */
 void screen_set_output(uint8_t on);
 uint8_t screen_output(void);

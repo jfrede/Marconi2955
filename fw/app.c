@@ -943,14 +943,14 @@ static void toggle_hold(void)
         screen_print(HOLD_TEXT_COL, HOLD_TEXT_ROW, "HOLD");
         screen_print(HOLD_TEXT_COL, HOLD_OFF_ROW, "OFF");
         /* A box around the soft key's symbol. */
-        screen_put(HOLD_TEXT_COL, HOLD_BOX_FIRST_ROW, 0x3C);
-        screen_put(HOLD_TEXT_COL + 1, HOLD_BOX_FIRST_ROW, 0x40);
-        screen_put(HOLD_TEXT_COL + 2, HOLD_BOX_FIRST_ROW, 0x5B);
-        screen_put(HOLD_TEXT_COL, HOLD_BOX_FIRST_ROW + 1, 0x3F);
-        screen_put(HOLD_TEXT_COL + 3, HOLD_BOX_FIRST_ROW + 1, 0x5D);
-        screen_put(HOLD_TEXT_COL, HOLD_BOX_LAST_ROW, 0x3E);
-        screen_put(HOLD_TEXT_COL + 1, HOLD_BOX_LAST_ROW, 0x40);
-        screen_put(HOLD_TEXT_COL + 2, HOLD_BOX_LAST_ROW, 0x5C);
+        screen_put(HOLD_TEXT_COL, HOLD_BOX_FIRST_ROW, SCREEN_BOX_TOP_LEFT);
+        screen_put(HOLD_TEXT_COL + 1, HOLD_BOX_FIRST_ROW, SCREEN_BOX_HORIZONTAL);
+        screen_put(HOLD_TEXT_COL + 2, HOLD_BOX_FIRST_ROW, SCREEN_BOX_TOP_RIGHT);
+        screen_put(HOLD_TEXT_COL, HOLD_BOX_FIRST_ROW + 1, SCREEN_BOX_SIDE);
+        screen_put(HOLD_TEXT_COL + 3, HOLD_BOX_FIRST_ROW + 1, SCREEN_BOX_TIP);
+        screen_put(HOLD_TEXT_COL, HOLD_BOX_LAST_ROW, SCREEN_BOX_BOTTOM_LEFT);
+        screen_put(HOLD_TEXT_COL + 1, HOLD_BOX_LAST_ROW, SCREEN_BOX_HORIZONTAL);
+        screen_put(HOLD_TEXT_COL + 2, HOLD_BOX_LAST_ROW, SCREEN_BOX_BOTTOM_RIGHT);
         if (gpib_talk_only()) {
             screen_softkey_box(PRINT_BOX_POSITION, PRINT_BOX_WIDTH);
             screen_print(PRINT_TEXT_COL, PRINT_TEXT_ROW, "PRT");

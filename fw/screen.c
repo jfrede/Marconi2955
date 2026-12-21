@@ -142,26 +142,19 @@ static uint8_t reverse_code(char c)
 
 #define SOFTKEY_ROWS_PER_KEY 4u
 #define SOFTKEY_TIP_COL 38u
-#define BOX_TOP_LEFT 0x3Cu
-#define BOX_SIDE 0x3Fu
-#define BOX_BOTTOM_LEFT 0x3Eu
-#define BOX_HORIZONTAL 0x40u
-#define BOX_TOP_RIGHT 0x5Bu
-#define BOX_TIP 0x5Du
-#define BOX_BOTTOM_RIGHT 0x5Cu
 
 void screen_frame(uint8_t left, uint8_t top, uint8_t right, uint8_t bottom)
 {
-    screen_put(left, top, BOX_TOP_LEFT);
-    screen_put(left, bottom, BOX_BOTTOM_LEFT);
+    screen_put(left, top, SCREEN_BOX_TOP_LEFT);
+    screen_put(left, bottom, SCREEN_BOX_BOTTOM_LEFT);
     for (uint8_t col = (uint8_t)(left + 1u); col < right; col++) {
-        screen_put(col, top, BOX_HORIZONTAL);
-        screen_put(col, bottom, BOX_HORIZONTAL);
+        screen_put(col, top, SCREEN_BOX_HORIZONTAL);
+        screen_put(col, bottom, SCREEN_BOX_HORIZONTAL);
     }
     for (uint8_t row = (uint8_t)(top + 1u); row < bottom; row++)
-        screen_put(left, row, BOX_SIDE);
+        screen_put(left, row, SCREEN_BOX_SIDE);
     for (uint8_t row = top; row <= bottom; row++)
-        screen_put(right, row, BOX_SIDE);
+        screen_put(right, row, SCREEN_BOX_SIDE);
 }
 
 void screen_print_reverse(uint8_t col, uint8_t row, const char *text)
@@ -190,14 +183,14 @@ void screen_softkey_box(uint8_t position, uint8_t width)
     uint8_t top = (uint8_t)(position * SOFTKEY_ROWS_PER_KEY);
     uint8_t left = (uint8_t)(SOFTKEY_TIP_COL - width - 1u);
 
-    screen_put(left, top, BOX_TOP_LEFT);
-    screen_put(left, (uint8_t)(top + 1u), BOX_SIDE);
-    screen_put(left, (uint8_t)(top + 2u), BOX_BOTTOM_LEFT);
+    screen_put(left, top, SCREEN_BOX_TOP_LEFT);
+    screen_put(left, (uint8_t)(top + 1u), SCREEN_BOX_SIDE);
+    screen_put(left, (uint8_t)(top + 2u), SCREEN_BOX_BOTTOM_LEFT);
     for (uint8_t col = (uint8_t)(left + 1u); col < SOFTKEY_TIP_COL; col++) {
-        screen_put(col, top, BOX_HORIZONTAL);
-        screen_put(col, (uint8_t)(top + 2u), BOX_HORIZONTAL);
+        screen_put(col, top, SCREEN_BOX_HORIZONTAL);
+        screen_put(col, (uint8_t)(top + 2u), SCREEN_BOX_HORIZONTAL);
     }
-    screen_put(SOFTKEY_TIP_COL, top, BOX_TOP_RIGHT);
-    screen_put(SOFTKEY_TIP_COL + 1u, (uint8_t)(top + 1u), BOX_TIP);
-    screen_put(SOFTKEY_TIP_COL, (uint8_t)(top + 2u), BOX_BOTTOM_RIGHT);
+    screen_put(SOFTKEY_TIP_COL, top, SCREEN_BOX_TOP_RIGHT);
+    screen_put(SOFTKEY_TIP_COL + 1u, (uint8_t)(top + 1u), SCREEN_BOX_TIP);
+    screen_put(SOFTKEY_TIP_COL, (uint8_t)(top + 2u), SCREEN_BOX_BOTTOM_RIGHT);
 }
