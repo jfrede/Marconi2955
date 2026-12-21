@@ -154,7 +154,7 @@ Reading:
 | Bit | Meaning |
 |---|---|
 | 7 | Screen can be written. Follows the line sync of the screen, one line is 64 us. |
-| 4-3 | Range chosen by the hardware for the audio counter: `00` one period with 500 kHz, `01` one period with 5 MHz, `11` ten periods with 5 MHz. Ten periods from about 1.2 kHz on, and kept down to about 800 Hz (seen at 930 Hz after 2400 Hz). Timers measure each period and latches change the range at the next edge, so after a pause the first count of ten periods is only a part of them (sometimes a short part out of range first, then another). After a tone one more count comes, mostly a period far too long. |
+| 4-3 | Range chosen by the hardware for the audio counter: `00` one period with 500 kHz, `01` one period with 5 MHz, `11` ten periods with 5 MHz. Ten periods above about 900 Hz, with a small hysteresis, measured on the instrument (885 Hz and below always single periods, 930 Hz and above ten); the manual says about 1.2 kHz and 800 Hz. Timers measure each period and latches change the range at the next edge, so after a pause the first count of ten periods is only a part of them (sometimes a short part out of range first, then another). After a tone one more count comes, mostly a period far too long. |
 | 2 | Analog circuits have settled. Goes to 0 with every access to `E030`-`E03F` and back to 1 65 ms after the last one. It does not say that an ADC conversion is finished. |
 | 0 | RF overload: BNC input tripped or the N socket pad is too hot. One input for both. |
 

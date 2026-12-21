@@ -426,8 +426,8 @@ sets the level to zero. Burst sends the list once. Continuous repeats it with a 
 lengths, and shows `TS` on the main screen. The fifth tone from the end can be extended, and all
 tones can be shifted by up to 9 %.
 
-**Receiving calling tones (TX).** The firmware takes every new reading of the audio counter. From
-about 1.2 kHz on, and after a higher tone down to about 800 Hz, the counter measures ten periods, so
+**Receiving calling tones (TX).** The firmware takes every new reading of the audio counter. Above
+about 900 Hz the counter measures ten periods (measured; the manual says 1.2 kHz), so
 a tone of 25 ms, the shortest in the specification, gives only two or three readings, and one of
 them mostly spans the step from the tone before. Readings outside 300 Hz to 3.4 kHz are ignored. A
 tone is taken when two readings in a row differ by more than 10 Hz from the last tone, and its

@@ -3301,10 +3301,14 @@ static void test_model_af_counter(void)
     check_value(twos, 1, "model: AF counter at 2 after an edge");
     check_value(threes, 1, "model: AF counter at 3 after an edge");
 
+    machine_set_af_input(&bench, 1.0, 850.0, 40.0); /* single periods up to about 900 Hz, as on the instrument */
+    bench_wait(25000);
+    check_value(bench_read(REG_STATUS) & 0x18, 0x08, "model: AF counter clock at 850 Hz");
+    check_value(bench_period(0), 5882, "model: AF counter at 850 Hz, 0.2 us per count");
     machine_set_af_input(&bench, 1.0, 1000.0, 40.0);
     bench_wait(25000);
-    check_value(bench_read(REG_STATUS) & 0x18, 0x08, "model: AF counter clock at 1 kHz");
-    check_value(bench_period(0), 5000, "model: AF counter at 1 kHz, 0.2 us per count");
+    check_value(bench_read(REG_STATUS) & 0x18, 0x18, "model: AF counter clock at 1 kHz");
+    check_value(bench_period(0), 50000, "model: AF counter at 1 kHz, ten periods");
     machine_set_af_input(&bench, 1.0, 5000.0, 40.0);
     bench_wait(25000);
     check_value(bench_read(REG_STATUS) & 0x18, 0x18, "model: AF counter clock at 5 kHz");
@@ -4884,8 +4888,8 @@ static void test_tones_by_length(void)
     end_realtime();
 }
 
-/* Tones of 25 ms, the shortest in the specification, as the instrument counts them: over ten periods from 1200 Hz
- * on, and still from 800 Hz on after a higher tone, so that a sample comes only every 9 to 12 ms. One of them
+/* Tones of 25 ms, the shortest in the specification, as the instrument counts them: over ten periods above about
+ * 900 Hz, so that a sample comes only every 3 to 11 ms. One of them
  * reaches over the step to the next tone, and after a pause the first is only a part of ten periods. A tone
  * of 930 Hz then has one clean sample only; the decoder asked for two and lost it, or the first tone of ZVEI. */
 static void test_tones_of_25_ms(void)
@@ -4893,15 +4897,18 @@ static void test_tones_of_25_ms(void)
     static const struct {
         const char *name;
         uint8_t key;
-        unsigned pause_ms; /* between the tones */
+        uint8_t high_before; /* a high tone before: the counter counts ten periods */
+        unsigned ms, pause_ms; /* of a tone, between the tones */
         size_t count;
         double hz[12];
     } cases[] = {
-        {"CCIR 0-11", KEY_RX, 0, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
+        {"CCIR 0-11", KEY_RX, 1, 25, 0, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
                                       2400.0, 930.0}},
-        {"ZVEI 1-5", KEY_DUPLEX, 0, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
-        {"DZVEI low", KEY_TONES, 0, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
-        {"ZVEI 1-5, pauses of 30 ms", KEY_DUPLEX, 30, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
+        {"ZVEI 1-5", KEY_DUPLEX, 1, 25, 0, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
+        {"DZVEI low", KEY_TONES, 1, 25, 0, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
+        {"ZVEI 1-5, pauses of 30 ms", KEY_DUPLEX, 1, 25, 30, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
+        /* Over single periods the first count after a pause is a part of one: a tone of its own once. */
+        {"DZVEI 12-14 mixed, 70 ms", KEY_TONES, 0, 70, 0, 6, {885.0, 2200.0, 825.0, 1400.0, 810.0, 2000.0}},
     };
 
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
@@ -4909,11 +4916,12 @@ static void test_tones_of_25_ms(void)
             char what[64];
             char text[32];
 
-            snprintf(what, sizeof what, "TONES of 25 ms, %s, seed %u", cases[c].name, seed);
+            snprintf(what, sizeof what, "TONES, %s, seed %u", cases[c].name, seed);
             power_on_realtime(seed);
             machine_set_rf_input(&m, 145500000u, 1000.0, false);
             rt_key(KEY_TX);
-            machine_set_rf_modulation(&m, 3.0, 2400.0); /* the counter goes over to ten periods, as on the instrument */
+            if (cases[c].high_before) /* the counter goes over to ten periods, as on the instrument */
+                machine_set_rf_modulation(&m, 3.0, 2400.0);
             run_us(TUNED_AFTER_TX_US);
             machine_set_rf_modulation(&m, 0.0, 1000.0);
             rt_key(KEY_TONES);
@@ -4926,7 +4934,7 @@ static void test_tones_of_25_ms(void)
                     run_us(cases[c].pause_ms * 1000u);
                 }
                 machine_set_rf_modulation(&m, 3.0, cases[c].hz[i]);
-                run_us(25000);
+                run_us(cases[c].ms * 1000u);
             }
             machine_set_rf_modulation(&m, 0.0, 1000.0);
             run_us(2000000);

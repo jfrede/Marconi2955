@@ -16,6 +16,8 @@ double afcounter_hz(void);
  * hz is 0 when no edges arrive. */
 uint8_t afcounter_sample(double *hz);
 
+#define AFCOUNTER_RANGE_TENS 0x18u /* EE00 bits 4-3: ten periods counted */
+
 /* What the counter held for the last sample: the count and EE00 bits 4-3. */
 void afcounter_last_raw(uint16_t *count, uint8_t *range);
 

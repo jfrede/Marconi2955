@@ -493,10 +493,11 @@ static void receiver_word(machine *m)
 #define RANGE_SWITCHES 0xB3u          /* E03E without the scope's gain and the coupling */
 
 /* Counter 3 counts a clock over one period of the audio signal, or over ten. Timers measure every period and
- * latches take their decision at the next edge; RC filters give the choice of ten periods a hysteresis (AB4
- * § 145-146). On the instrument a tone of 930 Hz after one of 2400 Hz is still counted over ten periods. */
-#define PERIOD_TENS_FROM_HZ 1200.0
-#define PERIOD_TENS_UNTIL_HZ 800.0
+ * latches take their decision at the next edge; RC filters give the choice a hysteresis (AB4 § 145-146, which
+ * says about 1.2 kHz and 800 Hz). On the instrument 885 Hz and below are always single periods, 930 Hz and
+ * above ten, also right after a pause; around 900 Hz both. */
+#define PERIOD_TENS_FROM_HZ 910.0
+#define PERIOD_TENS_UNTIL_HZ 895.0
 #define PERIOD_FAST_FROM_HZ 800.0
 #define PERIOD_FAST_CLOCK 5e6
 #define PERIOD_SLOW_CLOCK 5e5
@@ -621,9 +622,9 @@ static uint8_t period_status(const period_counter *c, double hz)
 }
 
 /* Each edge copies the count to the hold register and starts again from 1. Without an edge the
- * counter runs to its end and then stands at COUNTER_NO_EDGES; the first edge after that copies it. Over ten
- * periods the divider starts somewhere in its ten, so the next count is only a part of ten periods: a
- * frequency far too high, as the instrument shows after a pause. */
+ * counter runs to its end and then stands at COUNTER_NO_EDGES; the first edge after that copies it. The next
+ * count is only a part of a period, or over ten periods of ten: a frequency far too high, as the instrument
+ * shows after a pause. */
 static void period_run(machine *m, uint64_t elapsed)
 {
     period_counter *c = &m->rt.period;
@@ -647,11 +648,18 @@ static void period_run(machine *m, uint64_t elapsed)
 
         bool after_pause = !whole && c->overflowed;
 
+        if (c->settling > 0 && !c->tens) { /* 894.8, 891.9, 876.6, 887.9 Hz at 885 Hz on the instrument */
+            counts *= 1.0 + random_between(&m->rt, -0.012, 0.012);
+            c->settling--;
+        }
+
         c->hold = after_pause || counts >= PERIOD_COUNTS ? COUNTER_NO_EDGES : (uint16_t)(counts + 0.5);
         c->count = clock * (phase - edges) / edges_per_second;
-        if (after_pause && c->tens) /* seen on the instrument: one part, or a short one and then another */
-            c->partials = random_between(&m->rt, 0.0, 1.0) < 0.25 ? 2 : 1;
-        if (c->partials > 0 && c->tens) { /* what the divider had counted before */
+        if (after_pause)
+            c->settling = 4;
+        if (after_pause) /* seen on the instrument: one part, or over ten periods a short one and then another */
+            c->partials = c->tens && random_between(&m->rt, 0.0, 1.0) < 0.25 ? 2 : 1;
+        if (c->partials > 0) { /* what the divider or the trigger had done before */
             double done = c->partials == 2 ? random_between(&m->rt, 0.8, 0.97) : random_between(&m->rt, 0.0, 1.0);
 
             phase = edges + fmin(phase - edges + done, 0.99);

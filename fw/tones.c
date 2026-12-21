@@ -139,7 +139,7 @@ static struct {
     double left_hz; /* the last sure tone, 0 for a pause */
     double left_mix, right_mix; /* the last sample of the last sure tone, the first of the next, if a mix */
     uint32_t good_at; /* the last sample in range */
-    uint8_t signal_present, run_valid, run_suspect, out_of_range, suspect_next, adjacent;
+    uint8_t signal_present, run_valid, run_suspect, run_tens, out_of_range, suspect_next, adjacent, last_tens;
     uint8_t report_numbers; /* GPIB reads tone numbers and errors rather than frequencies */
 } t;
 
@@ -365,7 +365,7 @@ static int8_t match_tone(double hz, double *error_percent)
     return best;
 }
 
-/* The decoder takes the samples of the audio counter. From about 1 kHz on the counter measures ten periods,
+/* The decoder takes the samples of the audio counter. Above about 900 Hz the counter measures ten periods,
  * so that a tone of 25 ms, the shortest the instrument decodes, has only two or three samples. One of them
  * mostly reaches over the step from the tone before, and after a pause the first is a part of ten periods
  * only (docs/deviations.md). Samples close to each other make a run; a run of two or more is a sure tone.
@@ -531,13 +531,14 @@ static void run_commit(void)
     t.run_samples++;
 }
 
-static void run_add(double hz, uint32_t now, uint8_t suspect)
+static void run_add(double hz, uint32_t now, uint8_t suspect, uint8_t tens)
 {
     if (t.run_valid) {
         run_commit();
     } else {
         t.run_valid = 1;
         t.run_suspect = suspect;
+        t.run_tens = tens;
         t.run_sum = 0.0;
         t.run_samples = 0;
         t.run_start = now;
@@ -560,7 +561,9 @@ static void add_single(double hz, uint8_t suspect)
 }
 
 /* Two samples further apart than clean ones are a tone and a mix, or a tone and its end, which the filters
- * made longer: they are two single samples. From three on, the lowest and the highest do not count. */
+ * made longer: they are two single samples. From three on, the lowest and the highest do not count. Over
+ * single periods a tone of 25 ms has more than twenty samples, and the first ones of a tone still settle: a
+ * single sample there is never a tone, and an odd first or last one is no mix. */
 static void run_close(uint32_t now)
 {
     if (!t.run_valid)
@@ -571,7 +574,7 @@ static void run_close(uint32_t now)
     double sum = t.run_sum;
     uint32_t samples = t.run_samples;
 
-    if (samples == 2u && t.run_max - t.run_min > t.run_min * DECODE_MIX_MARGIN) {
+    if (samples == 2u && t.run_tens && t.run_max - t.run_min > t.run_min * DECODE_MIX_MARGIN) {
         add_single(t.run_first, t.run_suspect);
         add_single(t.run_sum - t.run_first, t.run_suspect > 1u);
         return;
@@ -581,10 +584,13 @@ static void run_close(uint32_t now)
         samples -= 2u;
     }
     if (t.run_samples < 2u || now - t.run_start < DECODE_MIN_TONE_MS) {
-        add_single(sum / samples, t.run_suspect && t.run_samples == 1u);
+        if (t.run_tens)
+            add_single(sum / samples, t.run_suspect && t.run_samples == 1u);
         return;
     }
-    sure_tone(sum / samples, now - t.run_start, t.run_first, t.run_newest);
+    double hz = sum / samples;
+
+    sure_tone(hz, now - t.run_start, t.run_tens ? t.run_first : hz, t.run_tens ? t.run_newest : hz);
 }
 
 /* The pause starts with the last sample in range: the end of a tone gives one more out of range, or none. */
@@ -751,11 +757,28 @@ static void decoder_poll(void)
         t.good_at = now;
         if (!t.signal_present)
             signal_back(now);
-        if (run_takes(hz))
-            run_add(hz, now, 0);
+        uint16_t count;
+        uint8_t range;
+
+        afcounter_last_raw(&count, &range);
+        uint8_t tens = range == AFCOUNTER_RANGE_TENS;
+
+        /* A change of range parts the tones as a pause does, with counts out of range rather than a mix; the
+         * change to ten periods leaves a part of them. */
+        if (tens != t.last_tens) {
+            run_close(now);
+            t.right_mix = 0.0;
+            resolve_singles(0.0);
+            t.left_hz = t.left_mix = 0.0;
+        }
+        if (tens && !t.last_tens)
+            t.suspect_next = DECODE_SUSPECTS;
+        t.last_tens = tens;
+        if (run_takes(hz) && !t.suspect_next)
+            run_add(hz, now, 0, 0);
         else {
             run_close(now);
-            run_add(hz, now, t.suspect_next);
+            run_add(hz, now, t.suspect_next, tens);
         }
         if (t.suspect_next)
             t.suspect_next--;
