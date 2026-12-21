@@ -249,10 +249,19 @@ void hal_delay_ms(uint16_t ms)
     if (capture_level && !loading_dividers)
         add_level_step(text);
 }
+static int watch_short_waits;      /* notes the shortest and longest hal_delay_us while set */
+static uint16_t short_wait_min, short_wait_max;
+
 void hal_delay_us(uint16_t us)
 {
     char text[16];
 
+    if (watch_short_waits) {
+        if (!short_wait_min || us < short_wait_min)
+            short_wait_min = us;
+        if (us > short_wait_max)
+            short_wait_max = us;
+    }
     delay(us);
     if (level_trace)
         printf("wait %u us\n", us);
@@ -4935,6 +4944,23 @@ static void test_screen_before_overload_wait(void)
     end_realtime();
 }
 
+/* The warning tone goes out through the band pass: its pitches must lie in it, 1.6 to 3.4 kHz. */
+static void test_overload_tone_pitch(void)
+{
+    power_on_realtime(1);
+    run_us(300000);
+    machine_set_overheat(&m, true);
+    short_wait_min = short_wait_max = 0;
+    watch_short_waits = 1;
+    run_us(3000000);
+    watch_short_waits = 0;
+    check_value(short_wait_min >= 147u && short_wait_max <= 312u, 1, "the warning tone lies in the band pass");
+    check_value(short_wait_max >= 290u, 1, "the warning tone sounds");
+    machine_set_overheat(&m, false);
+    run_us(300000);
+    end_realtime();
+}
+
 /* DS stops the drawing: what was drawn before is sent, what comes after is lost. */
 static void test_screen_output_off(void)
 {
@@ -5480,6 +5506,7 @@ int main(int argc, char **argv)
         test_screen_heals();
         test_screen_sent_in_parts();
         test_screen_before_overload_wait();
+        test_overload_tone_pitch();
         test_screen_output_off();
         test_knob_steps_at_once();
         test_knob_steps_set_hardware_once();

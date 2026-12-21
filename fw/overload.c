@@ -13,8 +13,8 @@
 
 #define WAIT_STEP_MS 10u
 #define WAIT_STEPS 230u         /* about 2.3 s of warning screen before the tone starts */
-#define TONE_LENGTH_US 9000u    /* each pitch of the sweep */
-#define SWEEP_PAUSE_MS 28u
+#define TONE_LENGTH_US 16000u   /* each pitch of the sweep */
+#define SWEEP_PAUSE_MS 56u
 
 #define BLOCK_CHAR 0xDBu
 #define GLYPH_COLS 5u
@@ -43,8 +43,9 @@ static const glyph glyphs[] = {
     {'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
 };
 
-/* Half periods of one rising sweep, in microseconds. */
-static const uint8_t half_period_us[] = {145, 125, 110, 95, 80, 70};
+/* Half periods of one rising sweep, in microseconds: 1.7 to 3.3 kHz. The tone goes out through the
+ * band pass, so it must stay below about 3.4 kHz or it is hardly heard. */
+static const uint16_t half_period_us[] = {300, 270, 240, 210, 180, 150};
 
 static overload_state state;
 static uint16_t waited;
@@ -106,7 +107,7 @@ static void show_warning(void)
     screen_flush_all(); /* the waits that follow stop the main loop */
 }
 
-static void sound_tone(uint8_t half_period)
+static void sound_tone(uint16_t half_period)
 {
     uint8_t value = meter_filter_register();
 
@@ -149,7 +150,7 @@ uint8_t overload_poll(void)
         }
         break;
     case STATE_SOUNDING:
-        for (uint8_t i = 0; i < sizeof half_period_us; i++)
+        for (uint8_t i = 0; i < sizeof half_period_us / sizeof half_period_us[0]; i++)
             sound_tone(half_period_us[i]);
         hal_delay_ms(SWEEP_PAUSE_MS);
         break;

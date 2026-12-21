@@ -439,8 +439,10 @@ cannot tell them apart. The extra line on the warning screen is only a guess fro
 While the bit is set, everything else stops, and keys and the knob are ignored:
 
 1. The screen shows `REMOVE RF INPUT` in large letters.
-2. After about 2.3 s the warning tone starts. It is a short rising sweep, repeated. The firmware
-   makes it by toggling a filter switch at audio rate. The hardware turns the volume up by itself.
+2. After about 2.3 s the warning tone starts. It is a rising sweep from about 1.7 to 3.3 kHz,
+   about 0.1 s long and repeated. The firmware selects the band pass and toggles one of its
+   switches at audio rate. The tone leaves through the band pass, so it has to stay below about
+   3.4 kHz to be heard. The hardware turns the volume up by itself.
 3. When the bit clears, the filter is restored and the instrument goes back to measuring, as
    after the GPIB command `RS`. HOLD, a half-typed entry and a `STORE` or `RECALL` prompt end. An
    open HELP or TONES page is drawn again.
