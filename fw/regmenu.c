@@ -155,18 +155,6 @@ static struct {
     uint8_t adc[ADC_CHANNELS];
 } rm;
 
-static char hex_digit(uint8_t value)
-{
-    return (char)(value < 10u ? (char)('0' + value) : (char)('A' + value - 10u));
-}
-
-static void put_hex(char *out, uint8_t value)
-{
-    out[0] = hex_digit((uint8_t)(value >> 4));
-    out[1] = hex_digit((uint8_t)(value & 0x0Fu));
-    out[2] = 0;
-}
-
 static uint8_t field_mask(const reg_field *f)
 {
     return (uint8_t)((0xFFu >> (7u - (f->high - f->low))) << f->low);
@@ -229,15 +217,11 @@ static void draw_page(void)
     char text[8];
 
     draw_common("");
-    text[0] = hex_digit((uint8_t)(p->address >> 12));
-    text[1] = hex_digit((uint8_t)((p->address >> 8) & 0x0Fu));
-    text[2] = hex_digit((uint8_t)((p->address >> 4) & 0x0Fu));
-    text[3] = hex_digit((uint8_t)(p->address & 0x0Fu));
-    text[4] = 0;
+    put_hex(text, p->address, 4);
     screen_print(0, ROW_REGISTER, text);
     screen_print(5, ROW_REGISTER, p->name);
     if (known) {
-        put_hex(text, value);
+        put_hex(text, value, 2);
         screen_print(COL_VALUE, ROW_REGISTER, text);
     } else {
         screen_print(COL_VALUE, ROW_REGISTER, "--");
@@ -277,7 +261,7 @@ static void update_inputs(void)
     uint8_t status = hal_read(REG_STATUS);
 
     screen_print(0, STATUS_ROW_FIRST, "STATUS EE00");
-    put_hex(text, status);
+    put_hex(text, status, 2);
     print_field(COL_VALUE, STATUS_ROW_FIRST, text, VALUE_WIDTH);
     screen_print(1, 6, "OVERLOAD");
     screen_print(1, 8, "ANALOG SETTLED");
@@ -299,7 +283,7 @@ static void update_inputs(void)
     }
 
     screen_print(1, SWITCH_ROW, "GPIB ADDRESS SWITCHES");
-    put_hex(text, (uint8_t)~hal_read(GPIB_SWITCHES));
+    put_hex(text, (uint8_t)~hal_read(GPIB_SWITCHES), 2);
     print_field(COL_VALUE, SWITCH_ROW, text, VALUE_WIDTH);
 }
 

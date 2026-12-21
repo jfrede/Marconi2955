@@ -139,8 +139,7 @@ static void draw_screen(void)
 static void code_text(char *out, uint8_t group, uint8_t code)
 {
     out[0] = (char)('1' + group);
-    out[1] = (char)(code < 10u ? (char)('0' + code) : (char)('A' + code - 10u));
-    out[2] = 0;
+    put_hex(out + 1, code, 1); /* codes go up to 0x0B */
 }
 
 static void draw_status(const char *text)

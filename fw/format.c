@@ -32,6 +32,14 @@ char *put_text(char *out, const char *text)
     return out;
 }
 
+char *put_hex(char *out, uint16_t value, uint8_t digits)
+{
+    out[digits] = 0;
+    for (uint8_t place = digits; place-- > 0; value >>= 4)
+        out[place] = "0123456789ABCDEF"[value & 0x0Fu];
+    return out + digits;
+}
+
 char *put_radians(char *out, uint32_t ten_thousandths)
 {
     return put_text(put_fixed(out, (ten_thousandths + 50u) / 100u, 2), "RAD");

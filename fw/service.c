@@ -51,11 +51,6 @@ static struct {
     uint8_t entry_len;
 } sv;
 
-static char hex_digit(uint8_t value)
-{
-    return (char)(value < 10u ? (char)('0' + value) : (char)('A' + value - 10u));
-}
-
 static void put_decimal(char *out, uint32_t value, uint8_t digits)
 {
     out[digits] = 0;
@@ -75,15 +70,9 @@ static void draw_values(void)
     put_decimal(text, data, DATA_DIGITS);
     print_field(COL_READ, VALUE_ROW, text, DATA_DIGITS);
 
-    text[0] = hex_digit((uint8_t)(sv.address >> 12));
-    text[1] = hex_digit((uint8_t)((sv.address >> 8) & 0x0Fu));
-    text[2] = hex_digit((uint8_t)((sv.address >> 4) & 0x0Fu));
-    text[3] = hex_digit((uint8_t)(sv.address & 0x0Fu));
-    text[4] = 0;
+    put_hex(text, sv.address, 4);
     print_field(COL_ADDRESS, HEX_ROW, text, 4u);
-    text[0] = hex_digit((uint8_t)(data >> 4));
-    text[1] = hex_digit((uint8_t)(data & 0x0Fu));
-    text[2] = 0;
+    put_hex(text, data, 2);
     print_field(COL_READ, HEX_ROW, text, 2u);
 }
 
