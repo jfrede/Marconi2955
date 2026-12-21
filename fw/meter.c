@@ -85,12 +85,6 @@ static const uint8_t range_down_threshold[RANGE_COUNT] = {
 
 typedef enum { STATE_VOLTS_READ, STATE_NOTCH_READ, STATE_NOISE_READ, STATE_HORIZONTAL_READ } meter_state;
 
-/* Two cascaded first-order filters, each with a time constant of four samples. */
-typedef struct {
-    double sum1, out1, sum2, out2;
-    uint8_t primed;
-} smoother;
-
 static struct {
     meter_state state;
     uint8_t switching_done;
@@ -115,7 +109,7 @@ static struct {
     uint8_t db_relative;
     double db_reference;
     double volts, second_value, second_raw;
-    smoother second_filter;
+    meter_smoother second_filter;
 } meter;
 
 static void write_e3e(void)
@@ -131,20 +125,14 @@ uint32_t meter_gain_stepped_at(void)
     return meter.gain_stepped_at;
 }
 
-static uint8_t settled(void)
+uint8_t meter_settled(void)
 {
     return (hal_read(REG_STATUS) & STATUS_SETTLED) != 0;
 }
 
 static uint8_t adjust_range(uint8_t adc, uint8_t range)
 {
-    if (adc < range_down_threshold[range])
-        range = (uint8_t)(range - 1u);
-    else if (adc == ADC_FULL_SCALE && range < RANGE_TOP)
-        range = (uint8_t)(range + 1u);
-    if (range > meter.range_top)
-        return meter.range_top;
-    return range < meter.range_bottom ? meter.range_bottom : range;
+    return meter_adjust_range(adc, range, meter.range_bottom, meter.range_top);
 }
 
 static uint8_t grouped(void)
@@ -223,7 +211,7 @@ static double current_db_reference(void)
     return param_get(PARAM_AF_600_OHM) ? DB_600_OHM_REFERENCE_VOLTS : DB_ABSOLUTE_REFERENCE_VOLTS;
 }
 
-static double smooth(smoother *f, double input)
+double meter_smooth(meter_smoother *f, double input)
 {
     if (!f->primed) {
         f->sum1 = f->sum2 = input * 4.0;
@@ -278,8 +266,8 @@ static void update_results(void)
 
     switch (meter.mode) {
     case MEASURE_DBV:
-        meter.second_value = smooth(&meter.second_filter,
-                                    meter.volts > 0.0 ? 20.0 * log10(meter.volts / current_db_reference()) : DBV_FLOOR);
+        meter.second_value = meter_smooth(
+            &meter.second_filter, meter.volts > 0.0 ? 20.0 * log10(meter.volts / current_db_reference()) : DBV_FLOOR);
         break;
     case MEASURE_SINAD:
         if (!meter.mod_off && meter.volts > 0.0) {
@@ -287,13 +275,13 @@ static void update_results(void)
             if (ratio > NOTCH_RATIO_MAX)
                 ratio = NOTCH_RATIO_MAX;
             meter.second_raw = SINAD_OFFSET_DB - 20.0 * log10(ratio);
-            meter.second_value = smooth(&meter.second_filter, meter.second_raw);
+            meter.second_value = meter_smooth(&meter.second_filter, meter.second_raw);
         }
         break;
     case MEASURE_SN:
         if (!meter.mod_off && meter.volts > 0.0) {
             meter.second_raw = 20.0 * log10(meter.volts / adc_volts(meter.noise_adc, meter.noise_range));
-            meter.second_value = smooth(&meter.second_filter, meter.second_raw);
+            meter.second_value = meter_smooth(&meter.second_filter, meter.second_raw);
         }
         break;
     case MEASURE_DISTORTION:
@@ -552,7 +540,7 @@ uint8_t meter_poll(void)
                 meter.switching_done = 1;
                 break;
             }
-            if (!settled())
+            if (!meter_settled())
                 break;
             meter.volts_adc = adc_read_and_start(ADC_RMS);
             meter.volts_range = meter.conversion_range; /* the reading came from this range */
@@ -571,7 +559,7 @@ uint8_t meter_poll(void)
                 meter.switching_done = 1;
                 break;
             }
-            if (!settled())
+            if (!meter_settled())
                 break;
             meter.volts_adc = adc_read_and_start(ADC_RMS);
             meter.switching_done = 0;
@@ -588,7 +576,7 @@ uint8_t meter_poll(void)
             meter.switching_done = 1;
             break;
         }
-        if (!settled())
+        if (!meter_settled())
             break;
         meter.volts_adc = adc_read_and_start(ADC_RMS); /* this conversion ran on the volts path */
         meter.switching_done = 0;
@@ -620,7 +608,7 @@ uint8_t meter_poll(void)
             meter.switching_done = 1;
             break;
         }
-        if (!settled())
+        if (!meter_settled())
             break;
         (void)adc_read_and_start(ADC_RMS);
         meter.switching_done = 0;

@@ -28,7 +28,17 @@ void meter_set_scope_gain(uint8_t index);
 void meter_set_scope_limits(uint8_t millivolt_scale);
 void meter_clear_scope_limits(void);
 
+/* Two cascaded first-order filters, each with a time constant of four samples. With primed cleared, the next input
+ * starts them again. */
+typedef struct {
+    double sum1, out1, sum2, out2;
+    uint8_t primed;
+} meter_smoother;
+
+double meter_smooth(meter_smoother *f, double input);
+
 /* Hardware access for the transmitter measurement cycle. */
+uint8_t meter_settled(void); /* EE00 bit 2: the measuring circuits have settled after a switch */
 double meter_volts_per_count(uint8_t range);
 uint8_t meter_adjust_range(uint8_t adc, uint8_t range, uint8_t bottom, uint8_t top);
 void meter_select_range(uint8_t range);

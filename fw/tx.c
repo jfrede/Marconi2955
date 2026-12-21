@@ -131,7 +131,6 @@
 #define RF_CONTROL_POWER_RANGE 0x08u
 
 /* Measurement. */
-#define STATUS_SETTLED 0x04u
 #define ONE_PORT_POWER_FACTOR 4.0 /* the shared socket path halves the power reading twice */
 #define AF_ATTENUATOR_ORIGINAL 200 /* 0.1 dB: the one accessory the original firmware knows */
 #define VOLTS_AT_0DBM_600_OHM 0.7746
@@ -178,11 +177,6 @@ typedef enum { STEP_PEAK_POS, STEP_PEAK_NEG, STEP_DIST, STEP_POWER, STEP_AUX } t
 typedef enum { GROUP_NONE, GROUP_RF, GROUP_AF } tx_group;
 typedef enum { FIELD_NONE, FIELD_FREQ, FIELD_LEVEL } tx_field;
 
-typedef struct {
-    double sum1, out1, sum2, out2;
-    uint8_t primed;
-} smoother;
-
 static struct {
     tx_step step;
     uint8_t switching_done;
@@ -191,7 +185,7 @@ static struct {
     uint8_t aux;
     double power_mw;
     double mod_level, mod_peak_pos, mod_peak_neg;
-    smoother mod_filter;
+    meter_smoother mod_filter;
     uint8_t mod_outdated; /* mod_level and the peaks are from before the demodulator changed */
     uint8_t new_readings;
 
@@ -236,21 +230,6 @@ static struct {
 static bargraph power_bar, mod_bar, mod_neg_bar, dist_bar;
 
 /* ---- helpers ------------------------------------------------------------------------- */
-
-static double smooth(smoother *f, double input)
-{
-    if (!f->primed) {
-        f->sum1 = f->sum2 = input * 4.0;
-        f->out1 = f->out2 = input;
-        f->primed = 1;
-        return input;
-    }
-    f->sum1 += input - f->out1;
-    f->out1 = f->sum1 / 4.0;
-    f->sum2 += f->out1 - f->out2;
-    f->out2 = f->sum2 / 4.0;
-    return f->out2;
-}
 
 static void entry_clear(void)
 {
@@ -372,11 +351,6 @@ static void tune_receiver(double hz)
 
 /* ---- measurement --------------------------------------------------------------------- */
 
-static uint8_t settled(void)
-{
-    return (hal_read(REG_STATUS) & STATUS_SETTLED) != 0;
-}
-
 static void apply_power_range(uint8_t range)
 {
     static const uint8_t power_range_switches[8] = {0x00, 0x8C, 0x4C, 0x0C, 0x84, 0x44, 0x04, 0x00};
@@ -399,7 +373,7 @@ static void update_modulation(void)
     double scale = tx.mod == MOD_FM ? 0.2 : (tx.mod == MOD_PM ? 0.1 : 1.0);
     double average = (tx.peak_pos + tx.peak_neg) / 2.0;
 
-    tx.mod_level = smooth(&tx.mod_filter, average * factor * scale);
+    tx.mod_level = meter_smooth(&tx.mod_filter, average * factor * scale);
     tx.mod_peak_pos = tx.peak_pos * factor * scale;
     tx.mod_peak_neg = tx.peak_neg * factor * scale;
     tx.mod_outdated = 0;
@@ -474,7 +448,7 @@ static void measurement_step(void)
             tx.switching_done = 1;
             break;
         }
-        if (!settled())
+        if (!meter_settled())
             break;
         tx.peak_neg = adc_read_and_start(ADC_RMS);
         tx.switching_done = 0;
@@ -488,7 +462,7 @@ static void measurement_step(void)
                 tx.switching_done = 1;
                 break;
             }
-            if (!settled())
+            if (!meter_settled())
                 break;
             tx.dist_volts_adc = adc_read_and_start(ADC_RMS);
             tx.dist_volts_range = tx.dist_pending_volts;
@@ -502,7 +476,7 @@ static void measurement_step(void)
             tx.switching_done = 1;
             break;
         }
-        if (!settled())
+        if (!meter_settled())
             break;
         tx.dist_notch_adc = adc_read_and_start(ADC_RMS);
         tx.dist_notch_range = tx.dist_pending_notch;
@@ -522,7 +496,7 @@ static void measurement_step(void)
         tx.step = STEP_AUX;
         break;
     case STEP_AUX:
-        if (!settled())
+        if (!meter_settled())
             break;
         tx.aux = adc_read_and_start(ADC_PEAK_POS);
         tx.step = STEP_PEAK_POS;
