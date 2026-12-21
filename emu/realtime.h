@@ -78,7 +78,7 @@ typedef struct {
     /* set by the script */
     double noise_khz;                /* highest peaks of the discriminator's noise without a signal */
     uint64_t bounce;                 /* how long key contacts bounce, in T-states */
-    bool worn;                       /* a held key reads open now and then while one column is raised */
+    uint8_t worn_eighths;            /* a held key reads open in this many looks of eight while one column is raised */
     uint32_t worn_reads;
 
     /* ADC0809 and what feeds it */

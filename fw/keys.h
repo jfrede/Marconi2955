@@ -85,8 +85,8 @@ uint8_t keys_scan(void);
  * app_key. It clears the key-pressed latch itself when the keys have been let go. */
 uint8_t keys_poll(uint8_t latched);
 
-/* Waits until the matrix reads the same for 40 ms and returns the key, or 0. Only for the keys held at
- * power-on; it blocks. */
+/* Waits until the matrix reads the same for 40 ms and returns the key, or 0; 0 also when no key reads
+ * clearly within 1 s. Only for the keys held at power-on; it blocks. */
 uint8_t keys_read(void);
 void keys_rearm(void);    /* clears the key-pressed latch */
 

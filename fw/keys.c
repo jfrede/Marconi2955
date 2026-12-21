@@ -6,6 +6,7 @@
 
 #define NO_ROW 0xFFu
 #define POWER_ON_STABLE_US 40000u /* the same key for this long before a key held at power-on counts, as in the original */
+#define POWER_ON_LIMIT_US 1000000u /* a key still not clear after this long counts as none */
 #define CONTROL_KEY_LATCH 0x20u  /* EE00 bit 5: a low pulse clears the key-pressed latch */
 
 uint8_t keys_scan(void)
@@ -44,25 +45,28 @@ uint8_t keys_scan(void)
     return releasing ? code : KEYS_MULTIPLE; /* no column releases the row: several keys */
 }
 
+/* A scan that is not sure counts as nothing. A fault in the keyboard, a contact that never gives a clear or a steady
+ * reading, does not stop the start: after a while the answer is no key. */
 uint8_t keys_read(void)
 {
-    uint8_t code;
+    uint32_t start = hal_micros(), since = start;
+    uint8_t code = KEYS_UNSURE;
 
-    while ((code = keys_scan()) == KEYS_UNSURE)
-        ;
-    uint32_t since = hal_micros();
+    for (;;) {
+        uint32_t now = hal_micros();
 
-    while ((uint32_t)(hal_micros() - since) < POWER_ON_STABLE_US) {
+        if ((uint32_t)(now - start) >= POWER_ON_LIMIT_US)
+            return 0;
+        if (code != KEYS_UNSURE && (uint32_t)(now - since) >= POWER_ON_STABLE_US)
+            return code == KEYS_MULTIPLE ? 0 : code;
+
         uint8_t again = keys_scan();
 
-        if (again == KEYS_UNSURE)
-            continue;
-        if (again != code) {
+        if (again != KEYS_UNSURE && again != code) {
             code = again;
             since = hal_micros();
         }
     }
-    return code == KEYS_MULTIPLE ? 0 : code;
 }
 
 /* Clears the latch. A key that went down just before is not missed: scanning it sets the latch again. */

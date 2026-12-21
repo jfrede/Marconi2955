@@ -3280,7 +3280,7 @@ static machine before_realtime;
  * main loop then runs with run_us, keys are pressed with machine_press_key, and machine_get_state
  * tells what the hardware makes of the registers. The clock runs on, as the firmware keeps times.
  */
-static void power_on_realtime(uint32_t seed)
+static void realtime_machine(uint32_t seed)
 {
     uint64_t now = m.cpu.cycles;
 
@@ -3291,6 +3291,11 @@ static void power_on_realtime(uint32_t seed)
     machine_ideal_eeprom(&m);
     machine_set_realtime(&m, true, seed);
     wait_for_bus();
+}
+
+static void power_on_realtime(uint32_t seed)
+{
+    realtime_machine(seed);
     app_power_on();
 }
 
@@ -4379,7 +4384,7 @@ static void test_key_polling(void)
     static const uint8_t db[] = {KEY_DB, KEY_DB, KEY_DB, KEY_DB, KEY_DB};
 
     power_on_realtime(1);
-    machine_set_key_worn(&m, true);
+    machine_set_key_worn(&m, 1);
     poll_keys_for(20000, 0);
     polled_count = 0;
     for (int i = 0; i < 5; i++) {
@@ -4387,7 +4392,25 @@ static void test_key_polling(void)
         poll_keys_for(250000, i & 1 ? 1000u : 0u);
     }
     expect_keys("a worn contact: the key pressed, not one beside it", db, 5);
-    machine_set_key_worn(&m, false);
+    machine_set_key_worn(&m, 0);
+    end_realtime();
+}
+
+/* A key held at power-on that never reads clearly, from a fault in the keyboard, counts as none after 1 s: the
+ * instrument starts, and HOLD DISPLAY does not ask for the boot loader. */
+static void test_power_on_key_unclear(void)
+{
+    int calls = boot_loader_calls;
+    uint64_t start;
+
+    realtime_machine(1);
+    machine_set_key_worn(&m, 8); /* every look with one column raised sees it open: no scan is sure */
+    machine_press_key(&m, 5, 0, ticks(3000000)); /* HOLD DISPLAY */
+    start = clock_now();
+    app_power_on();
+    check_near((double)(clock_now() - start) / MACHINE_CPU_HZ, 1.1, 0.15, "power-on with an unclear key: seconds");
+    check_value(boot_loader_calls, calls, "no boot loader for an unclear HOLD DISPLAY");
+    machine_set_key_worn(&m, 0);
     end_realtime();
 }
 
@@ -5375,6 +5398,7 @@ int main(int argc, char **argv)
         test_af_output_at_power_on();
         test_level_with_generators();
         test_key_polling();
+        test_power_on_key_unclear();
         test_af_counter_time();
         test_af_counter_after_pauses();
         test_af_counter_beside_sinad();

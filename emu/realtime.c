@@ -1187,9 +1187,10 @@ bool rt_read(machine *m, uint16_t a, uint8_t *value)
     switch (a) {
     case REG_ROWS:
         *value = key_rows(m, m->cpu.cycles);
-        /* A worn contact near the switching level: while the scan raises a single column, one look in
-         * eight, at random, sees it open, as if that column had released the row. */
-        if (rt->worn && *value != 0xFF && m->columns && !(m->columns & (m->columns - 1u)) && ((++rt->worn_reads * 2654435761u) >> 29) == 0)
+        /* A worn contact near the switching level: while the scan raises a single column, some looks in
+         * eight, at random, see it open, as if that column had released the row. */
+        if (rt->worn_eighths && *value != 0xFF && m->columns && !(m->columns & (m->columns - 1u))
+            && ((++rt->worn_reads * 2654435761u) >> 29) < rt->worn_eighths)
             *value = 0xFF;
         return true;
     case REG_CONTROL:
@@ -1255,9 +1256,9 @@ void machine_set_af_receiver(machine *m, double volts, double sinad_db)
     m->af_sinad_db = sinad_db;
 }
 
-void machine_set_key_worn(machine *m, bool worn)
+void machine_set_key_worn(machine *m, uint8_t eighths)
 {
-    m->rt.worn = worn;
+    m->rt.worn_eighths = eighths;
     m->rt.worn_reads = 0;
 }
 
