@@ -639,13 +639,28 @@ static void period_run(machine *m, uint64_t elapsed)
         c->tens = period_tens(c, a.hz);
     /* Seen on the instrument at 2400 Hz to 885 Hz: an edge of its own after the step splits one count in two,
      * 3363.2 and 1476.3 Hz (the mix), or after the mix 4441.7 and 1106.0 Hz (the next tone). */
-    if (signal && c->last_hz > 0.0 && a.hz < c->last_hz / 2.0 && random_between(&m->rt, 0.0, 1.0) < 0.3)
+    if (signal && c->last_hz > 0.0 && a.hz < c->last_hz / 2.0 && random_between(&m->rt, 0.0, 1.0) < 0.3) {
         c->glitch_at = m->cpu.cycles + TICKS(random_between(&m->rt, 1000.0, 12000.0));
+        c->glitch_lost = random_between(&m->rt, 0.0, 1.0) < 0.3; /* the firmware misses it: 983.9 Hz for 885 Hz */
+    }
+    if (signal && c->last_hz > 0.0 && a.hz != c->last_hz && (c->force_missed || c->force_glitch_us > 0.0)) {
+        c->phase -= (c->tens ? 0.1 : 1.0) * c->force_missed;
+        if (c->force_glitch_us > 0.0) {
+            c->glitch_at = m->cpu.cycles + TICKS(c->force_glitch_us);
+            c->glitch_lost = c->force_glitch_lost;
+        }
+        c->force_missed = 0;
+        c->force_glitch_us = 0.0;
+    }
+    /* Seen at 1124 Hz to 1197 Hz, once in about 120 steps: the trigger misses an edge or two, 920.8 Hz for a mix. */
+    if (signal && c->last_hz > 0.0 && a.hz != c->last_hz && random_between(&m->rt, 0.0, 1.0) < 0.01)
+        c->phase -= (c->tens ? 0.1 : 1.0) * (random_between(&m->rt, 0.0, 1.0) < 0.5 ? 1.0 : 2.0);
     c->last_hz = signal ? a.hz : 0.0;
     if (c->glitch_at && m->cpu.cycles >= c->glitch_at) {
         c->glitch_at = 0;
         if (signal && !c->overflowed) {
-            c->hold = (uint16_t)(c->count + 1.0);
+            if (!c->glitch_lost)
+                c->hold = (uint16_t)(c->count + 1.0);
             c->count = 0.0;
         }
     }
@@ -1316,6 +1331,13 @@ void machine_set_realtime(machine *m, bool on, uint32_t seed)
     rt->period.hold = COUNTER_NO_EDGES;
     rt->period.overflowed = true;
     chain_power_on(m);
+}
+
+void machine_af_counter_disturb(machine *m, int missed_edges, double extra_edge_us, bool part_lost)
+{
+    m->rt.period.force_missed = missed_edges;
+    m->rt.period.force_glitch_us = extra_edge_us;
+    m->rt.period.force_glitch_lost = part_lost;
 }
 
 void machine_set_rf_modulation(machine *m, double khz, double tone_hz)

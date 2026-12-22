@@ -59,6 +59,10 @@ typedef struct {
     double last_hz;                  /* of the signal before */
     bool keep_tens;                  /* between 880 and 895 Hz: stays on ten periods, chosen at each step */
     uint64_t glitch_at;              /* an edge of its own after a large step down, 0 for none */
+    bool glitch_lost;                /* the firmware misses its short part */
+    int force_missed;                /* for tests: at the next step, edges missed */
+    double force_glitch_us;          /* for tests: at the next step, an edge of its own this much later */
+    bool force_glitch_lost;
     uint16_t hold;
 } period_counter;
 

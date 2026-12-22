@@ -138,6 +138,9 @@ void machine_print_screen(const machine *m, FILE *out);
 void machine_set_realtime(machine *m, bool on, uint32_t seed);
 /* FM of the signal set by machine_set_rf_input: peak deviation and tone. */
 void machine_set_rf_modulation(machine *m, double khz, double tone_hz);
+/* For tests: at the next step of the modulation tone the audio counter misses edges, and gives an edge of its own
+ * extra_edge_us after the step (0 for none), whose short part the firmware may miss. */
+void machine_af_counter_disturb(machine *m, int missed_edges, double extra_edge_us, bool part_lost);
 /* The discriminator's noise without a signal: its highest peaks, as a deviation. */
 void machine_set_noise(machine *m, double khz);
 /* A receiver under test at AF INPUT: the generator's modulation tone with this level and SINAD, and

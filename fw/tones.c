@@ -69,6 +69,8 @@
 #define DECODE_MIX_MARGIN 0.005     /* clean samples of a tone are closer; a mix lies between two tones */
 #define DECODE_SINGLES_MAX 6u       /* single samples between two sure tones; more are noise */
 #define DECODE_MAX_COUNT_MS 12u     /* ten periods at 900 Hz, the longest count of a tone */
+#define DECODE_DROP_ERROR 1.0       /* percent: a single sample further off the standard is rather a wrong count */
+#define DECODE_SINGLE_TONE_MAX_HZ 1600.0 /* a tone of 25 ms above gives three clean samples or more */
 #define DECODE_SUSPECTS 1u          /* samples in range after a pause that may cover a part of ten periods */
 #define DECODE_POLL_US 1000u /* between two looks at the counter: short against the shortest tone */
 #define MATCH_LIMIT_PERCENT 5.0
@@ -425,10 +427,12 @@ typedef struct {
     uint8_t count, suspects;
 } single_view;
 
-/* Tries one way to call each single sample from the first on a tone or a mix (bit set). A mix needs a tone on
- * both sides and must lie between them. Returns how often two different tones follow each other without a
- * mix, which means that the step fell exactly between two samples: rare. 0xFF: not possible. */
-static uint8_t count_steps(const single_view *v, uint8_t first, uint8_t mixes, double right, double *error)
+/* Tries one way to call each single sample from the first on a tone, a mix (bit set in mixes) or a wrong
+ * count (bit set in drops). A mix needs a tone on both sides and must lie between them. Returns how often two
+ * different tones follow each other without a mix, which means that the step fell exactly between two
+ * samples, and how many counts were wrong: both rare. 0xFF: not possible. */
+static uint8_t count_steps(const single_view *v, uint8_t first, uint8_t mixes, uint8_t drops, double right,
+                           double *error)
 {
     double previous = t.left_hz;
     uint8_t steps = 0, mixed = 0, count = v->count;
@@ -437,16 +441,26 @@ static uint8_t count_steps(const single_view *v, uint8_t first, uint8_t mixes, d
     for (uint8_t i = first; i < count; i++) {
         double hz = v->hz[i];
 
-        if (mixes >> i & 1u) {
-            double next = i + 1u < count ? v->hz[i + 1u] : right;
+        if (drops >> i & 1u) { /* an edge missed or one of its own, and its part lost (920.8 Hz, 983.9 Hz) */
+            steps++; /* mostly the count over the step: it stands for the mix there */
+            *error += DECODE_DROP_ERROR;
+            mixed = 1;
+        } else if (mixes >> i & 1u) {
+            uint8_t n = (uint8_t)(i + 1u);
 
-            if (mixed || (mixes >> (i + 1u) & 1u) || previous == 0.0 || next == 0.0
+            while (n < count && (drops >> n & 1u))
+                n++;
+            double next = n < count ? v->hz[n] : right;
+
+            if (mixed || (n < count && (mixes >> n & 1u)) || previous == 0.0 || next == 0.0
                 || !(between(hz, previous, next) || same_tone(previous, next)))
                 return 0xFFu;
             mixed = 1;
         } else {
             double tone_error;
 
+            if (hz > DECODE_SINGLE_TONE_MAX_HZ)
+                return 0xFFu;
             if (previous != 0.0 && !mixed && !same_tone(previous, hz)) {
                 /* Right before a pause, a sample that comes straight after a sure tone and differs from it
                  * is the end of that tone, made longer by the filters (1284.5 Hz after 1358 Hz); not after a
@@ -482,7 +496,7 @@ static uint8_t worth_keeping(const single_view *v, uint8_t from, uint8_t to, dou
 }
 
 typedef struct {
-    uint8_t found, first, mixes, steps;
+    uint8_t found, first, mixes, drops, steps;
     double error;
 } single_way;
 
@@ -490,17 +504,18 @@ typedef struct {
  * are closer to the standard. The first samples after a pause may also be left out (see worth_keeping). */
 static single_way best_way(const single_view *v, double right)
 {
-    single_way best = {0, 0, 0, 0, 0.0};
+    single_way best = {0, 0, 0, 0, 0, 0.0};
 
     if (v->count && v->count <= DECODE_SINGLES_MAX)
         for (int8_t first = (int8_t)v->suspects; first >= 0; first--)
-            for (uint8_t mixes = 0; mixes < (uint8_t)(1u << v->count); mixes++) {
+            for (uint16_t ways = 0; ways < (uint16_t)(1u << (2u * v->count)); ways++) {
+                uint8_t mixes = (uint8_t)(ways & ((1u << v->count) - 1u)), drops = (uint8_t)(ways >> v->count);
                 double error;
                 uint8_t steps;
 
-                if (mixes & ((1u << first) - 1u))
+                if ((mixes | drops) & ((1u << first) - 1u) || (mixes & drops))
                     continue;
-                steps = count_steps(v, (uint8_t)first, mixes, right, &error);
+                steps = count_steps(v, (uint8_t)first, mixes, drops, right, &error);
                 if (steps > 1u)
                     continue;
                 if (best.found && first != best.first) {
@@ -510,7 +525,7 @@ static single_way best_way(const single_view *v, double right)
                 } else if (best.found && (steps > best.steps || (steps == best.steps && error >= best.error))) {
                     continue;
                 }
-                best = (single_way){1, (uint8_t)first, mixes, steps, error};
+                best = (single_way){1, (uint8_t)first, mixes, drops, steps, error};
             }
     return best;
 }
@@ -576,7 +591,7 @@ static void resolve_singles(double right)
     if (!best.found)
         return;
     for (uint8_t i = best.first; i < best_view.count; i++)
-        if (!(best.mixes >> i & 1u))
+        if (!((best.mixes | best.drops) >> i & 1u))
             emit_tone(best_view.hz[i], 0);
 }
 

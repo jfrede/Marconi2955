@@ -4975,6 +4975,61 @@ static void test_tones_of_25_ms(void)
     end_realtime();
 }
 
+/* Counts that the instrument got wrong at a step: the trigger missed two edges at 1124 Hz to 1197 Hz (920.8 Hz),
+ * or an edge of its own after 2400 Hz to 885 Hz whose short part the firmware missed (983.9 Hz). Such a single
+ * sample is left out; it was taken as a tone, or as half of one count with the tone after it (520.4 Hz). */
+static void test_tones_disturbed(void)
+{
+    static const struct {
+        const char *name;
+        uint8_t key;
+        unsigned ms;
+        uint8_t at; /* the tone whose step is disturbed */
+        int missed;
+        double extra_us; /* 0: none; else from here on, 700 us later for each seed */
+        size_t count;
+        double hz[6];
+    } cases[] = {
+        {"edges missed", KEY_RX, 25, 2, 2, 0.0, 5, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0}},
+        {"part missed", KEY_DUPLEX, 70, 2, 0, 1000.0, 4, {970.0, 2400.0, 885.0, 1530.0}},
+    };
+
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
+        for (uint32_t seed = 1; seed <= 12; seed++) {
+            char what[64];
+            char text[32];
+
+            snprintf(what, sizeof what, "TONES, %s, seed %u", cases[c].name, seed);
+            power_on_realtime(seed);
+            machine_set_rf_input(&m, 145500000u, 1000.0, false);
+            rt_key(KEY_TX);
+            machine_set_rf_modulation(&m, 3.0, 2400.0);
+            run_us(TUNED_AFTER_TX_US);
+            machine_set_rf_modulation(&m, 0.0, 1000.0);
+            rt_key(KEY_TONES);
+            run_us(250000);
+            rt_key(cases[c].key);
+            run_us(250000 + seed * 3217u);
+            for (size_t i = 0; i < cases[c].count; i++) {
+                if (i == cases[c].at)
+                    machine_af_counter_disturb(&m, cases[c].missed,
+                                               cases[c].extra_us > 0.0 ? cases[c].extra_us + 700.0 * seed : 0.0, true);
+                machine_set_rf_modulation(&m, 3.0, cases[c].hz[i]);
+                run_us(cases[c].ms * 1000u);
+            }
+            machine_set_rf_modulation(&m, 0.0, 1000.0);
+            run_us(2000000);
+            for (uint8_t i = 0; i < cases[c].count; i++) {
+                tones_received_text(i, text);
+                check_near(strtod(text, NULL) * (strchr(text, 'k') ? 1000.0 : 1.0), cases[c].hz[i],
+                           cases[c].hz[i] * 0.01, what);
+            }
+            tones_received_text((uint8_t)cases[c].count, text);
+            check_text(text, "", what);
+        }
+    end_realtime();
+}
+
 /* One tone of 70 s, more periods than 16 bits count. The count ran over to 0 and the mean divided by it; the rest
  * of the tone still came through, so only a build with -fsanitize=float-divide-by-zero tells the difference. */
 static void test_long_tone(void)
@@ -5748,6 +5803,7 @@ int main(int argc, char **argv)
         test_field_at_the_edge();
         test_tones_by_length();
         test_tones_of_25_ms();
+        test_tones_disturbed();
         test_long_tone();
         test_screen_sends_changes_only();
         test_screen_heals();
