@@ -4987,11 +4987,13 @@ static void test_tones_disturbed(void)
         uint8_t at; /* the tone whose step is disturbed */
         int missed;
         double extra_us; /* 0: none; else from here on, 700 us later for each seed */
+        bool lost; /* the part before the extra edge */
         size_t count;
         double hz[6];
     } cases[] = {
-        {"edges missed", KEY_RX, 25, 2, 2, 0.0, 5, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0}},
-        {"part missed", KEY_DUPLEX, 70, 2, 0, 1000.0, 4, {970.0, 2400.0, 885.0, 1530.0}},
+        {"edges missed", KEY_RX, 25, 2, 2, 0.0, false, 5, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0}},
+        {"part missed", KEY_DUPLEX, 70, 2, 0, 1000.0, true, 4, {970.0, 2400.0, 885.0, 1530.0}},
+        {"part above the range before a pause", KEY_RX, 25, 2, 0, 1000.0, false, 3, {1860.0, 2400.0, 930.0}},
     };
 
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
@@ -5011,9 +5013,11 @@ static void test_tones_disturbed(void)
             rt_key(cases[c].key);
             run_us(250000 + seed * 3217u);
             for (size_t i = 0; i < cases[c].count; i++) {
-                if (i == cases[c].at)
-                    machine_af_counter_disturb(&m, cases[c].missed,
-                                               cases[c].extra_us > 0.0 ? cases[c].extra_us + 700.0 * seed : 0.0, true);
+                if (i == cases[c].at) {
+                    double extra = cases[c].extra_us > 0.0 ? cases[c].extra_us + 700.0 * seed : 0.0;
+
+                    machine_af_counter_disturb(&m, cases[c].missed, extra, cases[c].lost);
+                }
                 machine_set_rf_modulation(&m, 3.0, cases[c].hz[i]);
                 run_us(cases[c].ms * 1000u);
             }

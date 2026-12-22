@@ -480,28 +480,14 @@ static uint8_t count_steps(const single_view *v, uint8_t first, uint8_t mixes, u
     return steps;
 }
 
-/* A sample after a pause that may be a part of ten periods is kept, when leaving it out explains the rest as
- * well, only if a tone follows, it is near a tone of the standard and it is not the tone after it. */
-static uint8_t worth_keeping(const single_view *v, uint8_t from, uint8_t to, double right)
-{
-    for (uint8_t i = from; i < to; i++) {
-        double error, next = i + 1u < v->count ? v->hz[i + 1u] : right;
-
-        match_tone(v->hz[i], &error);
-        if (right == 0.0 || (error < 0.0 ? -error : error) > MATCH_LIMIT_PERCENT
-            || same_tone(v->hz[i], next))
-            return 0;
-    }
-    return 1;
-}
-
 typedef struct {
     uint8_t found, first, mixes, drops, steps;
     double error;
 } single_way;
 
 /* The way with the fewest steps without a mix, if it needs at most one; of two ways alike, the one whose tones
- * are closer to the standard. The first samples after a pause may also be left out (see worth_keeping). */
+ * are closer to the standard. The first samples after a pause may also be left out as parts of ten periods,
+ * which wins a tie. */
 static single_way best_way(const single_view *v, double right)
 {
     single_way best = {0, 0, 0, 0, 0, 0.0};
@@ -519,8 +505,7 @@ static single_way best_way(const single_view *v, double right)
                 if (steps > 1u)
                     continue;
                 if (best.found && first != best.first) {
-                    if (steps > best.steps
-                        || (steps == best.steps && !worth_keeping(v, (uint8_t)first, best.first, right)))
+                    if (steps >= best.steps)
                         continue;
                 } else if (best.found && (steps > best.steps || (steps == best.steps && error >= best.error))) {
                     continue;
@@ -540,7 +525,8 @@ static double joined(double a, double b)
 /* Which of the single samples since the last sure tone are tones, now that the next one is known (0 for a
  * pause). A sure tone whose first or last sample is off is a mix at that step. Two samples straight after each
  * other may be two parts of one count, or a sample and a part above the range right before it: such a way is
- * taken only if it needs fewer steps than all without. */
+ * taken only if it needs fewer steps than all without, or, with a part above the range, as few steps and tones
+ * closer to the standard (6164.5 Hz, then 1095.2 Hz: 930.0 Hz). */
 static void resolve_singles(double right)
 {
     single_view base = {{0}, {0}, t.single_count, t.single_suspects};
@@ -581,7 +567,8 @@ static void resolve_singles(double right)
             continue;
         single_way way = best_way(&v, right);
 
-        if (way.found && (!best.found || way.steps < best.steps)) {
+        if (way.found && (!best.found || way.steps < best.steps
+                          || (kind < 2u && way.steps == best.steps && way.error < best.error))) {
             best = way;
             best_view = v;
         }
