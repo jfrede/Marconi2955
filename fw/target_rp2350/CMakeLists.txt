@@ -53,13 +53,21 @@ add_program(bustest)
 # The firmware itself waits for the instrument's signals, so only build it for the real board.
 if(PICO_BOARD STREQUAL "marconi2955_cpu")
     add_executable(marconi2955
-        ${CMAKE_CURRENT_LIST_DIR}/main.c ${CMAKE_CURRENT_LIST_DIR}/serial.c
+        ${CMAKE_CURRENT_LIST_DIR}/main.c ${CMAKE_CURRENT_LIST_DIR}/serial.c ${CMAKE_CURRENT_LIST_DIR}/store.c
         ${FW}/adc.c ${FW}/afcounter.c ${FW}/ar488.c ${FW}/app.c ${FW}/bargraph.c ${FW}/control.c ${FW}/format.c
         ${FW}/gpib.c ${FW}/ham.c ${FW}/help.c ${FW}/keys.c ${FW}/leds.c ${FW}/level.c ${FW}/meter.c
-        ${FW}/modulation.c ${FW}/overload.c ${FW}/params.c ${FW}/readings.c
+        ${FW}/modulation.c ${FW}/overload.c ${FW}/params.c ${FW}/readings.c ${FW}/response.c
         ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c ${FW}/sensitivity.c
         ${FW}/service.c ${FW}/settings.c ${FW}/synth.c ${FW}/tones.c ${FW}/tx.c)
-    target_link_libraries(marconi2955 m)
+    target_link_libraries(marconi2955 m pico_flash hardware_flash)
+
+    # The last 4 KB sector of the flash holds the frequency response table (store.c). The program's
+    # flash region ends before it, so the linker fails if the program would grow into it.
+    set(PICO_FLASH_SIZE_BYTES_STRING "(${PICO_FLASH_SIZE_BYTES}) - 4096")
+    set(STORE_LINK_DIR ${CMAKE_CURRENT_BINARY_DIR}/store_link)
+    configure_file(${PICO_SDK_PATH}/src/rp2_common/pico_standard_link/pico_flash_region.template.ld
+        ${STORE_LINK_DIR}/pico_flash_region.ld)
+    pico_add_linker_script_override_path(marconi2955 ${STORE_LINK_DIR} FILES pico_flash_region.ld)
 
     # The version on the HELP page, looked up at every build.
     set(VERSION_DIR ${CMAKE_CURRENT_BINARY_DIR}/version)

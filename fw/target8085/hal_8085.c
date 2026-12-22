@@ -65,3 +65,18 @@ void hal_delay_ms(uint16_t ms)
         for (volatile uint16_t j = 0; j < 200u; j++)
             ;
 }
+
+/* No store for the frequency response table. */
+void hal_store_read(uint16_t offset, uint8_t *data, uint16_t length)
+{
+    (void)offset;
+    while (length--)
+        *data++ = 0xFFu;
+}
+
+uint8_t hal_store_write(const uint8_t *data, uint16_t length)
+{
+    (void)data;
+    (void)length;
+    return 0;
+}

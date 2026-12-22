@@ -5,6 +5,7 @@
 #include "keys.h"
 #include "level.h"
 #include "params.h"
+#include "response.h"
 #include "selftest.h"
 #include "service.h"
 #include "screen.h"
@@ -226,6 +227,9 @@ static void draw_menu(void)
         labelled_box(i, MENU_BOX_WIDTH, MENU_TEXT_COL, entries[i]);
     screen_print(1, 29, FIRMWARE_NAME);
     screen_print(1, 30, "VERSION " FIRMWARE_VERSION);
+    /* Not in the original: whether the RF level follows a frequency response table (response.h). */
+    screen_print(1, 31, "FREQ RESPONSE CORR: ");
+    screen_print(21, 31, response_status_text());
     view = VIEW_MENU;
 }
 

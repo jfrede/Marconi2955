@@ -141,6 +141,20 @@ tools/calibrate_level.py --analyser 192.0.2.10 trim
 The signs of both corrections were checked against the original firmware in the emulator. `measure`
 has been run on a real instrument, `trim` and `steps` have not.
 
+With the new firmware the same script measures and writes the frequency response table:
+`measure-response` measures the level at the N socket from 0.4 MHz up against 300 MHz, with the table as
+it is (`--off` switches it off meanwhile). `response` switches the table off, measures, proposes a new
+table, and after `YES` saves the old one to a file, writes the new one and measures again. `--max-mhz`
+ends the table early. `save-response FILE` only reads. The analyser's and the cable's own frequency
+response enter the table; `--cable` takes the cable's loss over frequency.
+
+```
+tools/calibrate_level.py --analyser 192.0.2.10 measure-response --max-mhz 100
+tools/calibrate_level.py --analyser 192.0.2.10 response --max-mhz 100 --save old_table.csv
+```
+
+These have been tested against the firmware in the emulator only.
+
 ## Screen
 
 | Command | Meaning |
@@ -222,6 +236,52 @@ These exist in the original firmware but the operating manual does not list them
 | Command | Meaning |
 |---|---|
 | `DGn` | Debug messages on the USB serial port: 0 off (at start), 1 on. RP2350 board only. |
+| `FQ` | State of the frequency response table, see below: `state,points,stored fingerprint,fingerprint of this instrument` |
+| `FQn` | Point n of the table, from 1: `kHz,correction` |
+| `FN` | Start a new table in RAM, dropping the points collected so far |
+| `FAf,c[,f,c...]` | Add points to the new table: f in kHz (1 to 2000000), c the correction in 0.01 dB (-2000 to 2000, positive raises the level). Frequencies must rise. |
+| `FWn` | Write the new table of n points (2 to 64) into the flash and use it. Only while memory writes are allowed (`SE`). |
+| `FE` | Erase the table. Only while memory writes are allowed. |
+| `FOn` | 0: do not use the table until power-off or `FO1`; 1: use it again. Nothing is written. |
+
+### Frequency response table
+
+The level calibration in the EEPROM holds at 300 MHz and acts on all frequencies alike. With a table
+of its frequency response, the firmware moves the RF generator's level at each frequency so that it
+matches the level at 300 MHz, at both sockets and in one-port DUPLEX. Between two points the
+correction is interpolated linearly; below the first and above the last point there is none, so a
+table that ends at 100 MHz leaves everything above as it was. The correction acts as a change of the
+attenuation by as much: the 10 dB steps and pads are those of the corrected level, with their usual
+order and waits, and at the top or the bottom of the range the level goes no further than without a
+correction. The self test and the parked generator of the transmitter test are not corrected.
+
+The table is kept in the flash of the RP2350 board (format in [data-formats.md](data-formats.md)),
+not in the EEPROM. It belongs to one instrument: it holds a fingerprint of the instrument's
+calibration data, and in another instrument it is not used. The first page of HELP shows the state:
+
+| State | Meaning |
+|---|---|
+| `ACTIVE` | The table is used |
+| `OFF` | Switched off with `FO0` |
+| `NO TABLE` | There is none |
+| `BAD CRC` | The table is damaged |
+| `INVALID` | Another format version, or points out of order or range |
+| `OTHER INSTRUMENT` | Written in an instrument with other calibration data, or the calibration data from `F717` on changed since |
+
+`FQn` answers the stored points also when the table is not used (`OFF`, `BAD CRC`, `OTHER INSTRUMENT`, and
+`INVALID` with points out of order), so that a table can be saved before it is replaced. A command that is refused sets the data error bit; a table that the
+flash did not take sets the abnormal operation bit. Erasing and writing the flash stops the whole
+firmware for about 50 ms, at worst about 0.5 s: the screen, the keys and the measurements wait.
+Tables measured on one instrument are of no use for another; keep them with that instrument.
+
+```
+SE
+FN
+FA500,250,2000,80,30000,-90
+FA60000,-60,100000,-30
+FW5
+FQ
+```
 
 ## Over the USB serial port
 

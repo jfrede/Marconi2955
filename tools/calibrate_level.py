@@ -14,6 +14,22 @@ over LXI (tested with a Siglent SVA1015X). The procedure follows the service man
 Only trim and steps write, and only after the whole EEPROM was saved to a new file and the
 proposal was confirmed with YES. tools/eeprom_backup.py restore puts a saved image back.
 
+With the new firmware (not the original) the level can also follow a frequency response table,
+kept in the flash of the RP2350 board, not in the EEPROM (docs/gpib.md, commands FQ to FO):
+
+    measure-response  the level at the N socket from 0.4 MHz up, against 300 MHz, as it is now
+    response          switches the table off, measures, proposes a new table and writes it after
+                      YES and a backup of the old one, then measures again with the new table
+    save-response     only saves the table in the instrument to a file
+
+The table holds, for each frequency, the correction in 0.01 dB that brings the level to the one
+at 300 MHz, where R32 and the EEPROM calibrate it. Between two points the firmware interpolates,
+below the first and above the last point it does not correct. --max-mhz ends the table early,
+for example at 100 MHz; above that the level stays as without a table. The table belongs to this
+one instrument: it carries a fingerprint of the EEPROM's calibration data from F717 on. Keep the
+backups to yourself, they hold measurements of your instrument. The analyser's and the cable's
+own frequency response go into the table; --cable takes a CSV file "MHz,loss dB" for the cable.
+
 How the firmware uses the data (see fw/level.c): the attenuation in 0.1 dB is split into a 10 dB
 step s and a position p = 0-110 within it. The fine level DAC takes table[p + F700[s]] and adds
 F70C[p // 10] (signed) in counts of the 10 bit DAC. One table entry is about 0.1 dB, so raising a
@@ -51,6 +67,16 @@ STEP_DB_PER_COUNT = 0.1
 STEP_OFFSET_LIMIT = 20
 STEP_POSITION_DB = 5  # the 10 dB steps are measured in the middle of each step
 SETTLE_S = 0.6
+
+# The frequency response: denser at the bottom, where the response falls fast.
+RESPONSE_MHZ = [0.4, 0.45, 0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 7, 10, 15, 20, 30, 40, 50,
+                70, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900,
+                950, 1000]
+RESPONSE_REFERENCE_MHZ = 300.0
+RESPONSE_LIMIT = 2000      # 0.01 dB, as the firmware takes
+RESPONSE_MAX_POINTS = 64
+RESPONSE_FREQ_SETTLE_S = 1.5
+FA_LINE_LIMIT = 110        # characters of one line of FA points
 
 # Analyser settings for the step measurement: name, attenuation, preamplifier, reference level,
 # resolution bandwidth and the levels (at the analyser) it is used for. The ranges overlap so that
@@ -163,6 +189,64 @@ class Generator:
             ok = False
         if not ok:
             raise Failure(f"the 2955 shows {shown!r} instead of {dbm:.1f} dBm")
+
+
+class ResponseTable:
+    """The frequency response table in the flash of the RP2350 board (new firmware only)."""
+
+    def __init__(self, instrument):
+        self.instrument = instrument
+
+    def status(self):
+        """State, number of points, stored and present fingerprint."""
+        lines = self.instrument.ask('FQ')
+        self.instrument.send('PG', 0.1)
+        if not lines:
+            raise Failure("the instrument does not answer FQ: is the new firmware running?")
+        fields = lines[0].split(',')
+        if len(fields) != 4:
+            raise Failure(f"unexpected answer to FQ: {lines[0]!r}")
+        return fields[0], int(fields[1]), fields[2], fields[3]
+
+    def points(self):
+        state, count, _, _ = self.status()
+        result = []
+        for n in range(1, count + 1):
+            lines = self.instrument.ask(f'FQ{n}')
+            if not lines:
+                raise Failure(f"no answer to FQ{n}")
+            khz, correction = (int(x) for x in lines[0].split(','))
+            result.append((khz, correction))
+        return state, result
+
+    def enable(self, on):
+        self.instrument.send('FO1' if on else 'FO0', 0.5)
+
+    def save(self, path):
+        state, count, stored, present = self.status()
+        _, points = self.points()
+        with open(path, 'x') as out:
+            out.write(f"# frequency response table: {state}, {count} points, fingerprint {stored},"
+                      f" this instrument {present}\n# kHz,correction in 0.01 dB\n")
+            out.writelines(f"{khz},{correction}\n" for khz, correction in points)
+        print(f"Saved the table ({state}, {count} points) to {path}")
+
+    def write(self, points):
+        if self.instrument.peek([STORE_DISABLE]) != [0]:
+            raise Failure("memory writes are blocked (F6BB not 0). Send SE yourself if you want them.")
+        self.instrument.send('FN', 0.1)
+        line = ''
+        for khz, correction in points:
+            item = f"{khz},{correction}"
+            if line and len(line) + len(item) + 1 > FA_LINE_LIMIT:
+                self.instrument.send('FA' + line, 0.1)
+                line = ''
+            line += (',' if line else '') + item
+        self.instrument.send('FA' + line, 0.1)
+        self.instrument.send(f'FW{len(points)}', 1.0)  # everything stands still while the flash is written
+        state, stored = self.points()
+        if state != 'ACTIVE' or stored != points:
+            raise Failure(f"the table did not arrive: {state}, {len(stored)} points read back")
 
 
 def ask_yes(question):
@@ -336,9 +420,137 @@ def cmd_steps(generator, analyser, args):
     print("Worst step error now %+.2f dB" % max(errors, key=abs))
 
 
+def cable_loss(path):
+    """A function MHz -> dB from a CSV file of "MHz,loss" lines, interpolated linearly."""
+    if not path:
+        return lambda mhz: 0.0
+    rows = []
+    with open(path) as f:
+        for line in f:
+            line = line.split('#')[0].strip()
+            if line:
+                mhz, loss = (float(x) for x in line.split(',')[:2])
+                rows.append((mhz, loss))
+    rows.sort()
+    if not rows:
+        raise Failure(f"no values in {path}")
+
+    def loss(mhz):
+        if mhz <= rows[0][0]:
+            return rows[0][1]
+        for (f0, l0), (f1, l1) in zip(rows, rows[1:]):
+            if mhz <= f1:
+                return l0 + (l1 - l0) * (mhz - f0) / (f1 - f0)
+        return rows[-1][1]
+    return loss
+
+
+def response_frequencies(args):
+    chosen = [f for f in RESPONSE_MHZ if args.min_mhz <= f <= args.max_mhz]
+    if len(chosen) < 2:
+        raise Failure("fewer than two frequencies between --min-mhz and --max-mhz")
+    return chosen
+
+
+def measure_response(generator, analyser, args, frequencies):
+    """The level at the N socket at each frequency, in dB against the mean of two readings at 300 MHz,
+    one before and one after."""
+    loss = cable_loss(args.cable)
+    generator.start(bnc=False)
+    generator.set_level(N_REFERENCE_DBM)
+
+    def level_at(mhz):
+        generator.command(f'RGFR{mhz:g}MZ', RESPONSE_FREQ_SETTLE_S)
+        analyser.setup(mhz, 20, 0, 0)
+        return analyser.level() + args.loss + loss(mhz)
+
+    first = level_at(RESPONSE_REFERENCE_MHZ)
+    print(f"  {RESPONSE_REFERENCE_MHZ:7.2f} MHz  {first:7.2f} dBm  (reference)", flush=True)
+    measured = {}
+    for mhz in frequencies:
+        measured[mhz] = level_at(mhz)
+        print(f"  {mhz:7.2f} MHz  {measured[mhz]:7.2f} dBm  {measured[mhz] - first:+6.2f} dB", flush=True)
+    last = level_at(RESPONSE_REFERENCE_MHZ)
+    print(f"  {RESPONSE_REFERENCE_MHZ:7.2f} MHz  {last:7.2f} dBm  (reference again)")
+    if abs(last - first) > 0.1:
+        print(f"Warning: the level at {RESPONSE_REFERENCE_MHZ:g} MHz drifted by {last - first:+.2f} dB.")
+    reference = (first + last) / 2
+    print(f"Level at {RESPONSE_REFERENCE_MHZ:g} MHz: {reference:.2f} dBm, set {N_REFERENCE_DBM} dBm")
+    return {mhz: level - reference for mhz, level in measured.items()}
+
+
+def write_response_csv(path, deviations, note):
+    with open(path, 'x') as out:
+        out.write(f"# {note}\nMHz,deviation_db\n")
+        out.writelines(f"{mhz:g},{dev:.3f}\n" for mhz, dev in sorted(deviations.items()))
+    print(f"Written {path}")
+
+
+def cmd_measure_response(generator, analyser, args):
+    table = ResponseTable(generator.instrument)
+    state, count, _, _ = table.status()
+    print(f"Frequency response table: {state}, {count} points" + (", switched off for this" if args.off else ''))
+    if args.off:
+        table.enable(False)
+    try:
+        deviations = measure_response(generator, analyser, args, response_frequencies(args))
+    finally:
+        if args.off:
+            table.enable(True)
+    worst = max(deviations, key=lambda f: abs(deviations[f]))
+    print(f"Largest deviation from {RESPONSE_REFERENCE_MHZ:g} MHz: {deviations[worst]:+.2f} dB at {worst:g} MHz")
+    if args.out:
+        write_response_csv(args.out, deviations, f"table {state}{' (off)' if args.off else ''}, {count} points")
+
+
+def propose_response(deviations):
+    points = []
+    for mhz, deviation in sorted(deviations.items()):
+        correction = max(-RESPONSE_LIMIT, min(RESPONSE_LIMIT, round(-deviation * 100)))
+        if mhz == RESPONSE_REFERENCE_MHZ:
+            correction = 0  # by definition; the reading there scatters a little
+        points.append((round(mhz * 1000), correction))
+    return points
+
+
+def cmd_response(generator, analyser, args):
+    instrument = generator.instrument
+    table = ResponseTable(instrument)
+    state, count, _, _ = table.status()
+    print(f"Frequency response table now: {state}, {count} points. It is switched off for the measurement.")
+    frequencies = response_frequencies(args)
+    if len(frequencies) > RESPONSE_MAX_POINTS:
+        raise Failure(f"more than {RESPONSE_MAX_POINTS} frequencies")
+    table.enable(False)
+    try:
+        deviations = measure_response(generator, analyser, args, frequencies)
+    finally:
+        table.enable(True)
+    points = propose_response(deviations)
+    print("\nProposed table (correction raises the level):")
+    for khz, correction in points:
+        print(f"  {khz / 1000:8.3f} MHz  {correction / 100:+6.2f} dB")
+    if abs(points[-1][1]) >= 30:
+        print(f"Note: above {points[-1][0] / 1000:g} MHz there is no correction, so the level steps by"
+              f" {points[-1][1] / 100:+.2f} dB there.")
+    if not ask_yes(f"Write this table of {len(points)} points into the flash of the board?"):
+        print("Nothing was written.")
+        return
+    table.save(args.save or time.strftime('response_before_%Y%m%d_%H%M%S.csv'))
+    table.write(points)
+    print("Written. Measuring again with the table:")
+    after = measure_response(generator, analyser, args, frequencies)
+    worst = max(after, key=lambda f: abs(after[f]))
+    print(f"Largest deviation now {after[worst]:+.2f} dB at {worst:g} MHz")
+
+
+def cmd_save_response(generator, analyser, args):
+    ResponseTable(generator.instrument).save(args.file)
+
+
 def main():
     parser = argparse.ArgumentParser(description="RF generator level calibration for the Marconi 2955")
-    parser.add_argument('--analyser', required=True, metavar='HOST[:PORT]', help="SCPI spectrum analyser")
+    parser.add_argument('--analyser', metavar='HOST[:PORT]', help="SCPI spectrum analyser (all but save-response)")
     parser.add_argument('--port', default='/dev/ttyACM0', help="serial port of the adapter (default: %(default)s)")
     parser.add_argument('--address', type=int, default=6, help="GPIB address of the 2955 (default: %(default)s)")
     parser.add_argument('--mhz', type=float, default=300.0, help="frequency (default: %(default)s, as the manual)")
@@ -358,11 +570,32 @@ def main():
     command = commands.add_parser('steps', help="calibrate the 10 dB step offsets")
     command.add_argument('--save', metavar='FILE', help="EEPROM backup file")
     command.set_defaults(action=cmd_steps)
+    for name, text in (('measure-response', "measure the frequency response only, with the table as it is"),
+                       ('response', "measure the frequency response and write a new table")):
+        command = commands.add_parser(name, help=text)
+        command.add_argument('--max-mhz', type=float, default=1000.0,
+                             help="last frequency, and the end of the table (default: %(default)s)")
+        command.add_argument('--min-mhz', type=float, default=0.4, help="first frequency (default: %(default)s)")
+        command.add_argument('--cable', metavar='CSV', help="cable loss over frequency: lines of MHz,dB")
+        if name == 'response':
+            command.add_argument('--save', metavar='FILE', help="backup of the old table (default: a new"
+                                 " response_before_DATE.csv here)")
+            command.set_defaults(action=cmd_response)
+        else:
+            command.add_argument('--off', action='store_true', help="switch the table off while measuring")
+            command.add_argument('--out', help="CSV file for the results (must not exist)")
+            command.set_defaults(action=cmd_measure_response)
+    command = commands.add_parser('save-response', help="save the frequency response table to a file")
+    command.add_argument('file', help="CSV file (must not exist)")
+    command.set_defaults(action=cmd_save_response)
     args = parser.parse_args()
+    if args.command != 'save-response' and not args.analyser:
+        parser.error("--analyser is needed for this command")
 
     instrument = analyser = None
     try:
-        analyser = Analyser(args.analyser)
+        if args.command != 'save-response':
+            analyser = Analyser(args.analyser)
         instrument = Instrument(args.port, args.address)
         args.action(Generator(instrument, args.mhz), analyser, args)
         return 0

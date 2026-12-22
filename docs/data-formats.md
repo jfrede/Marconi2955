@@ -134,3 +134,29 @@ Wait 10 ms after each EEPROM write. Our firmware writes only the bytes that chan
 `PO`/`DU`, and waits only after those.
 
 These values belong to one particular instrument. Back them up before experimenting.
+
+## Frequency response table (RP2350 board)
+
+Not in the original. The last 4 KB sector of the board's 2 MB flash, `0x1FF000` to `0x1FFFFF`
+(`0x101FF000` in the address map), holds the frequency response table of the RF generator
+([gpib.md](gpib.md)). The linker keeps the firmware out of this sector, and `picotool load` erases only
+the sectors that the new firmware covers, so the table stays when the firmware is updated. All numbers
+are little endian.
+
+| Offset | Size | Contents |
+|---|---|---|
+| 0 | 4 | Magic, the characters `FRSP` |
+| 4 | 2 | Format version, 1 |
+| 6 | 2 | Number of points n, 2 to 64 |
+| 8 | 4 | Fingerprint of the instrument it was written in |
+| 12 | 6 n | Points: frequency in kHz (4 bytes), correction in 0.01 dB (2 bytes, signed, positive raises the level) |
+| 12 + 6 n | 4 | CRC-32 of all bytes before it |
+
+The rest of the sector is erased (`FF`). An erased sector, or one without the magic, is no table.
+
+- The points have rising frequencies from 1 kHz to 2 GHz and corrections from -20 dB to +20 dB.
+- The CRC-32 is the usual one (reflected, polynomial `EDB88320`, start and final XOR `FFFFFFFF`, as in zlib).
+- The fingerprint is the same CRC-32 over the EEPROM bytes from `F717` to `F7FF`, in order of their
+  address, without the user's own bytes in that range (`F7A8`-`F7A9`, the accessories). These are the
+  tracking and power meter calibration data, which the level calibration (`F700`-`F716`) does not change.
+  A table is used only if the fingerprint matches the instrument's at power-on.

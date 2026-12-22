@@ -250,4 +250,5 @@ void synth_set_frequency(int32_t freq_10hz)
         hal_write(REG_IF_CORRECTION, (uint8_t)(synth_hz / IF_CORRECTION_STEP_HZ));
     write_routing();
     synth_update_tracking();
+    level_set_frequency(freq_10hz); /* its frequency response correction may differ */
 }

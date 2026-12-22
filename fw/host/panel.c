@@ -139,6 +139,14 @@ uint16_t hal_serial_session(void) { return 0; }
 void hal_debug_output(uint8_t on) { (void)on; }
 void hal_debug(const char *format, ...) { (void)format; }
 
+/* No store of the board here: no frequency response table, and none can be written. */
+void hal_store_read(uint16_t offset, uint8_t *data, uint16_t length)
+{
+    (void)offset;
+    memset(data, 0xFF, length);
+}
+uint8_t hal_store_write(const uint8_t *data, uint16_t length) { (void)data; (void)length; return 0; }
+
 /* While set, our firmware stands still as in the boot loader of the RP2350 board. */
 static bool in_boot_loader;
 

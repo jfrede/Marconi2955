@@ -36,6 +36,14 @@ void level_set_one_port(int16_t tenths_dbm);
  * The socket stays, since it also decides where a transmitter's power goes. */
 void level_set_lowest(void);
 
+/*
+ * The frequency response correction (response.c) acts on level_set and level_set_one_port, with the
+ * generator's frequency. synth.c reports each new frequency; the level is set again when its
+ * correction changes. level_correction_changed does the same after a change of the table.
+ */
+void level_set_frequency(int32_t freq_10hz);
+void level_correction_changed(void);
+
 /* At power-on only, before the first level: all pads in and the fine DAC at zero, after the pads
  * have been out for a moment. */
 void level_init(void);

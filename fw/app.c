@@ -25,6 +25,7 @@
 #include "sensitivity.h"
 #include "readings.h"
 #include "regmenu.h"
+#include "response.h"
 #include "rfcounter.h"
 #include "synth.h"
 #include "tones.h"
@@ -2211,6 +2212,7 @@ void app_power_on(void)
         last_session[i] = hal_read((uint16_t)(NOVRAM_START + i));
     modulation_silence(); /* the DACs of the AF generator start with anything */
     level_init();
+    response_load(); /* before the first level: the frequency response correction */
     /* HOLD DISPLAY held while switching on waits for new firmware: a way in when a firmware
      * does not answer over USB. Only after the recall, since the NOVRAM saves its RAM again
      * when the power fails, and before the generator is set up. */

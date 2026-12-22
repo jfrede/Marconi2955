@@ -9,8 +9,10 @@
 #include "hal.h"
 #include "keys.h"
 #include "params.h"
+#include "level.h"
 #include "readings.h"
 #include "regs.h"
+#include "response.h"
 #include "tones.h"
 #include "screen.h"
 #include "selftest.h"
@@ -487,6 +489,34 @@ static uint8_t read_single_digit(uint8_t limit, uint8_t *digit)
     return 0;
 }
 
+/* A number beyond read_number's range, with a sign if signed: up to limit, or its negative. Returns 0 for a
+ * missing number or one out of range, after a data error. */
+static uint8_t read_wide(int32_t *value, uint8_t is_signed, uint32_t limit)
+{
+    uint32_t number = 0;
+    uint8_t found = 0, negative = 0;
+
+    *value = 0;
+    while (has_more() && *line_pos == ' ')
+        line_pos++;
+    if (is_signed && has_more() && (*line_pos == '-' || *line_pos == '+'))
+        negative = *line_pos++ == '-';
+    while (has_more() && is_digit(*line_pos)) {
+        if (number <= limit)
+            number = number * 10u + (uint32_t)(*line_pos - '0');
+        line_pos++;
+        found = 1;
+    }
+    if (has_more() && (*line_pos == ',' || *line_pos == ';'))
+        line_pos++;
+    if (!found || number > limit) {
+        report_error(ERROR_DATA);
+        return 0;
+    }
+    *value = negative ? -(int32_t)number : (int32_t)number;
+    return 1;
+}
+
 /* Skips the data of a command that is accepted but has no function yet. */
 static void skip_data(void)
 {
@@ -674,6 +704,89 @@ static void reading_command(void)
     }
 }
 
+static void put_wide(int32_t value)
+{
+    char digits[11];
+    uint8_t count = 0;
+    uint32_t magnitude = value < 0 ? (uint32_t)0 - (uint32_t)value : (uint32_t)value;
+
+    if (value < 0)
+        put_char('-');
+    do {
+        digits[count++] = (char)('0' + magnitude % 10u);
+        magnitude /= 10u;
+    } while (magnitude);
+    while (count--)
+        put_char(digits[count]);
+}
+
+static void put_hex32(uint32_t value)
+{
+    for (int8_t shift = 28; shift >= 0; shift -= 4)
+        put_char("0123456789ABCDEF"[(value >> shift) & 0xFu]);
+}
+
+/*
+ * The frequency response correction of the RF generator (response.h), not in the original. FQ gives
+ * its state, the number of points and the fingerprints stored and of this instrument; FQn point n.
+ */
+static void put_response(void)
+{
+    uint16_t n;
+    uint32_t khz;
+    int16_t correction;
+
+    if (!read_number(&n)) {
+        put_string(response_status_text());
+        put_char(',');
+        put_wide(response_points());
+        put_char(',');
+        put_hex32(response_stored_fingerprint());
+        put_char(',');
+        put_hex32(response_fingerprint());
+        put_line_end();
+    } else if (n >= 1u && n <= 255u && response_point((uint8_t)(n - 1u), &khz, &correction)) {
+        put_wide((int32_t)khz);
+        put_char(',');
+        put_wide(correction);
+        put_line_end();
+    } else {
+        report_error(ERROR_DATA);
+    }
+}
+
+/* FA: one point or more of a new table, kHz and 0.01 dB. A wrong one spoils the table until FN. */
+static void add_response_points(void)
+{
+    int32_t khz, correction;
+
+    do {
+        if (!read_wide(&khz, 0, RESPONSE_MAX_KHZ) || !read_wide(&correction, 1, 32767u)) {
+            response_stage_add(0, 0); /* no point has 0 kHz: spoils the table */
+            skip_data();
+            return;
+        }
+        if (!response_stage_add((uint32_t)khz, correction))
+            report_error(ERROR_DATA);
+    } while (has_more() && is_digit(*line_pos));
+}
+
+/* FW and FE write the flash of the board, which stops everything for a moment: only when memory writes
+ * are allowed, as for PO. */
+static void write_response(uint8_t erase)
+{
+    uint16_t count = 0;
+
+    if (hal_read(PARAM_STORE_DISABLE)
+        || (!erase && (!read_number(&count) || count > 255u || !response_stage_ready((uint8_t)count)))) {
+        report_error(ERROR_DATA);
+        return;
+    }
+    if (!(erase ? response_erase() : response_write((uint8_t)count)))
+        report_error(ERROR_ABNORMAL); /* the flash did not take it */
+    level_correction_changed();
+}
+
 /* Commands accepted without effect for now. */
 static uint8_t known_unimplemented(char first, char second)
 {
@@ -835,6 +948,27 @@ static void run_command(char first, char second)
         break;
     case ('R' << 8) | 'V':
         put_knob_count();
+        break;
+    case ('F' << 8) | 'Q':
+        put_response();
+        break;
+    case ('F' << 8) | 'N':
+        response_stage_clear();
+        break;
+    case ('F' << 8) | 'A':
+        add_response_points();
+        break;
+    case ('F' << 8) | 'W':
+        write_response(0);
+        break;
+    case ('F' << 8) | 'E':
+        write_response(1);
+        break;
+    case ('F' << 8) | 'O':
+        if (read_single_digit(2, &digit)) {
+            response_enable(digit);
+            level_correction_changed();
+        }
         break;
     case ('D' << 8) | 'G':
         /* Not in the original: debug messages on the serial port off (0) or on (1). */

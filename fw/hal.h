@@ -49,6 +49,18 @@ uint16_t hal_serial_write(const uint8_t *data, uint16_t length); /* returns the 
  * before the port was opened is not returned by hal_serial_read. */
 uint16_t hal_serial_session(void);
 
+/*
+ * A store of the board for data of this one instrument that has no place in its EEPROM: the frequency
+ * response of the RF generator (response.c). An erased byte reads 0xFF. hal_store_write erases the whole
+ * store and writes length bytes from its start, none to erase only; it returns 1 when the store holds
+ * them. On the RP2350 board it is the last 4 KB sector of the flash: the processor cannot run from flash
+ * while it is erased and written, so everything stops for about 50 ms, at worst 0.5 s, and the bus is
+ * idle. Only for a command that asks for it. A target without a store reads 0xFF and returns 0.
+ */
+#define HAL_STORE_SIZE 4096u
+void hal_store_read(uint16_t offset, uint8_t *data, uint16_t length);
+uint8_t hal_store_write(const uint8_t *data, uint16_t length);
+
 /* Debug messages on the serial port, between the replies: 0 off, 1 on (GPIB command DG). */
 void hal_debug_output(uint8_t on);
 

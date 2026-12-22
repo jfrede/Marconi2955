@@ -35,6 +35,7 @@
 #include "../readings.h"
 #include "../regmenu.h"
 #include "../regs.h"
+#include "../response.h"
 #include "../selftest.h"
 #include "../screen.h"
 #include "../sensitivity.h"
@@ -371,6 +372,29 @@ void hal_debug(const char *format, ...)
     va_start(args, format);
     vsnprintf(debug_text + used, sizeof debug_text - used, format, args);
     va_end(args);
+}
+
+/* The store of the board (the last flash sector on the RP2350): an array, erased at the start of main. A test
+ * can make the next write fail. */
+static uint8_t store[HAL_STORE_SIZE];
+static int store_writes, store_write_fails;
+
+void hal_store_read(uint16_t offset, uint8_t *data, uint16_t length)
+{
+    memcpy(data, store + offset, length);
+}
+
+uint8_t hal_store_write(const uint8_t *data, uint16_t length)
+{
+    store_writes++;
+    if (store_write_fails) {
+        store_write_fails--;
+        return 0;
+    }
+    memset(store, 0xFF, sizeof store);
+    if (length)
+        memcpy(store, data, length);
+    return 1;
 }
 
 /* No boot loader here: note the call and what the instrument showed at that moment. */
@@ -5539,9 +5563,296 @@ static void test_knob_follows_the_turn(void)
     }
 }
 
+/* ---- frequency response correction (response.c) --------------------------------------------- */
+
+#define RESPONSE_ERROR_BITS 0x2F
+
+typedef struct {
+    uint8_t atten, pad_out;
+    uint16_t dac;
+} level_regs;
+
+static level_regs read_level_regs(void)
+{
+    level_regs r = {m.io[REG_ATTEN - IO_BASE], (uint8_t)(m.io[REG_SYNTH_DATA - IO_BASE] >> 7), level_dac()};
+
+    return r;
+}
+
+static int same_regs(level_regs a, level_regs b)
+{
+    return a.atten == b.atten && a.pad_out == b.pad_out && a.dac == b.dac;
+}
+
+/* A typed level (no hysteresis) at a generator frequency in 10 Hz. */
+static level_regs level_at(int32_t freq_10hz, int16_t tenths_dbm, uint8_t bnc)
+{
+    synth_set_frequency(freq_10hz);
+    level_entered();
+    level_set(tenths_dbm, bnc);
+    return read_level_regs();
+}
+
+/* What the level registers are without any correction, from the level table: calibration data of zero,
+ * attenuation in 0.01 dB. Interpolated between entries, rounded to the 10 bit DAC. */
+static level_regs expected_regs(int32_t fine, uint8_t bnc)
+{
+    static const uint8_t pattern[] = {0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0xC0, 0xD0, 0xE0, 0xF0, 0xF0};
+    int step = (int)(fine / 1000), position = (int)(fine % 1000 / 10), hundredths = (int)(fine % 10);
+    level_regs r;
+
+    if (step == 12) {
+        position = 100;
+        hundredths = 0;
+    }
+    int dac = level_table[position] * 4;
+    if (hundredths) {
+        int counts = (level_table[position + 1] - level_table[position]) * 4 * hundredths;
+        dac += counts >= 0 ? (counts + 5) / 10 : (counts - 5) / 10;
+    }
+    r.atten = (uint8_t)((pattern[step] & 0xE0u) | (bnc ? 0x10u : 0u) | (m.io[REG_ATTEN - IO_BASE] & 0x0Fu));
+    r.pad_out = !(pattern[step] & 0x10u);
+    r.dac = (uint16_t)(dac << 6);
+    return r;
+}
+
+static void erase_response_table(void)
+{
+    memset(store, 0xFF, sizeof store);
+    response_load();
+}
+
+/* A table written over GPIB: 1 MHz +1.00 dB, 25 MHz -1.20 dB, 100 MHz -0.50 dB. Invented values. */
+static void write_test_table(void)
+{
+    gpib_send_line("FNFA1000,100,25000,-120,100000,-50FW3");
+}
+
+static void test_response_none(void)
+{
+    uint8_t calibration[0x17];
+    int differ = 0;
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration);
+    erase_response_table();
+    check_value(response_status(), RESPONSE_NONE, "no table: state");
+    check_value(response_correction(2500000), 0, "no table: no correction at 25 MHz");
+    for (int tenths = 0; tenths <= 1200; tenths += 3)
+        for (int f = 0; f < 4; f++) {
+            static const int32_t freqs[] = {40000, 2000000, 30000000, 100000000};
+            level_regs got = level_at(freqs[f], (int16_t)(-tenths), 1), want = expected_regs(tenths * 10, 1);
+
+            differ += !same_regs(got, want);
+        }
+    check_value(differ, 0, "no table: every level as from the level table");
+    gpib_send_line("HP");
+    check_row(31, "FREQ RESPONSE CORR: NO TABLE", "HELP: no table");
+    gpib_send_line("XG");
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+}
+
+static void test_response_table(void)
+{
+    uint8_t calibration[0x17], store_disable = m.eeprom[PARAM_STORE_DISABLE - 0xF000u];
+    char line[80];
+    int differ = 0, out_of_table = 0;
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration);
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0;
+    erase_response_table();
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+
+    /* GPIB: written, read back. */
+    int writes = store_writes;
+    write_test_table();
+    check_value(store_writes - writes, 1, "FW: one write of the store");
+    check_value(machine_gpib_serial_poll(&m) & RESPONSE_ERROR_BITS, 0, "FW: no error");
+    check_value(response_status(), RESPONSE_ACTIVE, "FW: active");
+    gpib_send_line("FQ");
+    gpib_read_line(line, sizeof line);
+    char expected[80];
+    snprintf(expected, sizeof expected, "ACTIVE,3,%08X,%08X", response_fingerprint(), response_fingerprint());
+    check_text(line, expected, "FQ");
+    gpib_send_line("FQ2");
+    gpib_read_line(line, sizeof line);
+    check_text(line, "25000,-120", "FQ2");
+    gpib_send_line("FQ4");
+    check_value(machine_gpib_serial_poll(&m) & RESPONSE_ERROR_BITS, 0x28, "FQ4 of 3 points: data error");
+
+    /* Interpolated, none outside the table, none at 300 MHz. */
+    check_value(response_correction(100000), 100, "1 MHz");
+    check_value(response_correction(1300000), -10, "13 MHz, interpolated");
+    check_value(response_correction(2500000), -120, "25 MHz");
+    check_value(response_correction(6250000), -85, "62.5 MHz, interpolated");
+    check_value(response_correction(10000000), -50, "100 MHz, the last point");
+    check_value(response_correction(10000001), 0, "just above the last point: none");
+    check_value(response_correction(99999), 0, "just below the first point: none");
+    check_value(response_correction(30000000), 0, "300 MHz: none");
+
+    /* The level moves as a change of the attenuation by the correction would. */
+    for (int tenths = 0; tenths <= 1200; tenths += 3) {
+        static const struct { int32_t freq; int correction; } at[] = {
+            {100000, 100}, {1300000, -10}, {2500000, -120}, {6250000, -85}, {30000000, 0}, {50000000, 0}};
+
+        for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) {
+            uint8_t bnc = (uint8_t)(tenths & 1);
+            int attenuation = tenths - (bnc ? 0 : 200); /* the N socket's pad */
+            int32_t fine = (attenuation < 0 ? 0 : attenuation) * 10 - at[i].correction;
+            level_regs got = level_at(at[i].freq, (int16_t)(-tenths), bnc);
+
+            if (fine < 0)
+                fine = 0;
+            if (fine > 12000)
+                fine = 12000;
+            differ += !same_regs(got, expected_regs(fine, bnc));
+            out_of_table += got.dac > (uint16_t)(level_table[0] << 8) || got.dac < (uint16_t)(level_table[LEVEL_TABLE_SIZE - 1] << 8);
+        }
+    }
+    check_value(differ, 0, "with a table: each level as the attenuation less the correction");
+    check_value(out_of_table, 0, "with a table: the DAC stays within its table");
+
+    /* The ends of the range: the DAC goes no further than without a correction. */
+    check_value(same_regs(level_at(100000, 0, 1), expected_regs(0, 1)), 1, "+1 dB at the highest level: stays there");
+    check_value(same_regs(level_at(2500000, -1200, 1), expected_regs(12000, 1)), 1, "-1.2 dB at the lowest level: stays there");
+
+    /* A step boundary moves with the correction, without a jump: 25 MHz, -1.20 dB, typed levels 0.1 dB apart
+     * around the boundary at 30 dB. Each one lies 0.1 dB from the one before, as without a correction. */
+    for (int tenths = 270; tenths <= 300; tenths++) {
+        level_regs got = level_at(2500000, (int16_t)(-tenths), 1), uncorrected = level_at(30000000, (int16_t)(-tenths - 12), 1);
+
+        snprintf(expected, sizeof expected, "step boundary, %d.%d dB at 25 MHz", tenths / 10, tenths % 10);
+        check_value(same_regs(got, uncorrected), 1, expected);
+    }
+
+    /* The same pads, waits and order as an uncorrected change to the same registers. */
+    level_at(30000000, -455, 0);
+    char uncorrected_steps[sizeof level_steps];
+    CAPTURE_LEVEL(level_at(30000000, -612, 1));
+    snprintf(uncorrected_steps, sizeof uncorrected_steps, "%s", level_steps);
+    level_at(2500000, -443, 0); /* = -45.5 dBm uncorrected */
+    CAPTURE_LEVEL(synth_set_frequency(2500000); level_entered(); level_set(-600, 1));
+    check_text(level_steps, uncorrected_steps, "with a correction: pads, waits and order as without");
+
+    /* A new frequency sets the level again, with the correction there. */
+    level_at(30000000, -500, 0);
+    level_regs before = read_level_regs();
+    synth_set_frequency(2500000);
+    check_value(same_regs(read_level_regs(), expected_regs(3120, 0)), 1, "to 25 MHz: the level follows");
+    synth_set_frequency(30000000);
+    check_value(same_regs(read_level_regs(), before), 1, "back to 300 MHz: as before");
+
+    /* Over the keys too, at both sockets. */
+    gpib_send_line("RGFR25MZLV-50DM");
+    check_value(same_regs(read_level_regs(), expected_regs(3120, 0)) || same_regs(read_level_regs(), expected_regs(5120, 1)), 1,
+                "GPIB at 25 MHz, -50 dBm");
+
+    /* FO0 switches it off until power-on, FO1 on again. */
+    gpib_send_line("FO0");
+    check_value(response_status(), RESPONSE_OFF, "FO0: off");
+    check_value(response_correction(2500000), 0, "FO0: no correction");
+    level_regs off = read_level_regs();
+    gpib_send_line("FO1");
+    check_value(same_regs(read_level_regs(), off), 0, "FO1: the level moves again");
+    check_value(response_status(), RESPONSE_ACTIVE, "FO1: active");
+
+    /* HELP shows the state. */
+    gpib_send_line("HP");
+    check_row(31, "FREQ RESPONSE CORR: ACTIVE", "HELP: active");
+    gpib_send_line("XG");
+    check_value(help_active(), 0, "HELP closed");
+
+    /* Another instrument: other calibration data from F717 on. Bytes of the user's own there do not count. */
+    uint8_t saved = m.eeprom[0x7A8];
+    m.eeprom[0x7A8] ^= 1; /* an accessory switched */
+    response_load();
+    check_value(response_status(), RESPONSE_ACTIVE, "an accessory switched: still this instrument");
+    m.eeprom[0x7A8] = saved;
+    saved = m.eeprom[0x717];
+    m.eeprom[0x717] ^= 1;
+    response_load();
+    check_value(response_status(), RESPONSE_OTHER_INSTRUMENT, "other AM tracking data: another instrument");
+    check_value(response_correction(2500000), 0, "another instrument: no correction");
+    check_value(same_regs(level_at(2500000, -500, 0), expected_regs(3000, 0)), 1, "another instrument: level as without");
+    gpib_send_line("FQ");
+    gpib_read_line(line, sizeof line);
+    check_value(!strncmp(line, "OTHER INSTRUMENT,3,", 19), 1, "FQ: another instrument");
+    gpib_send_line("FQ3");
+    gpib_read_line(line, sizeof line);
+    check_text(line, "100000,-50", "FQ3 of the table of another instrument, for a backup");
+    gpib_send_line("HP");
+    check_row(31, "FREQ RESPONSE CORR: OTHER INSTRUMENT", "HELP: another instrument");
+    gpib_send_line("XG");
+    m.eeprom[0x717] = saved;
+    response_load();
+    check_value(response_status(), RESPONSE_ACTIVE, "this instrument again");
+
+    /* A damaged table. */
+    store[20] ^= 0x40;
+    response_load();
+    check_value(response_status(), RESPONSE_BAD_CRC, "a byte changed: bad CRC");
+    check_value(response_correction(2500000), 0, "bad CRC: no correction");
+    store[20] ^= 0x40;
+    response_load();
+    check_value(response_status(), RESPONSE_ACTIVE, "the byte back: active");
+    store[4] = 2; /* a later format */
+    response_load();
+    check_value(response_status(), RESPONSE_INVALID, "another version: invalid");
+    store[4] = 1;
+
+    /* Writing is refused when the table is wrong, and then nothing is written. */
+    writes = store_writes;
+    gpib_send_line("FNFA1000,100,25000,-120FW3");
+    check_value(machine_gpib_serial_poll(&m) & RESPONSE_ERROR_BITS, 0x28, "FW3 of 2 points: data error");
+    gpib_send_line("FNFA25000,100,1000,-120FW2");
+    check_value(machine_gpib_serial_poll(&m) & RESPONSE_ERROR_BITS, 0x28, "points out of order: data error");
+    gpib_send_line("FW2");
+    gpib_send_line("FNFA1000,2001,25000,0FW2");
+    gpib_send_line("FNFA1000FW1");
+    gpib_send_line("FNFA1000,100,25000FW1");
+    gpib_send_line("FNFA1000,100FW1");
+    check_value(store_writes - writes, 0, "wrong tables: nothing written");
+    response_load();
+    check_value(response_status(), RESPONSE_ACTIVE, "wrong tables: the old one stays");
+    gpib_send_line("PG");
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 1;
+    write_test_table();
+    gpib_send_line("FE");
+    check_value(store_writes - writes, 0, "memory writes blocked: nothing written");
+    check_value(machine_gpib_serial_poll(&m) & RESPONSE_ERROR_BITS, 0x28, "memory writes blocked: data error");
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0;
+    gpib_send_line("PG");
+    store_write_fails = 1;
+    write_test_table();
+    check_value(machine_gpib_serial_poll(&m) & RESPONSE_ERROR_BITS, 0x24, "the flash fails: abnormal operation");
+
+    /* FE erases it, and the level is as without. */
+    write_test_table();
+    gpib_send_line("FE");
+    check_value(response_status(), RESPONSE_NONE, "FE: no table");
+    check_value(store[0] == 0xFF && store[100] == 0xFF, 1, "FE: the store erased");
+    check_value(same_regs(level_at(2500000, -500, 0), expected_regs(3000, 0)), 1, "FE: level as without");
+    gpib_send_line("FQ");
+    gpib_read_line(line, sizeof line);
+    snprintf(expected, sizeof expected, "NO TABLE,0,00000000,%08X", response_fingerprint());
+    check_text(line, expected, "FQ without a table");
+
+    machine_gpib_set_remote(&m, false);
+    erase_response_table();
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = store_disable;
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+    poll_all();
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
+    memset(store, 0xFF, sizeof store);
     if (argc == 5 && !strcmp(argv[1], "level")) {
         if (!machine_load(argv[4], m.eeprom, sizeof m.eeprom, true)) {
             puts("cannot load EEPROM image");
@@ -5822,6 +6133,8 @@ int main(int argc, char **argv)
         test_knob_steps_in_menus();
         test_knob_steps_counted_for_gpib();
         test_knob_follows_the_turn();
+        test_response_none();
+        test_response_table();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

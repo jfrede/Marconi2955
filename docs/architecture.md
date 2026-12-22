@@ -87,6 +87,7 @@ own, because the character PROM is not part of this project.
 | `adc.c` | Starts ADC conversions and knows when they are over |
 | `meter.c` | The AF voltmeter, SINAD, S/N, distortion, range switching |
 | `level.c` | RF output level: attenuator and fine DAC |
+| `response.c` | The frequency response table of the RF generator, kept in the board's flash |
 | `ham.c` | Amateur radio bands (the list for the `FREQ` arrows) and S units |
 | `sensitivity.c` | The search for the generator level that gives a SINAD or S/N |
 | `synth.c` | RF generator frequency |
@@ -182,6 +183,7 @@ The firmware only reaches the hardware through `hal.h`:
 | `hal_serial_read()`, `hal_serial_write()` | The serial port for the GPIB commands. Never wait. A target without one returns -1 and takes everything. |
 | `hal_serial_session()` | 0 while the serial port is closed, otherwise a number that changes each time a program opens it |
 | `hal_debug_output(on)` | Debug messages on the serial port on or off (GPIB `DG`) |
+| `hal_store_read()`, `hal_store_write()` | A store of 4 KB for data of this one instrument that has no place in the EEPROM: the frequency response table. On the RP2350 the last sector of the flash; a target without one reads `FF` and refuses to write. |
 
 To move to new hardware, write these functions for it. Register addresses stay the same
 because the firmware uses the instrument's own memory map.
@@ -278,6 +280,15 @@ off and puts a notice on the screen. Then the firmware lets the queued bus cycle
 switches the level translators off. The screen keeps the notice; the GPIB board stays in reset
 and nothing reads the keys. If the main loop has not acted within 2 s, the reboot happens
 anyway, without these steps. Until the main loop runs, and in `bustest`, requests act at once.
+
+The frequency response table lives in the last 4 KB sector of the flash. The firmware's flash region ends
+before it (`CMakeLists.txt`), so the link fails if the program would grow into it, and `picotool load` erases
+only the sectors that the new image covers, so the table stays (it also skips the dummy block that the
+SDK puts at `0x10FFFF00` of each `.uf2` for erratum RP2350-E10). `target_rp2350/store.c` erases and writes
+that sector only for the GPIB commands `FW` and `FE`. Meanwhile the processor cannot run from flash: with
+interrupts off, the firmware stands still for about 50 ms (at worst about 0.5 s), the bus to the
+instrument is idle after its queued cycles, USB is answered with NAK, and a knob step or the reset line
+waits in its latched GPIO interrupt. With `DG1` the firmware reports how long it stood.
 
 ## The real-time model
 

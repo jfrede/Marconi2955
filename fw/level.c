@@ -4,6 +4,7 @@
 #include "hal.h"
 #include "params.h"
 #include "regs.h"
+#include "response.h"
 #include "synth.h"
 
 #define CAL_STEP_OFFSET 0xF700u /* EEPROM: table offset for each 10 dB step */
@@ -59,6 +60,18 @@ static uint8_t pads = ALL_PADS; /* the step pattern switched now */
 static uint16_t dac_now;        /* the fine level DAC */
 static uint8_t one_port;
 static int16_t external_attenuator[2]; /* 0.1 dB: N socket, BNC socket */
+
+/*
+ * The level asked for last, so that it can be set again with another frequency response correction:
+ * after a change of the generator's frequency, or of the table. The parked, lowest and self test
+ * levels have no correction.
+ */
+enum { REQUEST_UNCORRECTED, REQUEST_SOCKET, REQUEST_ONE_PORT };
+static uint8_t request_kind;
+static int16_t request_tenths_dbm;
+static uint8_t request_bnc;
+static int32_t generator_freq_10hz;
+static int16_t correction_applied; /* 0.01 dB */
 
 /* In one-port duplex the generator's path leaves this switch alone. */
 static uint8_t active_range_bit(void)
@@ -162,7 +175,7 @@ void level_set_output_mode(uint8_t mode)
     write_dac_low();
 }
 
-static void set_attenuation(int16_t attenuation, uint8_t socket_bits);
+static void set_attenuation(int16_t attenuation, uint8_t socket_bits, int16_t correction);
 
 int16_t level_socket_loss(uint8_t bnc)
 {
@@ -203,32 +216,59 @@ void level_load_external_attenuators(void)
 void level_set_parked(uint8_t bnc)
 {
     one_port = 0;
-    set_attenuation(ATTENUATION_PARKED, (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range));
+    request_kind = REQUEST_UNCORRECTED;
+    set_attenuation(ATTENUATION_PARKED, (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range), 0);
 }
 
 void level_set(int16_t tenths_dbm, uint8_t bnc)
 {
     one_port = 0;
+    request_kind = REQUEST_SOCKET;
+    request_tenths_dbm = tenths_dbm;
+    request_bnc = bnc;
+    correction_applied = response_correction(generator_freq_10hz);
     set_attenuation((int16_t)(-tenths_dbm - level_socket_loss(bnc)),
-                    (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range));
+                    (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range), correction_applied);
 }
 
 void level_set_one_port(int16_t tenths_dbm)
 {
     one_port = 1;
-    set_attenuation((int16_t)(-tenths_dbm - ONE_PORT_LOSS_TENTHS_DB - external_attenuator[0]), af_range);
+    request_kind = REQUEST_ONE_PORT;
+    request_tenths_dbm = tenths_dbm;
+    correction_applied = response_correction(generator_freq_10hz);
+    set_attenuation((int16_t)(-tenths_dbm - ONE_PORT_LOSS_TENTHS_DB - external_attenuator[0]), af_range,
+                    correction_applied);
 }
 
 void level_set_self_test(int16_t attenuation)
 {
     one_port = 1;
-    set_attenuation(attenuation, af_range);
+    request_kind = REQUEST_UNCORRECTED;
+    set_attenuation(attenuation, af_range, 0);
 }
 
 void level_set_lowest(void)
 {
     read_back();
-    set_attenuation(ATTENUATION_MAX, (uint8_t)((atten_value & ATTEN_BNC_SOCKET) | af_range));
+    request_kind = REQUEST_UNCORRECTED;
+    set_attenuation(ATTENUATION_MAX, (uint8_t)((atten_value & ATTEN_BNC_SOCKET) | af_range), 0);
+}
+
+void level_correction_changed(void)
+{
+    if (request_kind == REQUEST_UNCORRECTED || response_correction(generator_freq_10hz) == correction_applied)
+        return;
+    if (request_kind == REQUEST_SOCKET)
+        level_set(request_tenths_dbm, request_bnc);
+    else
+        level_set_one_port(request_tenths_dbm);
+}
+
+void level_set_frequency(int32_t freq_10hz)
+{
+    generator_freq_10hz = freq_10hz;
+    level_correction_changed();
 }
 
 /* Switches the pads in mask one at a time, those of REG_ATTEN from bit 7 down, then the 10 dB pad,
@@ -292,16 +332,30 @@ static void switch_socket(uint8_t socket_bits)
         hal_delay_us(PAD_SETTLE_US); /* before anything raises the level */
 }
 
-static void set_attenuation(int16_t attenuation, uint8_t socket_bits)
+/*
+ * attenuation in 0.1 dB; correction in 0.01 dB raises the level (frequency response). The correction
+ * moves the level as a change of the attenuation by as much would: it takes the steps and pads that
+ * level has, so it never drives the fine DAC past the ends of its table, and a step boundary moves with
+ * it instead of giving a jump. Between two entries of the table the DAC is interpolated. Without a
+ * correction everything is as before.
+ */
+static void set_attenuation(int16_t attenuation, uint8_t socket_bits, int16_t correction)
 {
     if (attenuation < 0)
         attenuation = 0;
     else if (attenuation > ATTENUATION_MAX)
         attenuation = ATTENUATION_MAX;
 
-    uint8_t step = (uint8_t)(attenuation / 100);
-    uint8_t db = (uint8_t)(attenuation / 10 % 10);
-    uint8_t tenths = (uint8_t)(attenuation % 10);
+    int32_t fine = (int32_t)attenuation * 10 - correction; /* 0.01 dB */
+    if (fine < 0)
+        fine = 0;
+    else if (fine > ATTENUATION_MAX * 10)
+        fine = ATTENUATION_MAX * 10;
+
+    uint8_t step = (uint8_t)(fine / 1000);
+    uint8_t db = (uint8_t)(fine / 100 % 10);
+    uint8_t tenths = (uint8_t)(fine / 10 % 10);
+    uint8_t hundredths = (uint8_t)(fine % 10);
 
     /* Hysteresis: the first dB of the next step stays on the end of the step in use. Not for a
      * typed value. */
@@ -315,11 +369,20 @@ static void set_attenuation(int16_t attenuation, uint8_t socket_bits)
 
     step_position = (uint8_t)(db * 10u + tenths);
     uint16_t index = (uint16_t)(step_position + hal_read((uint16_t)(CAL_STEP_OFFSET + step)));
-    if (index >= LEVEL_TABLE_SIZE)
-        index = LEVEL_TABLE_SIZE - 1; /* only possible with corrupt calibration data */
+    if (index >= LEVEL_TABLE_SIZE - 1u) {
+        if (index >= LEVEL_TABLE_SIZE)
+            index = LEVEL_TABLE_SIZE - 1; /* only possible with corrupt calibration data */
+        hundredths = 0;
+    }
 
     int8_t trim = (int8_t)hal_read((uint16_t)(CAL_DB_TRIM + db));
     uint16_t dac = (uint16_t)((uint16_t)level_table[index] << 8);
+    if (hundredths) {
+        /* Towards the next entry, in counts of the 10 bit DAC (64), rounded. */
+        int16_t counts = (int16_t)(((int16_t)level_table[index + 1u] - (int16_t)level_table[index]) * 4 * hundredths);
+        counts = (int16_t)(counts >= 0 ? (counts + 5) / 10 : (counts - 5) / 10);
+        dac = (uint16_t)(dac + counts * 64);
+    }
     dac = (uint16_t)(dac + (int16_t)trim * 64);
 
     uint8_t pattern = step_pattern[step];
