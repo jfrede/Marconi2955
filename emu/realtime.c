@@ -1079,6 +1079,13 @@ static void timer_command(machine *m, uint8_t v)
 #define BOUNCE_MAX_T TICKS(5000)
 #define KEY_STEP_T TICKS(100)      /* the key lines are looked at this often */
 
+/* The key line reaches the clock of the latch through 470 ohm and 4.7 uF (AB4), and the clock switches at about
+ * 1.3 V of the line's 3.4 V. So the latch takes a key 1 ms after its contact closed, and gets another edge only once
+ * the contact has been open for 2 ms. Worked out from the parts; on an instrument the first scan came 1.2 ms after
+ * the contact, the median of 17 presses. */
+#define KEY_RC_T TICKS(2200)
+#define KEY_THRESHOLD 0.38
+
 /* A bouncing contact, some time after it started with one state. The answer for a moment is always the
  * same, whenever one looks. */
 static bool contact_bounces(bool closed, uint64_t from, uint64_t since)
@@ -1120,15 +1127,19 @@ static uint8_t key_rows(const machine *m, uint64_t now)
     return key_rows_for(m, now, m->columns);
 }
 
-/* The latch behind RST 6.5 takes the moment a row goes low, and is held clear by EE00 bit 5. A scan
- * that drives the columns one by one sets it again while a key is held. */
+/* The latch behind RST 6.5 takes the moment the capacitor passes the threshold, and is held clear by EE00
+ * bit 5. A scan that drives the columns one by one is too short to set it again while a key is held. */
 static void key_lines(machine *m, uint64_t now)
 {
-    bool line = key_rows(m, now) != 0xFF;
+    realtime_model *rt = &m->rt;
+    double end = rt->key_line ? 1.0 : 0.0;
+    double charge = end + (rt->key_charge - end) * exp(-(double)(now - rt->key_charge_at) / KEY_RC_T);
 
-    if (line && !m->rt.key_line && (reg(m, REG_CONTROL) & KEY_IRQ_CLEAR_BIT))
+    if (charge > KEY_THRESHOLD && rt->key_charge <= KEY_THRESHOLD && (reg(m, REG_CONTROL) & KEY_IRQ_CLEAR_BIT))
         m->key_irq = true;
-    m->rt.key_line = line;
+    rt->key_charge = charge;
+    rt->key_charge_at = now;
+    rt->key_line = key_rows(m, now) != 0xFF;
 }
 
 void rt_run_keys(machine *m)
@@ -1324,7 +1335,7 @@ void machine_set_realtime(machine *m, bool on, uint32_t seed)
         rt->random = 1;
     for (unsigned i = 0; i < RANDOM_WARM_UP; i++)
         random_bits(rt);
-    rt->analog_at = rt->settled_at = rt->gate.at = rt->keys_at = now;
+    rt->analog_at = rt->settled_at = rt->gate.at = rt->keys_at = rt->key_charge_at = now;
     rt->noise_peak = 1.0;
     rt->noise_hz = NOISE_HZ_LOW;
     rt->gate.out = random_below(rt, 2);

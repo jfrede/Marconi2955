@@ -128,6 +128,8 @@ typedef struct {
 
     key_contact keys[KEY_CONTACTS];
     bool key_line;                   /* a row is pulled low */
+    double key_charge;               /* of the capacitor in front of the latch: 0 for an open key line, 1 for a row pulled low long ago */
+    uint64_t key_charge_at;
     uint64_t keys_at;
 } realtime_model;
 

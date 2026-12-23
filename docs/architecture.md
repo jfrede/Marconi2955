@@ -310,7 +310,7 @@ comparisons stay as they are.
 | Measuring receiver | Its oscillator follows the words for its PLL (`E005`, taken over by `E006` bit 0). Modulation and power appear only with an IF near 110 kHz and enough signal; otherwise there is noise, and no power. |
 | 20 dB pad, `E006` bit 3 | It takes the signal from the RF counter and the receiver too. Without it, the counter needs about 5 mW at the N socket. |
 | AF counter | Gets what `E03D` bits 7-6 connect. Counter 3 runs through 1, 2, 3 after every edge. Without edges it stands at 2. Ten periods above about 900 Hz, as measured; after a pause the divider starts somewhere in its ten, sometimes with a short part first. After the end of a signal the filters give one more edge 2 to 40 ms later. A step of the trigger gain (`E03E` bits 6, 3 and 1) adds an edge, as seen on the instrument: bit 1 also belongs to the voltmeter's range. |
-| Keys | The latch behind RST 6.5, several keys at once, contacts that bounce. A scan of two keys at once reads as `KEYS_MULTIPLE` and counts as neither a press nor a release. |
+| Keys | The latch behind RST 6.5 with the 470 Ω and 4.7 µF in front of it: it takes a key 1 ms after the contact closed, and another only once the contact has been open for 2 ms. Several keys at once, contacts that bounce. A scan of two keys at once reads as `KEYS_MULTIPLE` and counts as neither a press nor a release. |
 
 With the splitter for one-port duplex (`E017` bit 3 clear) the generator reaches the measuring side.
 That is how the self test measures it, so it needs no signal from outside. After a change of frequency
@@ -320,8 +320,8 @@ Assumed, not measured: the width of the IF, the levels that the counter and the 
 noise without a signal (peaks of up to 18 kHz deviation unless a script changes it), the loss
 between generator and receiver in the self test, 8 us for a line of the divider chain, 5 ms for the
 rise of the peak detectors, where an oscillator without lock stops, and the frequencies at which the
-AF counter changes its clock. Left out are the audio filters, the lock times of the PLLs, the attack
-of the key latch and the time the EEPROM needs for a write.
+AF counter changes its clock. Left out are the audio filters, the lock times of the PLLs and the time
+the EEPROM needs for a write.
 
 ### Time
 

@@ -90,7 +90,8 @@ int8_t keys_digit(uint8_t code)
     return -1;
 }
 
-/* Clears the latch. A key that went down just before is not missed: scanning it sets the latch again. */
+/* Clears the latch. A key that is down does not always set it again: the scans are far too short for the RC in
+ * front of the latch (470 ohm, 4.7 uF), and so is a contact that opens for less than about 2 ms. */
 static void rearm_and_look(void)
 {
     keys_rearm();
@@ -98,10 +99,10 @@ static void rearm_and_look(void)
 }
 
 /* Between a key press and 30 ms after it was let go: the key that counted, and when a key was last
- * seen. */
+ * seen. The latch only wakes the scanning, which goes on until it has been quiet for as long. */
 static struct {
-    uint8_t held, candidate;
-    uint32_t candidate_since, last_seen, last_scan;
+    uint8_t held, candidate, awake;
+    uint32_t candidate_since, last_seen, last_scan, last_latched;
 } poll;
 
 /* What the scans of one press saw until a key counted, for the debug messages (DG1): scans that were clear,
@@ -155,8 +156,15 @@ uint8_t keys_poll(uint8_t latched)
 
     if (seen.active && !poll.held && (uint32_t)(now - poll.last_seen) >= KEYS_RELEASE_QUIET_US)
         report_press(0, now);
-    if (!latched && !poll.held)
-        return 0; /* nothing pressed since the latch was cleared: do not scan */
+    if (latched) {
+        poll.awake = 1;
+        poll.last_latched = now;
+    } else if ((uint32_t)(now - poll.last_latched) >= KEYS_RELEASE_QUIET_US
+               && (uint32_t)(now - poll.last_seen) >= KEYS_RELEASE_QUIET_US) {
+        poll.awake = 0;
+    }
+    if (!poll.awake && !poll.held)
+        return 0; /* no key for a while: do not scan */
     if (poll.last_scan && (uint32_t)(now - poll.last_scan) < KEYS_SCAN_INTERVAL_US)
         return 0;
     poll.last_scan = now ? now : 1u;
