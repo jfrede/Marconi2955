@@ -116,6 +116,7 @@
 #define RF_LEVEL_INC_MAX 1200
 #define VOLTS_AT_0DBM 0.2236068 /* potential difference at 0 dBm into 50 ohms */
 #define EMF_DB 6.0206           /* an EMF is twice the potential difference */
+#define EMF_LEVEL_SHIFT 200     /* 0.1 dB: for a voltage outside the range after a change between the two */
 #define VOLTS_MV_LIMIT 0.3 /* below this the reading is shown in mV */
 #define LEVEL_TYPE_COL 20
 #define DUPLEX_INPUT_TWO_PORT 1u
@@ -204,6 +205,7 @@ typedef struct {
     uint8_t level_unit;   /* LEVEL_UNIT_DBM, or the voltage unit it was entered in */
     double level_volts;   /* voltage as entered */
     int16_t level_offset; /* 0.1 dB, from the knob and the step keys, on top of level_volts */
+    uint8_t level_emf;    /* PD or EMF, as level_volts was last turned into rf_level */
     uint8_t s_units_shown; /* the level in S units below it, from an S step until a level is typed */
     uint8_t sideband;     /* SIDEBAND_*: AM at 0 % with the generator 1 kHz off rf_freq */
     int32_t mod_freq_inc; /* 0.1 Hz, 0 = not set */
@@ -231,6 +233,8 @@ typedef struct {
     uint8_t held;
     uint8_t audio;
     measure_mode mode_before_audio;
+    af_filter audio_filter;      /* of AUDIO TEST; while it runs, those of the receiver test */
+    uint8_t audio_ac_coupled;
     uint8_t transmit;
 
     uint8_t prompt;       /* 0 none, otherwise the key that asked for a slot number */
@@ -392,6 +396,7 @@ void app_init(void)
     app.level_unit = LEVEL_UNIT_DBM;
     app.level_volts = 0.0;
     app.level_offset = 0;
+    app.level_emf = hal_read(PARAM_LEVEL_EMF) != 0;
     app.s_units_shown = 0;
     app.sideband = SIDEBAND_NONE;
     app.mod_freq_inc = 0;
@@ -419,8 +424,8 @@ void app_init(void)
     app.group = GROUP_NONE;
     app.field = FIELD_NONE;
     app.entering_inc = 0;
-    app.filter = AF_FILTER_BAND_PASS;
-    app.ac_coupled = 1;
+    app.filter = app.audio_filter = AF_FILTER_BAND_PASS;
+    app.ac_coupled = app.audio_ac_coupled = 1;
     app.scope_shown = 0;
     app.held = 0;
     app.transmit = 0;
@@ -456,11 +461,14 @@ static void draw_readings(void);
 static void poll_sensitivity(void);
 static void end_sensitivity(void);
 
-/* Switches the modulation for the S/N measurement without changing the user's setting. */
+/* Switches the modulation for the S/N measurement without changing the user's setting. Calling tones that
+ * repeat keep the oscillator to themselves. */
 static void gate_modulation(uint8_t enable)
 {
     modulation_state state = app.mod;
 
+    if (tones_continuous())
+        return;
     state.off = (uint8_t)(app.mod.off || !enable);
     modulation_apply(&state);
 }
@@ -767,6 +775,12 @@ static void format_volts(char *out, double volts)
         put_text(put_fixed(out, round_scaled(volts, 10.0), 1), "V");
 }
 
+/* While calling tones repeat, there is no noise alone to measure for S/N. */
+static uint8_t second_reading_valid(void)
+{
+    return meter_second_valid() && !(meter_mode() == MEASURE_SN && tones_continuous());
+}
+
 static void draw_readings(void)
 {
     char text[20];
@@ -776,7 +790,7 @@ static void draw_readings(void)
     readings_set(READING_AF_LEVEL, text);
     if (!app.scope_shown)
         bargraph_update(&volts_bar, meter_volts(), volts_in_millivolts(meter_volts()) ? "mV " : "V  ");
-    if (meter_second_valid()) {
+    if (second_reading_valid()) {
         double value = meter_second_value();
         measure_mode mode = meter_mode();
         char *end = text;
@@ -921,6 +935,23 @@ static void select_measure(measure_mode mode)
         select_filter(AF_FILTER_BAND_PASS);
     if (!app.scope_shown)
         draw_second_bar();
+}
+
+/*
+ * Each test has a filter, a coupling and a modulation switch of its own, which the meter takes over when
+ * the test starts. SINAD and DIST'N start with the band pass and AC then, as in the original.
+ */
+static void start_measuring(void)
+{
+    measure_mode mode = meter_mode();
+
+    if (mode != MEASURE_DBV)
+        app.ac_coupled = 1;
+    if (mode == MEASURE_SINAD || mode == MEASURE_DISTORTION)
+        app.filter = AF_FILTER_BAND_PASS;
+    meter_set_filter(app.filter);
+    meter_set_ac_coupled(app.ac_coupled);
+    meter_set_mod_off(app.mod.off && !app.audio); /* AUDIO TEST measures its own tone */
 }
 
 static void show_scope(void)
@@ -1251,12 +1282,41 @@ static void step_rf_level(int16_t delta)
         output_rf_level();
 }
 
+/* Moves a level outside its range by a fixed step, a voltage with its offset, and to the end of the range if
+ * that is not enough. */
+static void shift_rf_level(int16_t step)
+{
+    int16_t shift = app.rf_level < level_min() ? step : (app.rf_level > level_max() ? (int16_t)-step : 0);
+
+    if (level_is_voltage())
+        app.level_offset = (int16_t)(app.level_offset + shift);
+    app.rf_level = (int16_t)(app.rf_level + shift);
+    limit_rf_level();
+}
+
+/* A voltage is another level as EMF than as PD. The test that waits, and one with the generator parked, has
+ * its level converted when it comes back. One outside the range moves by 20 dB, as in the original. */
+static void convert_level(void)
+{
+    uint8_t emf = hal_read(PARAM_LEVEL_EMF) != 0;
+
+    if (app.level_emf == emf)
+        return;
+    app.level_emf = emf;
+    if (level_is_voltage()) {
+        app.rf_level = (int16_t)tenths_from_volts(app.level_volts, app.level_offset);
+        shift_rf_level(EMF_LEVEL_SHIFT);
+    }
+}
+
 void app_level_type_changed(void)
 {
-    if (!app.transmit && level_is_voltage())
-        apply_level(tenths_from_volts(app.level_volts, app.level_offset));
-    if (!app.transmit)
-        app_redraw();
+    if (app.transmit || app.audio || app_menu_open())
+        return;
+    convert_level();
+    if (level_is_voltage())
+        output_rf_level();
+    app_redraw();
 }
 
 /* A stepping increment belongs to one target: setting a new one replaces the old. */
@@ -1444,13 +1504,8 @@ static void select_socket(uint8_t bnc)
         return;
     app.bnc_selected = bnc;
     int16_t loss_difference = (int16_t)(level_socket_loss(0) - level_socket_loss(1));
-    int16_t magnitude = loss_difference < 0 ? (int16_t)-loss_difference : loss_difference;
-    int16_t shift = app.rf_level < level_min() ? magnitude : (app.rf_level > level_max() ? (int16_t)-magnitude : 0);
 
-    if (level_is_voltage())
-        app.level_offset = (int16_t)(app.level_offset + shift);
-    app.rf_level = (int16_t)(app.rf_level + shift);
-    limit_rf_level();
+    shift_rf_level(loss_difference < 0 ? (int16_t)-loss_difference : loss_difference);
 }
 
 static void toggle_socket(void)
@@ -1585,6 +1640,8 @@ static void capture_settings(instrument_settings *s)
             s->input_select = !app.bnc_selected;
             s->mod_kind = 0; /* this mode has no modulation */
             s->sideband = SIDEBAND_NONE;
+            s->filter = app.filter;
+            s->distortion = app_distortion_on();
         }
     } else {
         s->rf_hz = (uint32_t)app.rf_freq * 10u;
@@ -1616,6 +1673,17 @@ static void show_audio_screen(void)
     tx_publish_settings();
 }
 
+static void swap_audio_input(void)
+{
+    af_filter filter = app.filter;
+    uint8_t ac_coupled = app.ac_coupled;
+
+    app.filter = app.audio_filter;
+    app.ac_coupled = app.audio_ac_coupled;
+    app.audio_filter = filter;
+    app.audio_ac_coupled = ac_coupled;
+}
+
 static void enter_audio(uint8_t distortion)
 {
     entry_clear();
@@ -1627,6 +1695,8 @@ static void enter_audio(uint8_t distortion)
     layout = &audio_layout;
     app.mode_before_audio = meter_mode();
     meter_set_mode(distortion ? MEASURE_DISTORTION : MEASURE_DBV);
+    swap_audio_input();
+    start_measuring();
     meter_clear_scope_limits();
     tx_audio_begin();
     show_audio_screen();
@@ -1639,6 +1709,7 @@ static void leave_audio_if_active(void)
     app.audio = 0;
     layout = &receiver_layout;
     meter_set_mode(app.mode_before_audio);
+    swap_audio_input();
     tx_audio_end();
 }
 
@@ -1646,6 +1717,7 @@ static void show_receiver_screen(void)
 {
     clear_screen();
     readings_clear();
+    convert_level();
     output_rf_level();
     output_rf_freq();
     apply_modulation();
@@ -1654,6 +1726,13 @@ static void show_receiver_screen(void)
     app_redraw();
     draw_af_frequency();
     tx_publish_settings();
+}
+
+/* From another test. */
+static void enter_receiver(void)
+{
+    start_measuring();
+    show_receiver_screen();
 }
 
 /* A level can fall outside the range when the external attenuator changes. */
@@ -1685,6 +1764,7 @@ static void show_duplex_screen(void)
 {
     clear_screen();
     readings_clear();
+    convert_level();
     output_rf_level();
     output_rf_freq();
     apply_modulation();
@@ -1734,7 +1814,7 @@ static void enter_duplex(void)
     app.mod.freq = DUPLEX_FIXED_MOD_FREQ;
     entry_clear();
     layout = &duplex_layout;
-    meter_set_filter(app.filter);
+    start_measuring();
     meter_clear_scope_limits();
 }
 
@@ -1797,6 +1877,8 @@ static void apply_settings(const instrument_settings *s)
     leave_transmit_if_active();
     if (s->audio) {
         tx_set_settings(s);
+        app.audio_filter = s->filter <= AF_FILTER_LOW_PASS_300 ? (af_filter)s->filter : AF_FILTER_BAND_PASS;
+        app.audio_ac_coupled = s->ac_coupled;
         enter_audio(s->distortion);
         return;
     }
@@ -2469,6 +2551,8 @@ void app_selftest_end(void)
     tx_selftest_end();
     meter_prepare_transmit(0);
     meter_set_filter(app.filter);
+    if (!app.transmit)
+        meter_set_ac_coupled(app.ac_coupled);
     meter_set_filter_extra(0xC3u, 0u); /* the power range and demodulator switches of the loop */
     if (app.audio)
         tx_audio_begin();
@@ -2577,7 +2661,7 @@ static uint8_t duplex_key(uint8_t code)
     switch (code) {
     case KEY_RX:
         leave_duplex();
-        show_receiver_screen();
+        enter_receiver();
         return 1;
     case KEY_TX:
         leave_duplex();
@@ -2696,7 +2780,7 @@ static void key_action(uint8_t code)
     if (app.transmit) {
         if (code == KEY_RX) {
             leave_transmit_if_active();
-            show_receiver_screen();
+            enter_receiver();
         } else if (code == KEY_AM_PERCENT && front_panel_key) {
             tx_am_key_again();
         } else if (code == KEY_RX_EQUALS_TX) {
@@ -2718,7 +2802,7 @@ static void key_action(uint8_t code)
     if (app.audio) {
         if (code == KEY_RX) {
             leave_audio_if_active();
-            show_receiver_screen();
+            enter_receiver();
             return;
         }
         if (code == KEY_TX) {

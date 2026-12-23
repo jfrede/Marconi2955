@@ -60,6 +60,11 @@ dBm = 20 * log10(V / 0.2236)         0.2236 V is 0 dBm into 50 ohms
 If the level is shown as EMF rather than PD, subtract 6.02 dB. The EMF is twice the voltage
 across a matched load.
 
+A change between PD and EMF keeps the number of a level in volts, so the level itself moves by
+6 dB. It goes out when HELP closes, or at once with the GPIB commands `PD` and `EM`. Where the
+generator is parked (transmitter and audio test) it waits for the receiver test, and the level of
+DUPLEX waits for DUPLEX. A level that is then outside its range moves by 20 dB, as in the original.
+
 The knob and the step keys add to an offset in dB. A value entered in volts stays in volts.
 
 ### Switching the attenuator
@@ -213,6 +218,10 @@ Three filters are available: 0.3-3.4 kHz band pass, wide low pass and 300 Hz low
 The low pass key switches between the last two. The wide low pass is shown as 50 kHz in RX
 and as 15 kHz in TX and DUPLEX.
 
+Each test has a filter of its own. The receiver test, DUPLEX and the audio test also have an AC/DC
+coupling and, except the audio test, a modulation switch of their own. They are switched over when
+the test starts. SINAD and DIST'N start with the band pass, and only dBV can be measured with DC.
+
 ## Bar charts
 
 A bar chart is a column of special characters. Each character has 8 pixels of height, so 13 rows
@@ -330,6 +339,13 @@ two transmitter cycles -> switch -> two receiver cycles -> switch -> ...
 
 Only one modulation reading comes out of each turn, so it is shown without smoothing.
 
+The audio counter has the demodulated signal during the transmitter's turn and AF INPUT during the
+receiver's. `FREQ` is the transmitter's: counting starts when the circuits have settled after the
+switch to the transmitter (`EE00` bit 2), and the periods up to the end of its turn make one reading.
+
+DUPLEX starts with the measuring receiver on the frequency of the transmitter test, also on one
+that came by `RECALL`, and follows the transmitter from there.
+
 DUPLEX has its own settings, separate from RX and TX. Its generator step sizes come from RX.
 Modulation and AF generator frequency are fixed at 1 kHz.
 
@@ -398,8 +414,9 @@ register the firmware loads the generator's frequency again.
 Pressing `AF GEN` in the receiver test turns the instrument into an audio test set. The AF generator
 and the AF voltmeter run together, so a filter or amplifier can be measured between `AF GEN OUTPUT`
 and `AF INPUT`. The voltmeter, filters, distortion and dB readings work as in the receiver test. SINAD
-and S/N are not available. The second reading starts as dBV. The RF generator is parked at 100 dB of
-attenuation.
+and S/N are not available. The second reading starts as dBV. DIST'N measures the audio test's own
+tone, so it does not matter whether the modulation of the receiver test is on. The RF generator is
+parked at 100 dB of attenuation.
 
 A second tone of 1 kHz can be added with `TONES`.
 
@@ -423,8 +440,8 @@ the same level. `2T` appears beside the AF generator.
 **Sending calling tones (RX, DUPLEX).** The list holds up to 11 tone numbers from a standard. The
 variable oscillator modulates the generator and its frequency is changed tone by tone. A pause
 sets the level to zero. Burst sends the list once. Continuous repeats it with a pause of two tone
-lengths, and shows `TS` on the main screen. The fifth tone from the end can be extended, and all
-tones can be shifted by up to 9 %.
+lengths, and shows `TS` on the main screen; S/N has no reading meanwhile. The fifth tone from the end
+can be extended, and all tones can be shifted by up to 9 %.
 
 **Receiving calling tones (TX).** The firmware takes every new reading of the audio counter. Above
 about 900 Hz the counter measures ten periods (measured; the manual says 1.2 kHz), so

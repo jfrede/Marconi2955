@@ -1,0 +1,64 @@
+# DUPLEX with different tones on both sides: MOD FREQ is the transmitter's, and AF VOLTS follows steps of the
+# receiver's level with dBV as the second reading too. Then the modulation switch, of which each test has its own.
+# With the modulation off, the original's AF VOLTS stands still, so the steps come before.
+realtime 1
+ideal
+adc 3 128
+run 10000000
+afin 0.5 1000 20
+rfin 145500000 20 0 3 400
+# DUPLEX
+key 7 0
+run 15000000
+expect 7 FREQ: 400.0Hz +-0.4
+expect 11 AUDIO: 0.500V +-0.005
+expect 13 SINAD: 20.0dB +-0.6
+# DIST'N, then dBV
+key 5 1
+run 1500000
+key 5 1
+run 2500000
+afin 3 1000 20
+run 10000000
+expect 11 AUDIO: 3.000V +-0.03
+run 250000
+expect 11 AUDIO: 3.000V +-0.03
+run 300000
+expect 11 AUDIO: 3.000V +-0.03
+run 350000
+expect 11 AUDIO: 3.000V +-0.03
+expect 7 FREQ: 400.0Hz +-0.4
+afin 0.5 1000 20
+run 10000000
+expect 11 AUDIO: 0.500V +-0.005
+run 250000
+expect 11 AUDIO: 0.500V +-0.005
+run 300000
+expect 11 AUDIO: 0.500V +-0.005
+# a transmitter without modulation
+rfin 145500000 20 0 0 1000
+run 10000000
+expect 7 FREQ: 0.0Hz
+run 250000
+expect 7 FREQ: 0.0Hz
+run 300000
+expect 7 FREQ: 0.0Hz
+# modulation off, then the receiver test, where it is on
+key 1 1
+run 1500000
+key 4 1
+run 2500000
+key 6 0
+run 1500000
+remote 1
+gpib SN1
+run 15000000
+expect 13 SINAD: 20.0dB +-0.6
+# DIST'N of the audio test does not ask for it
+gpib MD0
+run 1500000
+gpib AG
+run 1500000
+gpib SN3
+run 7500000
+expect 13 DISTN: 10.0% +-0.3

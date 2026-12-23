@@ -1172,8 +1172,10 @@ void tx_set_settings(const instrument_settings *s)
     tx.mod = s->mod_kind >= MOD_AM && s->mod_kind <= MOD_PM ? (mod_kind)s->mod_kind : MOD_FM;
     tx.sideband = tx.mod == MOD_AM && s->sideband <= SIDEBAND_LSB ? s->sideband : SIDEBAND_NONE;
     tx.sel = s->input_select & 1u;
-    tx.filter = s->filter <= AF_FILTER_LOW_PASS_300 ? s->filter : AF_FILTER_BAND_PASS;
-    tx.dist_on = s->distortion;
+    if (!s->audio) { /* otherwise they are those of AUDIO TEST */
+        tx.filter = s->filter <= AF_FILTER_LOW_PASS_300 ? s->filter : AF_FILTER_BAND_PASS;
+        tx.dist_on = s->distortion;
+    }
     tx.recall_scope = s->scope_shown;
     tx.af_freq_inc = s->af_freq_inc >= 0 && s->af_freq_inc <= AF_FREQ_MAX ? s->af_freq_inc : 0;
     tx.af_level_inc = s->af_level_inc >= 0 && s->af_level_inc <= AF_LEVEL_MAX_MV * 10L ? s->af_level_inc : 0;
@@ -2080,7 +2082,7 @@ void tx_audio_draw(void)
 #define DUPLEX_SEPARATOR_COL 19u
 #define DUPLEX_LAST_FRAME_ROW 13u
 
-static uint8_t duplex_on_transmitter, duplex_passes;
+static uint8_t duplex_on_transmitter, duplex_passes, duplex_counting;
 
 /* What the transmitter test finds again after DUPLEX or a self test. */
 static uint8_t duplex_running, saved_manual;
@@ -2174,7 +2176,7 @@ static void duplex_go_transmitter(void)
 
 static void duplex_go_receiver(void)
 {
-    duplex_on_transmitter = 0;
+    duplex_on_transmitter = duplex_counting = 0;
     duplex_passes = 0;
     meter_duplex_measure_receiver();
 }
@@ -2191,6 +2193,8 @@ void tx_duplex_begin(uint8_t mod_kind_value)
         saved_dist_on = tx.dist_on;
         memcpy(saved_manual_text, tx.manual_text, sizeof saved_manual_text);
         tx.manual = 0;
+        if (tx.manual_recalled && !tx.selftest)
+            tune_receiver(tx.tuned_hz); /* RECALL only notes it, and follow_transmitter takes it for tuned */
     }
     tx.mod = duplex_kind(mod_kind_value);
     tx.sideband = SIDEBAND_NONE;
@@ -2314,8 +2318,16 @@ uint8_t tx_duplex_poll(uint8_t update_display)
     uint8_t receiver_results = 0;
     double hz;
 
-    if (afcounter_poll() && update_display)
-        duplex_draw_counter();
+    /* MOD FREQ is the transmitter's: in the receiver half the counter has AF INPUT. Counting starts when the
+     * analog circuits have settled (EE00 bit 2), which STEP_AUX waits for, as in the original. The self test
+     * stays with the transmitter and counts all the time. */
+    if (tx.selftest || duplex_counting) {
+        if (afcounter_poll() && update_display)
+            duplex_draw_counter();
+    } else if (duplex_on_transmitter && tx.step != STEP_AUX) {
+        afcounter_restart();
+        duplex_counting = 1;
+    }
     if (rfcounter_poll(&hz)) {
         tx.measured_hz = hz;
         tx.have_measurement = 1;
@@ -2342,8 +2354,11 @@ uint8_t tx_duplex_poll(uint8_t update_display)
         tx.new_readings = 0;
         /* The self test has no receiver to measure, and its readings need the time to settle. */
         if (before != STEP_PEAK_POS && tx.step == STEP_PEAK_POS && ++duplex_passes == DUPLEX_CYCLES_PER_SIDE
-            && !tx.selftest)
+            && !tx.selftest) {
+            if (duplex_counting && afcounter_finish() && update_display)
+                duplex_draw_counter();
             duplex_go_receiver();
+        }
     } else {
         receiver_results = meter_poll();
         if (receiver_results && ++duplex_passes == DUPLEX_CYCLES_PER_SIDE)

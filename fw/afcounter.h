@@ -9,6 +9,11 @@ void afcounter_init(void);
 /* Call it regularly from the main loop. Returns 1 when a new reading is available. */
 uint8_t afcounter_poll(void);
 
+/* For a signal that has the counter for a part of the time only: drops what the counter has seen of
+ * another one, and ends the reading before its time. The latter returns 1 when a new reading is available. */
+void afcounter_restart(void);
+uint8_t afcounter_finish(void);
+
 /* Last reading in Hz; 0 when no signal is present. */
 double afcounter_hz(void);
 

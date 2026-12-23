@@ -5938,6 +5938,375 @@ static void test_response_table(void)
     poll_all();
 }
 
+/* A line typed at the controller, and the time the instrument takes for it. */
+static void rt_gpib(const char *text)
+{
+    gpib_send_line(text);
+    run_us(300000);
+}
+
+/* At the front panel, as HELP in remote only returns to local. */
+static void toggle_pd_emf(void)
+{
+    machine_gpib_set_remote(&m, false);
+    run_us(10000);
+    rt_key(KEY_HELP);
+    rt_key(KEY_BAR_CHART);
+    rt_key(KEY_RX);
+}
+
+static void close_parameters(void)
+{
+    rt_key(KEY_HOLD_DISPLAY);
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(300000);
+    machine_gpib_set_remote(&m, true);
+}
+
+/* The level at the BNC socket, 20 dB less at the N socket, and the voltage on the screen. */
+static void check_level(double dbm, const char *shown, const char *what)
+{
+    check_near(rt_state().generator_dbm, dbm, 0.6, what);
+    if (shown)
+        check_value(screen_has(shown), 1, what);
+}
+
+/* 10 mV are 6 dB less as EMF than as PD. The front panel's key changed the text only, and a test that waited, or
+ * had the generator parked, kept its level. The levels are those of the original. */
+static void test_level_after_pd_emf(void)
+{
+    static const char *const parked[] = {"TX", "AG"};
+
+    power_on_realtime(1);
+    machine_gpib_set_remote(&m, true);
+    rt_gpib("DX");
+    rt_gpib("RGLV1MV");
+    check_level(-47.0, "1.000mV", "1 mV PD, DUPLEX");
+    rt_gpib("RX");
+    rt_gpib("RGLV10MV");
+    check_level(-7.0, "10.00mV  PD", "10 mV PD");
+    toggle_pd_emf();
+    check_level(-7.0, NULL, "PD/EMF in the menu: the level waits until it closes");
+    close_parameters();
+    check_level(-13.0, "10.00mV  EMF", "10 mV EMF, by key");
+    rt_gpib("DX");
+    check_level(-53.0, "1.000mV", "PD/EMF by key, the level of DUPLEX that waited");
+    rt_gpib("PD");
+    check_level(-47.0, "1.000mV", "PD over GPIB in DUPLEX");
+    rt_gpib("RX");
+    check_level(-7.0, "10.00mV  PD", "PD in DUPLEX, the level of RX that waited");
+
+    /* The generator stays parked. In AUDIO TEST it came on. */
+    for (size_t i = 0; i < sizeof parked / sizeof parked[0]; i++) {
+        rt_gpib(parked[i]);
+        check_value(rt_state().generator_dbm < -95.0, 1, "generator parked");
+        rt_gpib(i ? "PD" : "EM");
+        check_value(rt_state().generator_dbm < -95.0, 1, "generator parked after PD or EM");
+        rt_gpib("RX");
+        check_level(i ? -7.0 : -13.0, i ? "10.00mV  PD" : "10.00mV  EMF", "PD or EM with the generator parked, then RX");
+    }
+
+    /* An open menu keeps the screen, and the level waits as with the key. */
+    rt_gpib("HP");
+    rt_gpib("EM");
+    check_row(0, "HELP", "EM while HELP is open: the menu stays");
+    check_level(-7.0, NULL, "EM while HELP is open");
+    rt_gpib("XG"); /* return */
+    check_level(-13.0, "10.00mV  EMF", "EM while HELP was open, after it");
+
+    /* -21 dBm as EMF are 6 dB more as PD: above the range, so 20 dB less. */
+    rt_gpib("RGLV40MV");
+    check_level(-1.0, "40.00mV  EMF", "40 mV EMF");
+    toggle_pd_emf();
+    rt_key(KEY_RX);
+    close_parameters();
+    check_level(-1.0, "40.00mV  EMF", "PD/EMF twice in the menu changes nothing");
+    rt_gpib("PD");
+    check_level(-15.0, "4.000mV  PD", "a level above the range as PD moves by 20 dB");
+    rt_gpib("RGLV.025UV");
+    check_level(-119.0, "0.025uV  PD", "25 nV PD");
+    toggle_pd_emf();
+    close_parameters();
+    check_level(-105.0, "0.250uV  EMF", "a level below the range as EMF moves by 20 dB");
+    rt_gpib("RGLV-30DM");
+    rt_gpib("PD");
+    check_level(-10.0, "-30.0dBm", "a level in dBm stays");
+    end_realtime();
+}
+
+/* AF VOLTS in DUPLEX without a second measurement: after a step of the level a part of the readings, or all, had the
+ * range of another conversion, so that 3 V came as 0.6, 1.2 or 2.55 V for good. */
+static void test_duplex_volts_after_steps(void)
+{
+    static const double steps[][2] = {{0.5, 3.0}, {8.0, 0.5}, {1.0, 15.0}, {0.02, 8.0}};
+
+    for (int off = 0; off < 2; off++)
+        for (size_t i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+            char what[100];
+            int wrong = 0;
+
+            power_on_realtime((uint32_t)i + 1u);
+            machine_set_rf_input(&m, 145500000u, 20.0, false);
+            machine_set_af_input(&m, steps[i][0], 1000.0, 30.0);
+            rt_key(KEY_DUPLEX);
+            if (off) {
+                rt_key(KEY_MOD_ON_OFF);
+            } else {
+                rt_key(KEY_DISTORTION);
+                rt_key(KEY_DISTORTION); /* dBV */
+            }
+            run_us(3000000 + 57000u * i);
+            machine_set_af_input(&m, steps[i][1], 1000.0, 30.0);
+            run_us(3000000); /* one range in each turn, up to six of them */
+            for (int k = 0; k < 60; k++) {
+                run_us(50000);
+                double volts = reading_value(READING_AF_LEVEL);
+                wrong += volts < steps[i][1] * 0.97 || volts > steps[i][1] * 1.03;
+            }
+            snprintf(what, sizeof what, "DUPLEX, %s: wrong readings of 60 after %g V to %g V",
+                     off ? "modulation off" : "dBV", steps[i][0], steps[i][1]);
+            check_value(wrong, 0, what);
+        }
+    end_realtime();
+}
+
+/* Filter and coupling on the screen and as switched: E03B bits 3-2, E03E bit 2. */
+static void check_af_input(const char *filter, uint8_t switched, const char *coupling, const char *what)
+{
+    check_text(readings_get(READING_FILTER), filter, what);
+    check_value(LAST_REG(REG_AF_FILTER) & 0x0Cu, switched, what);
+    check_value(LAST_REG(REG_RANGE_E3E) & 0x04u, strcmp(coupling, "AC") ? 0x00 : 0x04, what);
+    check_value(screen_has(coupling), 1, what);
+}
+
+/* STORE or RECALL of slot 0n. */
+static void rt_slot(uint8_t key, uint8_t digit)
+{
+    rt_key(key);
+    rt_key(KEY_0);
+    rt_key(digit);
+    run_us(500000);
+}
+
+/* After another test the screen showed the filter and the coupling chosen before, while the band pass and AC were
+ * switched on. Each test has its own, as in the original, where SINAD and DIST'N start with those two. */
+static void test_af_input_of_each_test(void)
+{
+    power_on_realtime(1);
+    rt_key(KEY_AF_LOW_PASS);
+    check_af_input("50kHz LP", 0x00, "AC", "RX, SINAD with the wide filter");
+    rt_key(KEY_HELP);
+    rt_key(KEY_HOLD_DISPLAY);
+    check_af_input("50kHz LP", 0x00, "AC", "RX, SINAD with the wide filter after HELP");
+    rt_key(KEY_TX);
+    rt_key(KEY_RX);
+    check_af_input("0.3-3.4kHz", 0x04, "AC", "RX after TX, SINAD");
+
+    rt_key(KEY_DISTORTION);
+    rt_key(KEY_DISTORTION); /* dBV */
+    rt_key(KEY_AC_DC);
+    check_af_input("50kHz LP", 0x00, "DC", "RX, dBV with DC");
+    rt_key(KEY_TX);
+    rt_key(KEY_RX);
+    check_af_input("50kHz LP", 0x00, "DC", "RX after TX, dBV with DC");
+    rt_key(KEY_DUPLEX);
+    check_af_input("0.3-3.4kHz", 0x04, "AC", "DUPLEX has its own");
+    rt_key(KEY_AC_DC);
+    rt_key(KEY_AF_LOW_PASS_300);
+    check_af_input("300Hz LP", 0x08, "DC", "DUPLEX, dBV with DC");
+    rt_key(KEY_RX);
+    check_af_input("50kHz LP", 0x00, "DC", "RX after DUPLEX");
+    rt_key(KEY_AF_GEN);
+    check_af_input("0.3-3.4kHz", 0x04, "AC", "AUDIO TEST has its own");
+    rt_key(KEY_AC_DC);
+    rt_key(KEY_AF_LOW_PASS_300);
+    rt_key(KEY_RX);
+    check_af_input("50kHz LP", 0x00, "DC", "RX after AUDIO TEST");
+    rt_key(KEY_AF_GEN);
+    check_af_input("300Hz LP", 0x08, "DC", "AUDIO TEST again");
+    rt_key(KEY_DUPLEX);
+    check_af_input("300Hz LP", 0x08, "DC", "DUPLEX again, from AUDIO TEST");
+
+    /* The second reading is common to RX and DUPLEX: SINAD needs AC there too. */
+    rt_key(KEY_SINAD_SN);
+    check_af_input("0.3-3.4kHz", 0x04, "AC", "DUPLEX, SINAD");
+    rt_key(KEY_RX);
+    check_af_input("0.3-3.4kHz", 0x04, "AC", "RX after SINAD in DUPLEX");
+
+    rt_key(KEY_DISTORTION);
+    rt_key(KEY_DISTORTION);
+    rt_key(KEY_AC_DC);
+    start_selftest();
+    run_us(3000000);
+    for (int i = 0; i < 4 && (selftest_active() || help_active()); i++)
+        rt_key(KEY_HOLD_DISPLAY);
+    check_af_input("50kHz LP", 0x00, "DC", "RX after a self test");
+
+    /* A slot of AUDIO TEST holds its filter, coupling and DIST'N, and not those of the transmitter test. */
+    rt_key(KEY_TX);
+    rt_key(KEY_DISTORTION);
+    rt_key(KEY_AF_LOW_PASS);
+    rt_key(KEY_RX);
+    rt_key(KEY_AF_GEN);
+    rt_slot(KEY_STORE, KEY_5);
+    rt_key(KEY_DISTORTION);
+    rt_slot(KEY_STORE, KEY_6);
+    rt_key(KEY_TX);
+    rt_key(KEY_DISTORTION); /* off */
+    rt_key(KEY_RX);
+    rt_slot(KEY_RECALL, KEY_5);
+    check_af_input("300Hz LP", 0x08, "DC", "RECALL of AUDIO TEST with dBV");
+    check_value(app_distortion_on(), 0, "RECALL of AUDIO TEST with dBV: DIST'N");
+    rt_slot(KEY_RECALL, KEY_6);
+    check_af_input("0.3-3.4kHz", 0x04, "AC", "RECALL of AUDIO TEST with DIST'N");
+    check_value(app_distortion_on(), 1, "RECALL of AUDIO TEST with DIST'N: DIST'N");
+    rt_key(KEY_TX);
+    check_text(readings_get(READING_FILTER), "15kHz LP", "TX after RECALL of AUDIO TEST: filter");
+    check_value(app_distortion_on(), 0, "TX after RECALL of AUDIO TEST: DIST'N");
+    end_realtime();
+}
+
+/* MOD FREQ in DUPLEX is the transmitter's. The counter has the receiver's tone for half of the time, and showed that
+ * one: 1 kHz for a transmitter with 400 Hz or without modulation. */
+static void test_duplex_mod_freq(void)
+{
+    /* At some levels the trigger gain stays at the switch: the last period of the receiver's tone looks good then. */
+    static const struct {
+        double hz, volts;
+    } cases[] = {{100.0, 0.5}, {400.0, 8.0}, {1000.0, 0.5}, {3000.0, 8.0}, {0.0, 8.0}, {0.0, 2.0}, {0.0, 0.5}};
+    char held[20];
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        double tone = cases[i].hz;
+        char what[80];
+        int wrong = 0;
+
+        power_on_realtime((uint32_t)i + 1u);
+        machine_set_rf_input(&m, 145500000u, 20.0, false);
+        machine_set_af_input(&m, cases[i].volts, 1000.0, 30.0);
+        machine_set_rf_modulation(&m, tone > 0.0 ? 3.0 : 0.0, tone > 0.0 ? tone : 1000.0);
+        rt_key(KEY_DUPLEX);
+        run_us(4000000);
+        for (int k = 0; k < 100; k++) {
+            run_us(50000);
+            double hz = reading_value(READING_MOD_FREQ);
+            wrong += hz < tone * 0.995 || hz > tone * 1.005;
+        }
+        snprintf(what, sizeof what, "DUPLEX: wrong MOD FREQ of 100, %g Hz beside %g V", tone, cases[i].volts);
+        check_value(wrong, 0, what);
+    }
+
+    machine_set_rf_modulation(&m, 3.0, 400.0);
+    run_us(2000000);
+    check_near(reading_value(READING_MOD_FREQ), 400.0, 1.0, "DUPLEX: MOD FREQ before HOLD");
+    rt_key(KEY_HOLD_DISPLAY);
+    snprintf(held, sizeof held, "%s", readings_get(READING_MOD_FREQ));
+    machine_set_rf_modulation(&m, 3.0, 700.0);
+    run_us(2000000);
+    check_text(readings_get(READING_MOD_FREQ), held, "DUPLEX: MOD FREQ during HOLD");
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(2000000);
+    check_near(reading_value(READING_MOD_FREQ), 700.0, 1.0, "DUPLEX: MOD FREQ after HOLD");
+    end_realtime();
+}
+
+/* The modulation switch of DUPLEX stopped SINAD in RX, and the other way round, and that of either stopped DIST'N in
+ * AUDIO TEST. */
+static void test_modulation_switch_of_each_test(void)
+{
+    power_on_realtime(1);
+    machine_set_rf_input(&m, 145500000u, 20.0, false);
+    machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+    run_us(3000000);
+    rt_key(KEY_DUPLEX);
+    rt_key(KEY_MOD_ON_OFF);
+    run_us(3000000);
+    check_text(readings_get(READING_RX_SECOND), "", "DUPLEX, modulation off: no SINAD");
+    rt_key(KEY_RX);
+    run_us(3000000);
+    check_near(reading_value(READING_RX_SECOND), 20.0, 0.3, "RX after DUPLEX with the modulation off: SINAD");
+    rt_key(KEY_MOD_ON_OFF);
+    rt_key(KEY_DUPLEX);
+    rt_key(KEY_MOD_ON_OFF);
+    run_us(5000000);
+    check_near(reading_value(READING_RX_SECOND), 20.0, 0.3, "DUPLEX after RX with the modulation off: SINAD");
+    rt_key(KEY_RX);
+    run_us(3000000);
+    check_text(readings_get(READING_RX_SECOND), "", "RX, modulation still off: no SINAD");
+    rt_key(KEY_AF_GEN);
+    rt_key(KEY_DISTORTION);
+    run_us(3000000);
+    check_near(reading_value(READING_RX_SECOND), 10.0, 0.3, "AUDIO TEST after RX with the modulation off: DIST'N");
+    end_realtime();
+}
+
+/* RECALL of an AUDIO TEST with a typed transmitter frequency notes that frequency only. DUPLEX took the measuring
+ * receiver for tuned to it, and measured nothing of a transmitter there. */
+static void test_duplex_after_recall(void)
+{
+    power_on_realtime(1);
+    machine_set_rf_input(&m, 145500000u, 20.0, false);
+    machine_set_rf_modulation(&m, 3.0, 1000.0);
+    rt_key(KEY_TX);
+    const uint8_t keys[] = {KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_MHZ, KEY_RX, KEY_AF_GEN,
+                            KEY_STORE, KEY_0, KEY_5, KEY_RX, KEY_TX, KEY_FREQ, KEY_4, KEY_3, KEY_3, KEY_MHZ,
+                            KEY_RX, KEY_RECALL, KEY_0, KEY_5};
+    for (size_t i = 0; i < sizeof keys; i++)
+        rt_key(keys[i]);
+    run_us(500000);
+    check_row(0, "AUDIO TEST", "RECALL of an audio test");
+    rt_key(KEY_DUPLEX);
+    run_us(5000000);
+    check_value(rt_state().receiver_tuned, 1, "DUPLEX after RECALL: receiver tuned");
+    check_near(reading_value(READING_POWER), 0.02, 0.0005, "DUPLEX after RECALL: power");
+    check_near(reading_value(READING_MOD_LEVEL), 3000.0, 60.0, "DUPLEX after RECALL: deviation");
+    end_realtime();
+}
+
+/* S/N switches the modulation off and on again. While calling tones repeat, that put 1 kHz in the place of tones. */
+static void test_sn_beside_calling_tones(void)
+{
+    static const double ccir[] = {1124.0, 1197.0, 1275.0, 1358.0, 1446.0};
+    static const uint8_t numbers[] = {KEY_1, KEY_2, KEY_3, KEY_4, KEY_5};
+    int wrong = 0;
+
+    power_on_realtime(1);
+    machine_set_af_receiver(&m, 0.5, 20.0);
+    rt_key(KEY_SINAD_SN);
+    rt_key(KEY_SINAD_SN); /* S/N */
+    run_us(10000000);
+    check_near(reading_value(READING_RX_SECOND), 20.0, 0.5, "S/N before calling tones");
+    rt_key(KEY_TONES);
+    rt_key(KEY_RX); /* CCIR */
+    for (size_t i = 0; i < sizeof numbers; i++) {
+        rt_key(numbers[i]);
+        rt_key(KEY_RX); /* next tone */
+    }
+    rt_key(KEY_TONES); /* continuous */
+    rt_key(KEY_HOLD_DISPLAY); /* return */
+    run_us(1000000);
+    check_value(screen_has("TS"), 1, "calling tones repeat in the receiver test");
+    for (int k = 0; k < 200; k++) {
+        machine_state state;
+        int known = 0;
+
+        run_us(17000);
+        state = rt_state();
+        for (size_t i = 0; i < sizeof ccir / sizeof ccir[0]; i++)
+            known |= state.generator_tone_hz > ccir[i] - 2.0 && state.generator_tone_hz < ccir[i] + 2.0;
+        wrong += state.generator_fm_khz > 0.1 && !known;
+    }
+    check_value(wrong, 0, "calling tones beside S/N: other tones sent, of 200 looks");
+    check_text(readings_get(READING_RX_SECOND), "", "no S/N while calling tones repeat");
+    rt_key(KEY_TONES);
+    rt_key(KEY_RX);
+    rt_key(KEY_TONES); /* stop */
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(10000000);
+    check_near(reading_value(READING_RX_SECOND), 20.0, 0.5, "S/N after calling tones");
+    end_realtime();
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -6225,6 +6594,13 @@ int main(int argc, char **argv)
         test_knob_follows_the_turn();
         test_response_none();
         test_response_table();
+        test_level_after_pd_emf();
+        test_duplex_volts_after_steps();
+        test_af_input_of_each_test();
+        test_duplex_mod_freq();
+        test_modulation_switch_of_each_test();
+        test_duplex_after_recall();
+        test_sn_beside_calling_tones();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

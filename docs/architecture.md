@@ -373,6 +373,9 @@ The scenarios in `emu/scenarios/realtime` check themselves this way:
 | `tx_fm.scn` | Transmitter test with FM switched on, and with strong noise before |
 | `tx_tones.scn` | Receives five CCIR tones of 70 ms, then of 40 ms |
 | `duplex.scn` | Measures a receiver and a transmitter in turn, with two sockets and with one |
+| `duplex_steps.scn` | DUPLEX with a different tone on each side and steps of the receiver's level, then the modulation switch of each test |
+| `duplex_recall.scn` | DUPLEX after `RECALL` of an audio test with a typed transmitter frequency |
+| `pd_emf.scn` | Changes between PD and EMF in every test, by key and over GPIB |
 
 ```
 emu/build/emu2955 --rom ROM_FILE --script emu/scenarios/realtime/tx_fm.scn

@@ -597,6 +597,14 @@ uint8_t meter_poll(void)
         break;
     case STATE_HORIZONTAL_READ:
         if (!meter.switching_done) {
+            if (!second_measurement_active()) {
+                /* For the conversion started below. volts_range still belongs to volts_adc, as
+                 * STATE_VOLTS_READ chooses from the two once more. */
+                meter.selected_range = adjust_range(meter.volts_adc, meter.volts_range);
+                select_path(PATH_VOLTS, meter.selected_range);
+                meter.switching_done = 1;
+                break;
+            }
             if (grouped()) {
                 choose_group();
                 meter.volts_range = group_volts_range(adjust_range(meter.volts_adc, meter.volts_range));
@@ -611,6 +619,7 @@ uint8_t meter_poll(void)
         if (!meter_settled())
             break;
         (void)adc_read_and_start(ADC_RMS);
+        meter.conversion_range = meter.selected_range;
         meter.switching_done = 0;
         meter.state = STATE_VOLTS_READ;
         break;

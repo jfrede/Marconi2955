@@ -1,0 +1,78 @@
+# PD and EMF: a voltage is 6 dB less as EMF. The level follows by key when the menu closes and over GPIB
+# at once, also in the test that waits and after one with the generator parked. A level that leaves its
+# range moves by 20 dB.
+realtime 1
+ideal
+adc 3 128
+run 10000000
+remote 1
+gpib DX
+run 3000000
+gpib RGLV1MV
+run 3000000
+gpib RX
+run 3000000
+gpib RGLV10MV
+run 3000000
+remote 0
+run 200000
+expect 4 10.00mV  PD
+expect state Hz, -7.2 dBm at BNC +-0.5
+# HELP, PARAMETERS, PD-EMF
+key 2 0
+run 1500000
+key 4 0
+run 1500000
+key 6 0
+run 1500000
+expect state Hz, -7.2 dBm at BNC +-0.5
+# RETURN twice
+key 5 0
+run 1500000
+key 5 0
+run 1500000
+expect 4 10.00mV  EMF
+expect state Hz, -13.0 dBm at BNC +-0.5
+# DUPLEX, which waited
+key 7 0
+run 3000000
+expect state Hz, -53.0 dBm at BNC +-0.5
+remote 1
+gpib PD
+run 3000000
+expect state Hz, -47.2 dBm at BNC +-0.5
+gpib RX
+run 3000000
+expect 4 10.00mV  PD
+expect state Hz, -7.2 dBm at BNC +-0.5
+# The transmitter test and the audio test park the generator, and PD or EM leave it there.
+gpib TX
+run 3000000
+expect state Hz, -100.0 dBm at BNC +-0.5
+gpib EM
+run 3000000
+expect state Hz, -100.0 dBm at BNC +-0.5
+gpib RX
+run 3000000
+expect 4 10.00mV  EMF
+expect state Hz, -13.0 dBm at BNC +-0.5
+gpib AG
+run 3000000
+expect state Hz, -100.0 dBm at BNC +-0.5
+gpib PD
+run 3000000
+expect state Hz, -100.0 dBm at BNC +-0.5
+gpib RX
+run 3000000
+expect 4 10.00mV  PD
+expect state Hz, -7.2 dBm at BNC +-0.5
+# 40 mV fit the range as EMF only.
+gpib EM
+run 3000000
+gpib RGLV40MV
+run 3000000
+expect state Hz, -0.8 dBm at BNC +-0.5
+gpib PD
+run 3000000
+expect 4 4.000mV  PD +-0.001
+expect state Hz, -15.0 dBm at BNC +-0.5

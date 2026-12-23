@@ -192,3 +192,27 @@ uint8_t afcounter_poll(void)
     counter.reading_since = now;
     return 1;
 }
+
+void afcounter_restart(void)
+{
+    double old;
+
+    (void)afcounter_sample(&old); /* from now on, the period in the hold register counts as seen */
+    counter.samples = 0;
+    counter.reported_none = counter.maybe_none = 0;
+    counter.last_poll = counter.reading_since = counter.last_period = hal_micros();
+}
+
+uint8_t afcounter_finish(void)
+{
+    double hz;
+
+    if (counter.samples)
+        counter.hz = mean_near_median();
+    else if (afcounter_sample(&hz) && hz == 0.0)
+        counter.hz = 0.0;
+    else
+        return 0; /* edges, but no whole period without a gain step */
+    counter.samples = 0;
+    return 1;
+}
