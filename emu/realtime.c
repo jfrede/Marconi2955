@@ -328,12 +328,15 @@ static void generator_modulation(const machine *m, rf_signal *s)
  *
  * The receiver samples the signal with a harmonic of its oscillator, 110 kHz beside it. Off that IF
  * the discriminator gives noise, and the power meter, which sits behind the IF, only its zero point.
+ * With too little signal the instrument measured is silent instead (noise 0), and its counter gives a
+ * number that is wrong but may be steady, such as twice the frequency.
  * Assumed: the width of the IF, the levels counter and receiver need, and the level of the loop,
  * which is the one that gives the self test its 79 mW.
  */
 #define SPLITTER_FACTOR 4.0
 #define COUNTER_PAD_FACTOR 100.0
 #define COUNTER_NEEDS_MW 0.045     /* at the detector: about 5 mW at the N socket */
+#define COUNTER_SILENT_MW 0.0001   /* no false edges either */
 #define RECEIVER_NEEDS_MW 0.0005
 #define LOOP_MW 1.25               /* for a generator at 0 dBm */
 #define PLAIN_SIGNAL_MW 1.0        /* of the command that only gives a frequency to count */
@@ -924,10 +927,12 @@ static void gate_command(realtime_model *rt, uint8_t command)
 /* Counts per T-state while the gate is open; a prescaler of 4 works in the coarse range. */
 static double rf_count_rate(machine *m, uint64_t at)
 {
-    double hz = measured_signal(m)->hz;
+    double hz = measured_signal(m)->hz, mw = counter_mw(m);
 
-    if (counter_mw(m) < COUNTER_NEEDS_MW || reg(m, REG_RF_SELECT) >> 4 == SELECT_CLEAR)
+    if (mw < COUNTER_SILENT_MW || reg(m, REG_RF_SELECT) >> 4 == SELECT_CLEAR)
         return 0.0;
+    if (mw < COUNTER_NEEDS_MW)
+        hz *= 2.0;
     if (m->rt.signal_from_generator && at > m->rt.generator_set_at)
         hz += DRIFT_HZ * exp(-(double)(at - m->rt.generator_set_at) / DRIFT_T);
     return hz / MACHINE_CPU_HZ * (reg(m, REG_RF_CONTROL) & RF_CONTROL_FINE ? 1.0 : 0.25);

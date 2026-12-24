@@ -142,7 +142,7 @@
 #define MW_PER_VOLT_SQUARED 20.0  /* power in mW into 50 ohms */
 #define POWER_RANGE_BOTTOM 1u
 #define POWER_RANGE_DEFAULT 6u
-#define POWER_RANGE_SELFTEST 3u  /* the highest one without the 20 dB pad */
+#define POWER_RANGE_NO_PAD 3u    /* the highest one without the 20 dB pad */
 #define POWER_RANGE_TOP_N 8u
 #define POWER_RANGE_TOP_BNC 7u
 #define POWER_RANGE_LOW 4u       /* calibration tables have an extra set below this range */
@@ -183,6 +183,10 @@ static struct {
     uint8_t switching_done;
     uint8_t peak_pos, peak_neg, peak_range, pending_peak_range;
     uint8_t power_adc, power_range, pending_power_range;
+    /* Both tests begin with the 20 dB pad in, for a strong transmitter. Behind it, a weak one leaves the FM demodulator
+     * silent or noisy, and the RF counter gives a wrong number, sometimes the same one twice. So their readings do not
+     * count until the pad is out, or the power does not call for a lower range. */
+    uint8_t pad_undecided;
     uint8_t aux;
     double power_mw;
     double mod_level, mod_peak_pos, mod_peak_neg;
@@ -204,7 +208,9 @@ static struct {
     char manual_text[ENTRY_SIZE + UNIT_SIZE];
     double measured_hz;
     uint8_t have_measurement;
-    uint8_t steady; /* the last two readings agree */
+    double counted_hz; /* the last reading of the RF counter, also one that does not count; 0 = none yet */
+    uint8_t steady; /* the last two of them agree */
+    uint8_t retuned; /* after two that agree: what the demodulator gave before does not count any more */
     uint8_t sideband;     /* SIDEBAND_*: with AM, the carrier is shown instead of the frequency counted */
 
     uint8_t scope_shown;
@@ -373,20 +379,34 @@ static void follow_transmitter(double hz)
         if (--tx.retune_left == 0 || tx.steady) {
             tune_receiver(hz);
             tx.retune_left = RETUNE_READINGS;
+            tx.retuned = tx.steady;
         }
     } else {
         tx.retune_left = RETUNE_READINGS;
     }
 }
 
-/* A reading of the RF counter, in the transmitter test and in DUPLEX. */
-static void take_counter_reading(double hz)
+static void forget_carrier(void)
 {
-    tx.steady = tx.have_measurement && hz - tx.measured_hz < STEADY_HZ && tx.measured_hz - hz < STEADY_HZ;
+    tx.have_measurement = 0;
+    tx.counted_hz = 0.0;
+    tx.retune_left = RETUNE_READINGS;
+    tx.retuned = 0;
+}
+
+/* A reading of the RF counter, in the transmitter test and in DUPLEX. Returns 0 if it may be wrong; one that agrees with
+ * the frequency of the receiver is right at any time. */
+static uint8_t take_counter_reading(double hz)
+{
+    tx.steady = tx.counted_hz > 0.0 && hz - tx.counted_hz < STEADY_HZ && tx.counted_hz - hz < STEADY_HZ;
+    tx.counted_hz = hz;
+    if (tx.pad_undecided && !receiver_is_on(hz))
+        return 0;
     tx.measured_hz = hz;
     tx.have_measurement = 1;
     if (!tx.manual)
         follow_transmitter(hz);
+    return 1;
 }
 
 /* ---- measurement --------------------------------------------------------------------- */
@@ -414,6 +434,11 @@ static uint8_t power_range_top(void)
     return tx.sel == 1 ? POWER_RANGE_TOP_BNC : POWER_RANGE_TOP_N;
 }
 
+static uint8_t next_power_range(void)
+{
+    return meter_adjust_range(tx.power_adc, tx.power_range, POWER_RANGE_BOTTOM, power_range_top());
+}
+
 static uint8_t mod_range_bottom(void)
 {
     return tx.mod == MOD_AM ? MOD_RANGE_BOTTOM_AM : MOD_RANGE_BOTTOM_ANGLE;
@@ -421,7 +446,7 @@ static uint8_t mod_range_bottom(void)
 
 /* From the two peaks of one pass. The peak detectors take seconds to fall, so after a change they still have the signal
  * before, or the noise of the change. A reading counts once a second pass shows that the peaks do not fall any more: a
- * lower range raises those of the new signal only. */
+ * lower range raises those of the new signal only. Nor does a full scale count where there is a higher range. */
 static void update_modulation(void)
 {
     double factor = meter_volts_per_count(tx.peak_range);
@@ -430,9 +455,11 @@ static void update_modulation(void)
     uint8_t peak = tx.peak_pos > tx.peak_neg ? tx.peak_pos : tx.peak_neg;
     uint8_t falling = (peak > PEAK_REST_COUNTS || tx.peak_range > mod_range_bottom())
                       && peak + peak / PEAK_STEADY_PART < tx.last_peak;
+    uint8_t clipped = peak == PEAK_FULL_SCALE && tx.peak_range < MOD_RANGE_TOP;
 
     tx.last_peak = peak;
-    if (tx.mod_outdated && falling && (uint32_t)(hal_millis() - tx.outdated_at) < PEAK_FALL_MS)
+    if (tx.mod_outdated && (falling || clipped || tx.pad_undecided)
+        && (uint32_t)(hal_millis() - tx.outdated_at) < PEAK_FALL_MS)
         return;
     tx.mod_level = meter_smooth(&tx.mod_filter, average * factor * scale);
     tx.mod_peak_pos = tx.peak_pos * factor * scale;
@@ -457,7 +484,7 @@ static void update_power(void)
 
 static void select_power_range(void)
 {
-    tx.pending_power_range = meter_adjust_range(tx.power_adc, tx.power_range, POWER_RANGE_BOTTOM, power_range_top());
+    tx.pending_power_range = next_power_range();
     apply_power_range(tx.pending_power_range);
 }
 
@@ -580,6 +607,8 @@ static void measurement_step(void)
         meter_select_range(tx.pending_peak_range);
         tx.power_adc = adc_read_and_start(ADC_AUX);
         tx.power_range = tx.pending_power_range;
+        if (tx.power_range <= POWER_RANGE_NO_PAD || next_power_range() >= tx.power_range)
+            tx.pad_undecided = 0;
         update_power();
         tx.step = STEP_AUX;
         break;
@@ -590,6 +619,15 @@ static void measurement_step(void)
         tx.step = STEP_PEAK_POS;
         break;
     }
+}
+
+static uint8_t poll_mod_freq(void)
+{
+    if (afcounter_outdated() && tx.pad_undecided) {
+        afcounter_restart();
+        return 0;
+    }
+    return afcounter_poll();
 }
 
 /* ---- display ------------------------------------------------------------------------- */
@@ -1240,6 +1278,19 @@ static void draw_af_counter(void)
     readings_set(READING_AF_FREQ, text);
 }
 
+/* What the demodulator gives is of another signal from now on. */
+static void new_modulation(uint8_t update_display)
+{
+    outdate_modulation();
+    start_passes();
+    afcounter_new_signal();
+    if (update_display) {
+        clear_modulation_readings();
+        draw_modulation();
+        draw_af_counter();
+    }
+}
+
 void tx_get_settings(instrument_settings *s)
 {
     s->deviation = 15000u; /* the transmitter test has no modulation setting of its own */
@@ -1434,9 +1485,10 @@ void tx_enter(void)
 {
     tx.power_adc = 0;
     tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
+    tx.pad_undecided = 1;
     outdate_modulation();
     tx.new_readings = 0;
-    tx.have_measurement = 0;
+    forget_carrier();
     tx.group = tx.recall_group;
     tx.field = tx.recall_field;
     tx.recall_group = GROUP_NONE;
@@ -1492,15 +1544,16 @@ void tx_poll(uint8_t update_display)
     double hz;
 
     measurement_step();
-    if (tx.step != STEP_FIRST && afcounter_poll() && update_display)
+    if (tx.step != STEP_FIRST && poll_mod_freq() && update_display)
         draw_af_counter();
 
-    if (rfcounter_poll(&hz)) {
-        take_counter_reading(hz);
-        if (update_display) {
-            draw_frequency();
-            draw_offset();
-        }
+    if (rfcounter_poll(&hz) && take_counter_reading(hz) && update_display) {
+        draw_frequency();
+        draw_offset();
+    }
+    if (tx.retuned && adc_done()) {
+        tx.retuned = 0;
+        new_modulation(update_display);
     }
 
     if (tx.new_readings && update_display)
@@ -1787,14 +1840,8 @@ static void select_mod(mod_kind mod)
         apply_scope_gain();
     tx.mod_filter.primed = 0;
     meter_set_filter_extra(0x03u, mod == MOD_AM ? 0x00u : (mod == MOD_FM ? 0x02u : 0x01u));
-    if (changed) {
-        outdate_modulation();
-        start_passes();
-        afcounter_new_signal();
-        clear_modulation_readings();
-        draw_modulation();
-        draw_af_counter();
-    }
+    if (changed)
+        new_modulation(1);
     if (tx.scope_shown) {
         scope_show(current_scope_kind(), 1);
         return;
@@ -2180,9 +2227,16 @@ void tx_audio_draw(void)
 
 static uint8_t duplex_on_transmitter, duplex_passes, duplex_counting;
 
-/* DUPLEX begins with the 20 dB pad in, and a weak transmitter behind it is counted wrong, each time with another
- * result. So the first reading shown is one that agrees with the last or with the receiver's frequency, or the
- * third. This many are left until then, 0 from the first one shown. */
+/* A turn has one pass, and with it one step of each range. The transmitter's first turn, also with another demodulator
+ * or on another frequency, goes on until there is a reading of the modulation and the power range stands, but not for
+ * longer than DUPLEX_FIRST_TURN_MS, for the receiver has to be measured too. */
+#define DUPLEX_FIRST_TURN_MS 1500u
+static uint8_t duplex_first_turn;
+static uint32_t duplex_turn_at;
+
+/* A very weak transmitter is counted wrong, each time with another result. So the first reading shown is one that
+ * agrees with the last or with the receiver's frequency, or the third. This many are left until then, 0 from the first
+ * one shown. */
 static uint8_t duplex_unproven;
 
 /* What the transmitter test finds again after DUPLEX or a self test. */
@@ -2261,6 +2315,20 @@ static uint8_t duplex_filter(void)
 
 static void duplex_go_transmitter(void);
 
+static void duplex_new_modulation(uint8_t update_display)
+{
+    outdate_modulation();
+    duplex_first_turn = 1;
+    afcounter_new_signal();
+    if (update_display) {
+        clear_modulation_readings();
+        duplex_draw_modulation();
+        duplex_draw_counter();
+    }
+    if (duplex_on_transmitter)
+        duplex_go_transmitter(); /* this turn has peaks of the signal before */
+}
+
 void tx_duplex_set_modulation(uint8_t kind_value)
 {
     mod_kind kind = duplex_kind(kind_value);
@@ -2268,16 +2336,9 @@ void tx_duplex_set_modulation(uint8_t kind_value)
     if (kind == tx.mod)
         return;
     tx.mod = kind;
-    tx.pending_peak_range = MOD_RANGE_TOP;
     meter_set_filter_extra(0x03u, duplex_filter());
-    outdate_modulation();
-    afcounter_new_signal();
-    clear_modulation_readings();
     duplex_draw_mod_bars();
-    duplex_draw_modulation();
-    duplex_draw_counter();
-    if (duplex_on_transmitter)
-        duplex_go_transmitter(); /* this turn has peaks of the old demodulator */
+    duplex_new_modulation(1);
 }
 
 static void duplex_apply_af(void)
@@ -2294,14 +2355,25 @@ static void duplex_go_transmitter(void)
     duplex_on_transmitter = 1;
     duplex_passes = duplex_counting = 0;
     meter_duplex_measure_transmitter(tx.pending_peak_range);
+    if (duplex_first_turn) {
+        duplex_turn_at = hal_millis();
+        start_passes();
+        return;
+    }
     tx.step = STEP_AUX;
     adc_start(ADC_AUX);
+}
+
+static uint8_t duplex_turn_goes_on(void)
+{
+    return duplex_first_turn && (tx.mod_outdated || next_power_range() != tx.power_range)
+           && (uint32_t)(hal_millis() - duplex_turn_at) < DUPLEX_FIRST_TURN_MS;
 }
 
 static void duplex_go_receiver(void)
 {
     duplex_on_transmitter = duplex_counting = 0;
-    duplex_passes = 0;
+    duplex_passes = duplex_first_turn = 0;
     meter_duplex_measure_receiver();
 }
 
@@ -2329,9 +2401,10 @@ void tx_duplex_begin(uint8_t mod_kind_value)
     tx.peak_range = tx.pending_peak_range = MOD_RANGE_TOP;
     tx.power_adc = 0;
     tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
+    tx.pad_undecided = 1;
     tx.mod_filter.primed = 0;
     tx.new_readings = 0;
-    tx.have_measurement = 0;
+    forget_carrier();
     duplex_unproven = RETUNE_READINGS;
     tx.switching_done = 0;
     meter_prepare_transmit(1);
@@ -2342,6 +2415,7 @@ void tx_duplex_begin(uint8_t mod_kind_value)
     duplex_draw_static();
     duplex_draw_counter();
     duplex_go_receiver();
+    duplex_first_turn = 1;
 }
 
 void tx_selftest_begin(void)
@@ -2350,14 +2424,15 @@ void tx_selftest_begin(void)
     tx_duplex_begin(2u);
     tx_duplex_set_one_port(1);
     /* Without the 20 dB pad, which would keep the first signal from the RF counter. */
-    tx.power_range = tx.pending_power_range = POWER_RANGE_SELFTEST;
-    apply_power_range(POWER_RANGE_SELFTEST);
+    tx.power_range = tx.pending_power_range = POWER_RANGE_NO_PAD;
+    apply_power_range(POWER_RANGE_NO_PAD);
+    tx.pad_undecided = duplex_first_turn = 0;
     duplex_go_transmitter();
 }
 
 void tx_selftest_end(void)
 {
-    tx.have_measurement = 0; /* that was the generator, not a transmitter */
+    forget_carrier(); /* that was the generator, not a transmitter */
     tx.selftest = 0;
     tx_duplex_end();
 }
@@ -2370,7 +2445,7 @@ void tx_selftest_measure(double hz)
 
 void tx_selftest_count(void)
 {
-    tx.have_measurement = 0;
+    forget_carrier();
     rfcounter_start();
 }
 
@@ -2448,14 +2523,13 @@ uint8_t tx_duplex_poll(uint8_t update_display)
      * analog circuits have settled (EE00 bit 2), which STEP_AUX waits for, as in the original. The self test
      * stays with the transmitter and counts all the time. */
     if (tx.selftest || duplex_counting) {
-        if (afcounter_poll() && update_display)
+        if (poll_mod_freq() && update_display)
             duplex_draw_counter();
-    } else if (duplex_on_transmitter && tx.step != STEP_AUX) {
+    } else if (duplex_on_transmitter && tx.step != STEP_AUX && tx.step != STEP_FIRST) {
         afcounter_restart();
         duplex_counting = 1;
     }
-    if (rfcounter_poll(&hz)) {
-        take_counter_reading(hz);
+    if (rfcounter_poll(&hz) && take_counter_reading(hz)) {
         if (duplex_unproven)
             duplex_unproven = tx.steady || receiver_is_on(hz) ? 0u : (uint8_t)(duplex_unproven - 1u);
         if (!tx.manual && !duplex_unproven && update_display) {
@@ -2465,6 +2539,11 @@ uint8_t tx_duplex_poll(uint8_t update_display)
             print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FREQ, text, DUPLEX_VALUE_WIDTH);
             readings_set(READING_RF_COUNTER, text);
         }
+    }
+
+    if (tx.retuned && !tx.selftest && adc_done()) {
+        tx.retuned = 0;
+        duplex_new_modulation(update_display);
     }
 
     if (duplex_on_transmitter) {
@@ -2477,8 +2556,8 @@ uint8_t tx_duplex_poll(uint8_t update_display)
             duplex_draw_readings();
         tx.new_readings = 0;
         /* The self test has no receiver to measure, and its readings need the time to settle. */
-        if (before != STEP_PEAK_POS && tx.step == STEP_PEAK_POS && ++duplex_passes == DUPLEX_CYCLES_PER_SIDE
-            && !tx.selftest) {
+        if (before != STEP_PEAK_POS && tx.step == STEP_PEAK_POS && ++duplex_passes >= DUPLEX_CYCLES_PER_SIDE
+            && !tx.selftest && !duplex_turn_goes_on()) {
             if (duplex_counting && afcounter_finish() && update_display)
                 duplex_draw_counter();
             duplex_go_receiver();

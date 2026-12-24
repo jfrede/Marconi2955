@@ -297,8 +297,9 @@ word = offset * 0.00376 / n
 
 In automatic mode, the firmware tunes to whatever the RF counter measures. It retunes once two
 readings in a row are more than 5 kHz away and agree within 1 kHz, or after three readings in a
-row that are more than 5 kHz away. In manual mode you enter the frequency, and
-the screen shows the offset of the measured signal from it.
+row that are more than 5 kHz away. After two that agree, the modulation readings start anew, as after
+a change of test, because the demodulator gave noise or nothing until then. In manual mode you enter
+the frequency, and the screen shows the offset of the measured signal from it.
 
 ### RF counter
 
@@ -333,7 +334,17 @@ last conversion and begins with the power. The peak detectors are off until then
 milliseconds and fall with a time constant of 0.9 s, so they would hold the noise of the change for
 seconds. The first peaks are measured in the highest range. A reading is shown once a second cycle
 confirms it. As long as the peaks fall by more than 3 % from one cycle to the next, they still belong
-to the signal before the change; after 5 s they are taken in any case.
+to the signal before the change; after 5 s they are taken in any case. Peaks at full scale do not
+count either while there is a higher range.
+
+The transmitter test and DUPLEX begin in power range 6, with the 20 dB pad in, for a strong
+transmitter. The pad is also in front of the RF counter and the measuring receiver. Behind it a weak
+transmitter is counted wrong, and the demodulator gives noise or nothing: on one instrument, 20 mW at
+145.5 MHz read as 210 MHz for a second. The power range goes down by one step per cycle, and range 3
+is the first without the pad. Until the pad is out, or the power needs no lower range:
+
+- a reading of the RF counter counts only if it is within 5 kHz of the receiver's frequency,
+- the modulation readings stay empty.
 
 ### Power
 
@@ -379,6 +390,11 @@ two transmitter cycles -> switch -> two receiver cycles -> switch -> ...
 Only one modulation reading comes out of each turn, so it is shown without smoothing. A change of
 demodulator starts the transmitter's turn again.
 
+The transmitter's first turn is longer. It goes on until there is a modulation reading and the power
+range stands, but for no more than 1.5 s, as the receiver has to be measured too. The same holds for
+the first turn after a change of demodulator, and after the receiver has followed the transmitter to
+another frequency.
+
 The audio counter has the demodulated signal during the transmitter's turn and AF INPUT during the
 receiver's. `FREQ` is the transmitter's: counting starts when the circuits have settled after the
 switch to the transmitter (`EE00` bit 2), and the periods up to the end of its turn make one reading.
@@ -386,11 +402,10 @@ switch to the transmitter (`EE00` bit 2), and the periods up to the end of its t
 DUPLEX starts with the measuring receiver on the frequency of the transmitter test, also on one
 that came by `RECALL`, and follows the transmitter from there.
 
-It also starts with the 20 dB pad in front of the RF counter. Until the transmitter's turns have
-found the power range, a weak transmitter can be counted wrong: on one instrument, 20 mW at
-145.5 MHz read as 210 MHz for a second, with another value each time. So the first `FREQ` shown is
-one that agrees with the reading before (within 1 kHz) or with the receiver's frequency (within
-5 kHz), or else the third reading. From then on every reading is shown.
+A transmitter can also be too weak for the RF counter without the pad. Its readings are wrong then
+and mostly differ from each other. So the first `FREQ` shown is one that agrees with the reading
+before (within 1 kHz) or with the receiver's frequency (within 5 kHz), or else the third reading.
+From then on every reading is shown.
 
 DUPLEX has its own settings, separate from RX and TX. Its generator step sizes come from RX.
 Modulation and AF generator frequency are fixed at 1 kHz.
