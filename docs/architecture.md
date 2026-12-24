@@ -211,7 +211,8 @@ cd fw  && make        # builds build/test_fw, see below
 ```
 
 The firmware does not need the original ROM. Its RF level table, `fw/level_table.h`, was measured
-on an instrument with `tools/level_table_from_sweep.py` from the data in `tools/level_sweep_300MHz.csv`.
+on an instrument with `tools/level_table_from_sweep.py` from the data in `tools/level_sweep_300MHz.csv`,
+with the level of the original firmware on that instrument as the reference (-0.6 dBm at a setting of 0 dBm).
 You only need your own copy of the ROM to compare against the original in the emulator.
 
 `build/test_fw` has several modes. The most useful for comparing is:

@@ -97,6 +97,7 @@ uint8_t app_held(void);
 uint8_t app_mod_off(void);
 uint8_t app_sinad_mode(void);      /* 0 off, 1 SINAD, 2 S/N */
 uint8_t app_distortion_on(void);
-uint8_t app_input_select(void);    /* 0 BNC, 1 N type */
+uint8_t app_input_select(void);    /* 0 BNC, 1 N type; in DUPLEX 0 two port, 1 one port */
+uint8_t app_is_duplex(void);
 
 #endif

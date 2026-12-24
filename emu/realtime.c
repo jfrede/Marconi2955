@@ -190,8 +190,8 @@ static bool chain_frequency(const divider_chain *c, double *hz)
 #define SYNTH_OFFSET_HZ 400e6      /* mixed down by this for the two lowest bands */
 #define OSCILLATOR_STOP 0.08       /* assumed: without a lock it runs this far beyond its range */
 #define PAD_10DB_OUT 0x80u         /* E001 */
-#define LEVEL_FULL_SCALE 249.0     /* the level DAC: volts follow (count + 20), within 0.4 dB of */
-#define LEVEL_OFFSET 20.0          /* the table in fw/level_table.h */
+#define LEVEL_FULL_SCALE 249.0     /* the level DAC: volts follow (count + 20), which gives 0 to 0.7 dB */
+#define LEVEL_OFFSET 20.0          /* less than the table in fw/level_table.h */
 
 #define OUTPUT_MODE_MASK 0x0Fu
 #define OUTPUT_AM 3u

@@ -119,6 +119,8 @@
 #define TUNE_REFERENCE_HZ 10000000.0
 #define TUNE_SCALE 0.00376
 #define TUNE_LOW_LIMIT 5640.0
+#define TUNE_SETUP_US 22u
+#define TUNE_STROBE_US 106u
 #define BAND_HIGH_FLAG 0x80u
 #define RF_CONTROL_STROBE 0x01u
 #define RF_CONTROL_RUN 0x10u
@@ -314,11 +316,16 @@ static double power_correction(uint8_t range)
 
 /* ---- tuning -------------------------------------------------------------------------- */
 
+/* With the times of the original. The chip needs 30 ns (MC145145), but what the lines into the RF box need is not
+ * known. */
 static void strobe_tuning_word(uint8_t word)
 {
     hal_write(REG_RF_SELECT, word);
+    hal_delay_us(TUNE_SETUP_US);
     rfcounter_set_control(RF_CONTROL_STROBE | RF_CONTROL_RUN, RF_CONTROL_STROBE | RF_CONTROL_RUN);
+    hal_delay_us(TUNE_STROBE_US);
     rfcounter_set_control(RF_CONTROL_STROBE, 0);
+    hal_delay_us(TUNE_STROBE_US);
 }
 
 static void tune_receiver(double hz)

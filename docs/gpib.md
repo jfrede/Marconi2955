@@ -36,7 +36,7 @@ Number characters typed in a command act like the keypad.
 | `HDn` | Hold display: 0 off, 1 on |
 | `MDn` | Modulation: 0 off, 1 on |
 | `SNn` | Second reading: 0 dBV, 1 SINAD, 2 S/N, 3 distortion |
-| `IPn` | Input socket: 0 BNC, 1 N |
+| `IPn` | Input socket: 0 BNC, 1 N. In DUPLEX: 1 two port, 2 one port |
 | `PD`, `EM` | Show voltages as PD or EMF. A level in volts keeps its number and so moves by 6 dB. Stored permanently. |
 | `EV`, `DV` | Enable or disable the VARIABLE knob in remote |
 

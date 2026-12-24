@@ -580,9 +580,16 @@ static void set_filter(uint8_t n)
         press(KEY_AF_LOW_PASS_300);
 }
 
+/* IPn: 0 BNC, 1 N socket; in DUPLEX 1 two port, 2 one port. A number that the test on the screen does not have
+ * changes nothing. */
 static void set_input(uint8_t n)
 {
-    if ((n == 0 && app_input_select() != 0) || (n == 1 && app_input_select() != 1))
+    if (app_is_duplex()) {
+        if (n == 0)
+            return;
+        n--;
+    }
+    if (n < 2 && app_input_select() != n)
         press(KEY_SELECT);
 }
 

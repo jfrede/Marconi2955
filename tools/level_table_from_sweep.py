@@ -2,7 +2,11 @@
 """Builds fw/level_table.h from a measured sweep of the fine level DAC.
 
 Input: a CSV file with the columns dac,dbm (the DAC high byte and the measured level), an EEPROM
-image for the per-dB trim values, and the level measured when the instrument is set to 0 dBm.
+image for the per-dB trim values, and the level the original firmware gives at a setting of 0 dBm.
+
+The calibration data in the EEPROM belongs to the original firmware. With a reference that is too high,
+every instrument gives too much by the difference. For level_sweep_300MHz.csv it is -0.6 dBm: with -0.2 dBm
+the same instrument gave 0.43 dB more with this table than with the original firmware (mean of eight levels).
 """
 import sys
 
@@ -43,7 +47,7 @@ def main(sweep_path, eeprom_path, reference_dbm, output_path):
         dac = dac_for_level(points, reference_dbm - position * 0.1) - trim * COUNTS_PER_TRIM
         values.append(max(0, min(255, round(dac))))
     with open(output_path, "w") as out:
-        out.write("/* Measured with tools/level_table_from_sweep.py. Index is 0.1 dB of fine attenuation. */\n")
+        out.write(f"/* Measured with tools/level_table_from_sweep.py, reference {reference_dbm:.1f} dBm. Index is 0.1 dB of fine attenuation. */\n")
         out.write("#ifndef LEVEL_TABLE_H\n#define LEVEL_TABLE_H\n\n#include <stdint.h>\n\n")
         out.write(f"#define LEVEL_TABLE_SIZE {ENTRIES}u\n\nstatic const uint8_t level_table[LEVEL_TABLE_SIZE] = {{\n")
         for start in range(0, ENTRIES, 12):

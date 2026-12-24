@@ -45,7 +45,9 @@ The socket loss is 0 dB on BNC and 20 dB on N, which has a 20 dB pad. An externa
 The tens of dB choose the attenuator step. The remainder is an index into the level table,
 which gives the DAC value. EEPROM values correct the table for each instrument. The table was
 measured with a spectrum analyser by stepping the DAC at one attenuator setting. The curve has
-the same shape from 30 to 800 MHz within 0.4 dB.
+the same shape from 30 to 800 MHz within 0.4 dB. Its absolute position is the one of the original
+firmware, because the EEPROM values belong to that: with the same values both give the same level
+within 0.2 dB.
 
 The step in use has some hysteresis: when the attenuation moves into the first dB of the next
 step up (for example from 39.9 to 40.0 or 40.5 dB), the step in use stays and the DAC goes to
@@ -71,11 +73,11 @@ The knob and the step keys add to an offset in dB. A value entered in volts stay
 
 The four pads are 40, 40 and 20 dB in the attenuator register and 10 dB on a bit of the
 synthesizer register; the socket switch shares the attenuator register. Not every instrument
-has the same attenuator, and some have been modified, so the firmware keeps the waits of the
-original firmware, except for longer ones for the two relays. It splits each change into what
-lowers the level and what raises it:
+has the same attenuator, and some have been modified, so the waits suit the slowest one: those of
+the original firmware, and longer ones before anything raises the level. The firmware splits each
+change into what lowers the level and what raises it:
 
-1. Lower: pads in, then a smaller DAC value.
+1. Lower: pads in, 35 ms if a 40 or 20 dB pad went in, then a smaller DAC value.
 2. Move the socket switch, if it changes, and wait 7 ms.
 3. Raise: pads out, then a larger DAC value.
 4. If any pad switched, wait another 35 ms.
@@ -84,6 +86,14 @@ Pads switch one at a time, from the first 40 dB pad down to the 10 dB pad, each 
 1.4 ms. In this order neither socket gets more than the higher of the old and the new level, as
 long as the pads follow within those waits.
 
+The attenuator the instrument was built with has latching push-pull actuators for the 40 and 20 dB
+pads. Measured on one of them at 145.5 MHz, the 20 dB pad is in 10 to 17 ms after the write and the
+first 40 dB pad after 12 to 24 ms. The longest times came in the first switchings after a long rest.
+They are out after at most 8 and 15 ms. The 35 ms are what the original firmware waits after the
+whole change. Without them, pads that take longer than about 4 ms
+let the output pass up to 19 dB above both levels for the rest of their time (calculated). A
+solid-state attenuator, whose pads switch at once, does not need them.
+
 The 10 dB pad gets 7 ms when it goes in, because it is a relay, as the socket switch is. Such a relay
 (Teledyne 172) may take 6 ms to operate. Measured on one instrument, the level falls about 1.9 ms
 after the write to the 10 dB pad, and the contacts are quiet after up to 2.9 ms. With 1.4 ms and a
@@ -91,8 +101,8 @@ solid-state attenuator, whose pads switch at once, a step from -20 to -19 dBm at
 about 10 dB too much for 0.5 ms.
 
 At power-on the DAC goes to zero, the 40 and 20 dB pads go out for about 20 ms, and then all pads
-are in before the first level is set. The original does this too, for a reason that is not known,
-but leaves the DAC as it was. It also does it on a device clear. Ours does not, because the DAC
+are in before the first level is set. The original does this too, probably to bring the latching
+actuators into a known state, but leaves the DAC as it was. It also does it on a device clear. Ours does not, because the DAC
 alone takes off only about 33 dB, so the output would pass far above both levels.
 
 A change starts from what the registers hold, which the register menu, the calibration data menu

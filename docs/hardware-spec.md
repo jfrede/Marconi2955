@@ -198,19 +198,21 @@ RF counter registers:
 On the 8085 at least a few microseconds pass between two accesses without any effort, and many
 waiting times are hidden in slow code. A faster processor has to wait on purpose. The second column
 is what the original firmware leaves, from traces in the emulator, the last what the hardware needs.
+Where no data sheet gives that, the firmware waits as long as the original: what one instrument puts up
+with says nothing about another one.
 
 | What | Original | Needed |
 |---|---|---|
 | ADC: start a conversion, then read it or switch the path | 1.5 ms or more | 0.3 ms (ADC0809 at 250 kHz) |
 | Analog circuits after a change of path, range or filter | waits for `EE00` bit 2 | 65 ms |
 | RF counter: start, then look at "gate done" | 10 ms or more | 0.3 ms |
-| RF counter: select a digit, then read it | 83 us | not known; 3.4 us worked on one instrument |
-| RF counter: clear pulse | 84 us | not known; 3.4 us worked on one instrument |
+| RF counter: select a digit, then read it | 83 us | not known, a custom chip without a data sheet; 3.4 us worked on one instrument. Ours takes 83 us too |
+| RF counter: clear pulse | 84 us | not known, as above. Ours takes 83 us |
 | Am9513: between two writes | | 1 us |
 | Synthesizer: digit before its shift pulse, shift pulse | 13 us, 78 us | pulse of 75 us (service manual) |
 | Synthesizer: reading pulse | 500 us | more than 200 us, less than 1.4 ms |
 | Synthesizer: from one reading pulse to the next | 1.8 ms | 1.7 ms |
-| Receiver oscillator: strobe | 106 us | 30 ns (MC145145) |
+| Receiver oscillator: strobe | 106 us | 30 ns (MC145145); not known for the lines into the RF box. Ours takes 106 us too |
 | Key: from a change of the columns to reading the rows | about 7 us | not known; a row pulled down through a contact falls slowly. The scan waits 5 us on top of the bus cycle (`KEYS_SETTLE_US`) |
 | Key: contact must stay the same | 40 ms | 2 ms to count, open for less than 2 ms on the way allowed, then none counts until 30 ms without a key (`keys.h`); 40 ms at power-on |
 | AF counter: how often it is read | 39 ms (RX), 207 ms (TX) | 10 ms; the reading averages 250 ms, "no signal" after 0.5 s (`afcounter.c`) |

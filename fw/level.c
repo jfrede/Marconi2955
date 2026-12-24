@@ -31,12 +31,17 @@
 /*
  * Timing of the original, from its delay loops at 2.5 MHz: each pad gets about 1.4 ms before the
  * next one switches, and after a change that switched any pad the firmware waits another 35 ms.
- * Ours waits longer for the two relays before anything raises the level: when the 10 dB pad goes in, and
- * when the socket switch moves. They may take 6 ms to operate (Teledyne 172); measured, the 10 dB pad is
- * in after 1.9 ms and quiet after 2.9 ms. With 1.4 ms a larger pad that switches at once was out before
- * it was in, and the output passed 10 dB above the new level for 0.5 ms.
- * At power-on the three pads of REG_ATTEN are out for about 20 ms before all go in. Why is not
- * known, so it stays, but with the DAC at zero first: the original leaves the DAC as it was. The
+ * Ours waits longer before anything raises the level, so that the pads are in by then, whichever attenuator is
+ * fitted:
+ * - 7 ms when the 10 dB pad goes in, and when the socket switch moves. Both are relays that may take 6 ms to
+ *   operate (Teledyne 172); measured, the 10 dB pad is in after 1.9 ms and quiet after 2.9 ms.
+ * - 35 ms when a pad of REG_ATTEN goes in, as long as the original waits after the whole change. The attenuator the
+ *   instrument was built with has latching push-pull actuators. Measured on one of them, the 20 dB pad is in after 10
+ *   to 17 ms and the first 40 dB pad after 12 to 24 ms, slowest after a long rest.
+ * With 1.4 ms, pads that take longer than about 4 ms let the output pass up to 19 dB above both levels. A
+ * solid-state attenuator would not need the 35 ms.
+ * At power-on the three pads of REG_ATTEN are out for about 20 ms before all go in, probably to bring the latching
+ * actuators into a known state. So it stays, but with the DAC at zero first: the original leaves the DAC as it was. The
  * original does it on a device clear too. We do not: the DAC takes off only about 33 dB, so a
  * receiver at the socket would get a far higher level than the one before and the one after.
  */
@@ -159,7 +164,7 @@ void level_init(void)
     hal_delay_ms(PADS_OUT_AT_START_MS);
     atten_value |= ATTEN_PADS;
     write_atten();
-    hal_delay_us(PAD_SETTLE_US);
+    hal_delay_ms(PADS_SETTLED_MS);
     current_step = LAST_STEP;
     entered = 0;
 }
@@ -313,7 +318,11 @@ static void write_dac(uint16_t dac)
  */
 static void lower_level(uint8_t pattern, uint16_t dac)
 {
-    switch_pads((uint8_t)(pattern & ~pads), 1);
+    uint8_t going_in = (uint8_t)(pattern & ~pads);
+
+    switch_pads(going_in, 1);
+    if (going_in & ATTEN_PADS)
+        hal_delay_ms(PADS_SETTLED_MS); /* before anything raises the level */
     if (dac <= dac_now) /* the same value too: REG_LEVEL_DAC_LOW also holds the output mode */
         write_dac(dac);
 }

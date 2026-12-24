@@ -22,6 +22,9 @@
 
 #define DIGITS 9u
 #define SELECT_CLEAR 0xF0u
+/* How long a digit number stays before the digit is read, and the clear pulse: as in the original. The counter is a
+ * custom chip without a data sheet. 3.4 us are enough in one instrument, which says nothing about others. */
+#define DIGIT_US 83u
 
 #define GATE_FINE_LONG 10000u
 #define GATE_FINE_SHORT 1000u
@@ -93,6 +96,7 @@ static void start_gate(void)
     hal_write(REG_TIMER_CONTROL, CMD_SET_OUTPUT2);
     rfcounter_set_control(RF_CONTROL_RUN, 0); /* while this bit is set, the clear pulse does not arrive */
     hal_write(REG_RF_SELECT, SELECT_CLEAR);
+    hal_delay_us(DIGIT_US);
     hal_write(REG_RF_SELECT, 0);
     rfcounter_set_control(RF_CONTROL_RUN, RF_CONTROL_RUN);
     hal_write(REG_TIMER_CONTROL, CMD_ARM_COUNTER2);
@@ -162,6 +166,7 @@ uint8_t rfcounter_poll(double *hz)
     uint32_t count = 0, weight = 1;
     for (uint8_t digit = 0; digit < DIGITS; digit++) {
         hal_write(REG_RF_SELECT, (uint8_t)(digit << 4));
+        hal_delay_us(DIGIT_US);
         count += (uint32_t)(hal_read(REG_RF_DATA) & 0x0Fu) * weight;
         weight *= 10;
     }

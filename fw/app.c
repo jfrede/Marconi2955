@@ -1576,6 +1576,7 @@ uint8_t app_filter(void) { return app.transmit ? tx_filter() : app.filter; }
 uint8_t app_held(void) { return app.held; }
 uint8_t app_mod_off(void) { return app.mod.off; }
 uint8_t app_input_select(void) { return app.transmit ? tx_input_select() : !app.bnc_selected; }
+uint8_t app_is_duplex(void) { return app.duplex; }
 
 uint8_t app_sinad_mode(void)
 {

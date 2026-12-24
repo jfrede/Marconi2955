@@ -115,8 +115,38 @@ static int64_t relay_written_us = -1;
 static int64_t gate_after_relays_min_us;
 static int gates_after_relays, gate_running, gate_spoiled, spoiled_counts_read;
 
+/* While set, with the real-time model: the shortest time in us that a digit number of the RF counter stays before the
+ * digit is read, that its clear pulse lasts, and that the strobe of the receiver's tuning lasts. */
+static int watch_rf_lines;
+static uint64_t rf_select_at, rf_strobe_at;
+static unsigned digit_us_min, clear_us_min, strobe_us_min, digits_read, strobes;
+static unsigned shorter(unsigned us, uint64_t since)
+{
+    unsigned now = (unsigned)((clock_now() - since) * 2u / 5u); /* T-states of 0.4 us */
+
+    return now < us ? now : us;
+}
+static void note_rf_write(uint16_t addr, uint8_t value)
+{
+    if (addr == REG_RF_SELECT) {
+        if (m.io[REG_RF_SELECT - IO_BASE] == 0xF0u && value != 0xF0u)
+            clear_us_min = shorter(clear_us_min, rf_select_at);
+        rf_select_at = clock_now();
+    } else if (addr == REG_RF_CONTROL && ((value ^ m.io[REG_RF_CONTROL - IO_BASE]) & 1u)) {
+        if (value & 1u)
+            rf_strobe_at = clock_now();
+        else
+            strobe_us_min = shorter(strobe_us_min, rf_strobe_at);
+        strobes++;
+    }
+}
+
 uint8_t hal_read(uint16_t addr)
 {
+    if (watch_rf_lines && addr == REG_RF_DATA) {
+        digit_us_min = shorter(digit_us_min, rf_select_at);
+        digits_read++;
+    }
     if (watch_gate_after_relays && addr == REG_RF_DATA && gate_running) {
         spoiled_counts_read += gate_spoiled;
         gate_running = 0;
@@ -195,11 +225,20 @@ static void capture_level_write(uint16_t addr, uint8_t value)
  * pad counts as out here, and the socket that is left still has the generator. A pad that comes out and the
  * socket that gets the generator count at once, which gives the highest level. */
 #define RELAY_US 6000u
-static uint32_t pad_left_us, socket_left_us;
+/* The 40, 40 and 20 dB pads of the attenuator the instrument was built with have latching actuators: on one of them the
+ * pads were in after 10 to 24 ms. Here they take longer; a solid-state attenuator takes no time. */
+#define ACTUATOR_US 33000u
+static uint32_t pad_left_us, socket_left_us, actuator_left_us[3];
 static void note_relay_write(uint16_t addr, uint8_t value)
 {
     if (addr == REG_ATTEN && ((value ^ m.io[REG_ATTEN - IO_BASE]) & 0x10u))
         socket_left_us = RELAY_US;
+    for (unsigned i = 0; addr == REG_ATTEN && i < 3; i++) {
+        if (!(value & (0x80u >> i)))
+            actuator_left_us[i] = 0;
+        else if (!(m.io[REG_ATTEN - IO_BASE] & (0x80u >> i)))
+            actuator_left_us[i] = ACTUATOR_US;
+    }
     if (addr == REG_SYNTH_DATA && (value & 0x80u))
         pad_left_us = 0;
     else if (addr == REG_SYNTH_DATA && (m.io[REG_SYNTH_DATA - IO_BASE] & 0x80u))
@@ -216,6 +255,9 @@ static int socket_level(int bnc)
     uint8_t atten = m.io[REG_ATTEN - IO_BASE], dac = m.io[REG_LEVEL_DAC_HIGH - IO_BASE];
     int fine = 0;
 
+    for (unsigned i = 0; i < 3; i++)
+        if (actuator_left_us[i])
+            atten &= (uint8_t)~(0x80u >> i);
     if (((atten >> 4) & 1) != bnc && !socket_left_us)
         return SOCKET_OFF;
     while (fine < (int)LEVEL_TABLE_SIZE - 1 && level_table[fine] > dac)
@@ -260,6 +302,8 @@ static uint16_t last_written; /* the register written last */
 void hal_poke(uint16_t addr, uint8_t value)
 {
     last_written = addr;
+    if (watch_rf_lines)
+        note_rf_write(addr, value);
     if (watch_gate_after_relays)
         note_gate_after_relays(addr, value);
     if (level_trace)
@@ -286,6 +330,8 @@ static void delay(uint32_t us)
 {
     pad_left_us = less(pad_left_us, us);
     socket_left_us = less(socket_left_us, us);
+    for (unsigned i = 0; i < 3; i++)
+        actuator_left_us[i] = less(actuator_left_us[i], us);
     if (!m.rt.on)
         return;
     wait_for_bus();
@@ -327,7 +373,9 @@ void hal_delay_us(uint16_t us)
     if (level_trace)
         printf("wait %u us\n", us);
     snprintf(text, sizeof text, "%uus", us);
-    if (capture_level && !loading_dividers && last_written != REG_KEY_COLS) /* not the key scan's wait */
+    /* Not the waits of the key scan, of the RF counter and of the receiver's tuning. */
+    if (capture_level && !loading_dividers && last_written != REG_KEY_COLS && last_written != REG_RF_SELECT
+        && last_written != REG_RF_CONTROL)
         add_level_step(text);
 }
 
@@ -947,7 +995,8 @@ static void press_watched(const char *action, uint8_t code, int8_t knob)
 }
 
 /* Whatever changes the level, no socket may get more on the way than the higher of the levels
- * before and after, with the time the relays of the 10 dB pad and of the socket switch take. */
+ * before and after, with the time the relays of the 10 dB pad and of the socket switch and the actuators of the other
+ * pads take. */
 static void test_no_level_peaks(void)
 {
     static const uint8_t digits[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
@@ -1010,7 +1059,7 @@ static void check_level_steps(const char *expected, const char *what)
     check_text(level_steps, expected, what);
 }
 
-/* The attenuator switches with the waits of the original, but for the two relays, and always
+/* The attenuator switches with the waits of the original, but for those before the level is raised, and always
  * lowers the level before it moves the socket switch and raises the level after that. The pads are 40, 40 and 20 dB in
  * REG_ATTEN bits 7-5 and 10 dB on the synthesizer register; bit 4 is the socket switch. */
 static void test_attenuator_order(void)
@@ -1022,13 +1071,13 @@ static void test_attenuator_order(void)
     m.key_row = m.key_col = -1;
     m.eeprom[PARAM_POWER_ON_RECALL & 0x7FFu] = 0;
     CAPTURE_LEVEL(app_power_on());
-    check_level_steps("DAC 10dB-in 7000us E017=00 20ms E017=E0 1400us E017=C0 1400us 10dB-out 1400us DAC 35ms",
+    check_level_steps("DAC 10dB-in 7000us E017=00 20ms E017=E0 35ms E017=C0 1400us 10dB-out 1400us DAC 35ms",
                       "power-on: DAC at zero, pads out, all in, then -100 dBm");
 
     /* A device clear goes straight there: the pads do not all go out. */
     PRESS(KEY_SELECT, KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_3, KEY_0, KEY_DBM);
     CAPTURE_LEVEL(app_init());
-    check_level_steps("E017=B0 1400us E017=F0 1400us DAC E017=E0 7000us E017=C0 1400us 10dB-out 1400us 35ms",
+    check_level_steps("E017=B0 1400us E017=F0 1400us 35ms DAC E017=E0 7000us E017=C0 1400us 10dB-out 1400us 35ms",
                       "device clear from -30 dBm on the BNC socket");
     PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_9, KEY_9, KEY_DBM);
     app_init();
@@ -1037,7 +1086,7 @@ static void test_attenuator_order(void)
     /* A typed value lowers the level first: pads in and the DAC down, then pads out. */
     PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_5, KEY_9);
     CAPTURE_LEVEL(PRESS(KEY_DBM));
-    check_level_steps("E017=E0 1400us 10dB-in 7000us DAC E017=60 1400us E017=20 1400us 35ms",
+    check_level_steps("E017=E0 1400us 10dB-in 7000us 35ms DAC E017=60 1400us E017=20 1400us 35ms",
                       "typed -59 dBm: lower first");
 
     /* Hysteresis: from 30 dB, the knob keeps the step up to 40.9 dB. */
@@ -1049,7 +1098,7 @@ static void test_attenuator_order(void)
         app_knob(-1);
     /* Stepped down: lower first too, where the original raises first. */
     CAPTURE_LEVEL(app_knob(-1));
-    check_level_steps("E017=60 1400us E017=40 1400us 10dB-out 1400us DAC 35ms",
+    check_level_steps("E017=60 1400us 35ms E017=40 1400us 10dB-out 1400us DAC 35ms",
                       "knob down to -61 dBm: lower first");
     CAPTURE_LEVEL(app_knob(1));
     check_level_steps("DAC", "knob up to -60.9 dBm: the new step stays");
@@ -1057,17 +1106,17 @@ static void test_attenuator_order(void)
     /* A typed value has no hysteresis. */
     PRESS(KEY_MINUS, KEY_5, KEY_9, KEY_POINT, KEY_5, KEY_DBM, KEY_MINUS, KEY_6, KEY_0, KEY_POINT, KEY_5);
     CAPTURE_LEVEL(PRESS(KEY_DBM));
-    check_level_steps("E017=60 1400us E017=40 1400us 10dB-out 1400us DAC 35ms", "typed -60.5 dBm: the next step");
+    check_level_steps("E017=60 1400us 35ms E017=40 1400us 10dB-out 1400us DAC 35ms", "typed -60.5 dBm: the next step");
 
     /* Lower, then the socket, then raise: never above -45.5 dBm on either socket. */
     PRESS(KEY_MINUS, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_DBM);
     CAPTURE_LEVEL(PRESS(KEY_SELECT));
-    check_level_steps("E017=60 1400us DAC E017=70 7000us E017=50 1400us 35ms", "BNC socket: lower first");
+    check_level_steps("E017=60 1400us 35ms DAC E017=70 7000us E017=50 1400us 35ms", "BNC socket: lower first");
 
     /* The transmitter test parks the generator at 100 dB whatever the receiver test had; the
      * socket switch alone changes with SELECT. */
     CAPTURE_LEVEL(PRESS(KEY_TX));
-    check_level_steps("E017=D0 1400us E017=F0 1400us E017=E0 7000us DAC 35ms", "TX: 100 dB, lower first");
+    check_level_steps("E017=D0 1400us E017=F0 1400us 35ms E017=E0 7000us DAC 35ms", "TX: 100 dB, lower first");
     CAPTURE_LEVEL(PRESS(KEY_SELECT));
     check_level_steps("DAC E017=F0 7000us", "TX SELECT: only the socket, and the DAC as before");
     PRESS(KEY_SELECT);
@@ -4218,12 +4267,14 @@ static void test_af_output_at_power_on(void)
     check_value(LAST_REG(REG_ROUTING) & 0x70u, 0x30, "AF GEN OUTPUT after power-on: 1 mV per count, fixed source");
 }
 
-/* From here on the pads are in: see level_init, which has them out for a moment with the DAC at zero. */
+/* From here on the pads are in: see level_init, which has them out for a moment with the DAC at zero, and waits until
+ * they are in again. */
 static void watch_after_pads(void)
 {
     socket_peak[0] = socket_peak[1] = SOCKET_OFF;
     watch_peaks = 1;
 }
+static void pads_go_in(void) { delay_hook = watch_after_pads; }
 
 static void check_peaks(int allowed, const char *what)
 {
@@ -4247,7 +4298,7 @@ static void test_level_with_generators(void)
     memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
     memset(&m.eeprom[0x700], 0, sizeof calibration);
 
-    delay_hook = watch_after_pads;
+    delay_hook = pads_go_in;
     app_power_on();
     int level = socket_level(0);
     check_peaks(level, "power-on");
@@ -6421,6 +6472,57 @@ static void test_duplex_first_frequency(void)
     end_realtime();
 }
 
+/* The RF counter is a custom chip without a data sheet: its digits and its clear pulse get the time the original gives
+ * them, and so does the strobe of the receiver's tuning. */
+static void test_rf_counter_lines(void)
+{
+    power_on_realtime(1);
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    digit_us_min = clear_us_min = strobe_us_min = 1000000u;
+    digits_read = strobes = 0;
+    watch_rf_lines = 1;
+    rt_key(KEY_TX);
+    run_us(4000000);
+    watch_rf_lines = 0;
+    check_value(digits_read >= 9u && strobes >= 8u, 1, "the RF counter was read and the receiver tuned");
+    check_value(digit_us_min >= 83u, 1, "RF counter: a digit is read 83 us after its number");
+    check_value(clear_us_min >= 83u, 1, "RF counter: clear pulse of 83 us");
+    check_value(strobe_us_min >= 106u, 1, "receiver: tuning strobe of 106 us");
+    if (digit_us_min < 83u || clear_us_min < 83u || strobe_us_min < 106u)
+        printf("  shortest: %u, %u, %u us\n", digit_us_min, clear_us_min, strobe_us_min);
+    end_realtime();
+}
+
+/* IPn over GPIB has the numbers of the original: 0 BNC, 1 N; in DUPLEX 1 two port, 2 one port. The other number
+ * changes nothing. */
+static void test_gpib_input_select(void)
+{
+    static const char *const tests[] = {"RX", "TX"};
+
+    app_init();
+    for (unsigned i = 0; i < 2; i++) {
+        gpib_send_line(tests[i]);
+        gpib_send_line("IP1");
+        check_value(app_input_select(), 1, "IP1: N socket");
+        gpib_send_line("IP2");
+        check_value(app_input_select(), 1, "IP2 outside DUPLEX changes nothing");
+        gpib_send_line("IP0");
+        check_value(app_input_select(), 0, "IP0: BNC socket");
+        gpib_send_line("IP2");
+        check_value(app_input_select(), 0, "IP2 outside DUPLEX changes nothing, from BNC");
+    }
+    gpib_send_line("DX");
+    gpib_send_line("IP2");
+    check_row_has(15, "one port", 1, "DUPLEX, IP2: one port");
+    gpib_send_line("IP0");
+    check_row_has(15, "one port", 1, "DUPLEX, IP0 changes nothing");
+    gpib_send_line("IP1");
+    check_row_has(15, "two port", 1, "DUPLEX, IP1: two port");
+    gpib_send_line("IP1");
+    check_row_has(15, "two port", 1, "DUPLEX, IP1 again");
+    app_init();
+}
+
 /* S/N switches the modulation off and on again. While calling tones repeat, that put 1 kHz in the place of tones. */
 static void test_sn_beside_calling_tones(void)
 {
@@ -6761,6 +6863,8 @@ int main(int argc, char **argv)
         test_duplex_after_recall();
         test_duplex_follows_soon();
         test_duplex_first_frequency();
+    test_rf_counter_lines();
+    test_gpib_input_select();
         test_sn_beside_calling_tones();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
