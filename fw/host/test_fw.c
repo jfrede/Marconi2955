@@ -7645,6 +7645,83 @@ static void test_store_cut_short(void)
     poll_all();
 }
 
+/* SELECT in the transmitter test goes to the other socket, here one without a signal. The power of before stays until
+ * the first conversion there. The conversion that ran, read in the new range, gave a power that was at neither socket. */
+static void test_power_after_select(void)
+{
+    static const struct { double mw; uint8_t bnc; const char *power; } signals[] = {{5000.0, 0, "5.0W"}, {100.0, 1, "100mW"}};
+
+    for (size_t k = 0; k < sizeof signals / sizeof *signals; k++) {
+        for (uint32_t seed = 1; seed <= 16; seed++) {
+            char wrong[24] = "", what[80];
+            int gone_ms = -1;
+
+            power_on_realtime(seed);
+            machine_set_noise(&m, 5.0);
+            machine_set_rf_input(&m, 145500000u, signals[k].mw, signals[k].bnc);
+            machine_set_rf_modulation(&m, 3.0, 1000.0);
+            rt_key(KEY_TX);
+            if ((app_input_select() == 0) != signals[k].bnc)
+                rt_key(KEY_SELECT);
+            run_us(5000000u + seed * 10000u); /* another place in the cycle of the measurements */
+            snprintf(what, sizeof what, "%s, seed %u", signals[k].bnc ? "BNC to N" : "N to BNC", (unsigned)seed);
+            check_text(readings_get(READING_POWER), signals[k].power, what);
+            app_key(KEY_SELECT);
+            check_text(readings_get(READING_MOD_LEVEL), "", "no deviation of the other socket after SELECT");
+            for (int ms = 1; ms <= 500; ms++) {
+                const char *text = readings_get(READING_POWER);
+
+                run_us(1000);
+                if (!strcmp(text, signals[k].power))
+                    continue;
+                if (atof(text) == 0.0)
+                    gone_ms = gone_ms < 0 ? ms : gone_ms;
+                else if (!*wrong)
+                    snprintf(wrong, sizeof wrong, "%s", text);
+            }
+            check_text(wrong, "", what);
+            check_value(gone_ms > 0 && gone_ms <= 150, 1, "the power of the new socket after 150 ms");
+            end_realtime();
+        }
+    }
+}
+
+/* The same transmitter at both sockets, much weaker at the new one: neither the noise that there is while the pad is
+ * still in nor a count from the change of the socket is shown. */
+static void test_readings_after_select(void)
+{
+    for (uint32_t seed = 1; seed <= 6; seed++) {
+        char wrong_level[32] = "", wrong_freq[32] = "", what[48];
+
+        power_on_realtime(seed);
+        machine_set_noise(&m, 12.0);
+        machine_set_rf_input(&m, 145500000u, 5000.0, false);
+        machine_set_rf_modulation(&m, 3.0, 1000.0);
+        rt_key(KEY_TX);
+        if (app_input_select() == 0)
+            rt_key(KEY_SELECT);
+        run_us(5000000u + seed * 23000u);
+        check_text(readings_get(READING_MOD_LEVEL), "3.00kHz", "deviation of the strong signal at N");
+        machine_set_rf_input(&m, 145500000u, 0.05, true);
+        machine_set_rf_modulation(&m, 3.0, 1000.0);
+        app_key(KEY_SELECT);
+        for (int ms = 0; ms < 2000; ms++) {
+            const char *level = readings_get(READING_MOD_LEVEL), *freq = readings_get(READING_RF_COUNTER);
+
+            run_us(1000);
+            if (*level && (atof(level) < 2.8 || atof(level) > 3.3) && !*wrong_level)
+                snprintf(wrong_level, sizeof wrong_level, "%s after %d ms", level, ms);
+            if (fabs(atof(freq) - 145.5) > 0.0001 && !*wrong_freq)
+                snprintf(wrong_freq, sizeof wrong_freq, "%s after %d ms", freq, ms);
+        }
+        snprintf(what, sizeof what, "SELECT to a weak signal, seed %u", (unsigned)seed);
+        check_text(wrong_level, "", what);
+        check_text(wrong_freq, "", what);
+        check_value(*readings_get(READING_MOD_LEVEL) != 0, 1, what);
+        end_realtime();
+    }
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -7958,6 +8035,8 @@ int main(int argc, char **argv)
         test_silence_before_a_restart();
         test_signs_of_life_in_a_long_line();
         test_store_cut_short();
+        test_power_after_select();
+        test_readings_after_select();
         test_no_signal_from_other_test();
         test_readings_after_redraw();
         test_rf_resolution();

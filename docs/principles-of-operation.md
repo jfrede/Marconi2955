@@ -344,19 +344,20 @@ The transmitter measurement repeats these steps, one per poll:
 4. Select peak path and read power.
 5. Read the auxiliary input.
 
-After a change of test or demodulator the firmware waits until the circuits have settled, drops the
-last conversion and begins with the power. The peak detectors are off until then. They rise within
-milliseconds and fall with a time constant of 0.9 s, so they would hold the noise of the change for
-seconds. The first peaks are measured in the highest range. A reading is shown once a second cycle
-confirms it. As long as the peaks fall by more than 3 % from one cycle to the next, they still belong
-to the signal before the change; after 5 s they are taken in any case. Peaks at full scale do not
-count either while there is a higher range.
+After a change of test or demodulator, or of the socket with `SELECT`, the firmware waits until the
+circuits have settled, drops the last conversion and begins with the power. The peak detectors are
+off until then. They rise within milliseconds and fall with a time constant of 0.9 s, so they would
+hold the noise of the change for seconds. The first peaks are measured in the highest range. A
+reading is shown once a second cycle confirms it. As long as the peaks fall by more than 3 % from
+one cycle to the next, they still belong to the signal before the change; after 5 s they are taken
+in any case. Peaks at full scale do not count either while there is a higher range.
 
-The transmitter test and DUPLEX begin in power range 6, with the 20 dB pad in, for a strong
-transmitter. The pad is also in front of the RF counter and the measuring receiver. Behind it a weak
-transmitter is counted wrong, and the demodulator gives noise or nothing: on one instrument, 20 mW at
-145.5 MHz read as 210 MHz for a second. The power range goes down by one step per cycle, and range 3
-is the first without the pad. Until the pad is out, or the power needs no lower range:
+The transmitter test, also after `SELECT`, and DUPLEX begin in power range 6, with the 20 dB pad in,
+for a strong transmitter. The pad is also in front of the RF counter and the measuring receiver.
+Behind it a weak transmitter is counted wrong, and the demodulator gives noise or nothing: on one
+instrument, 20 mW at 145.5 MHz read as 210 MHz for a second. The power range goes down by one step
+per cycle, and range 3 is the first without the pad. Until the pad is out, or the power needs no
+lower range:
 
 - a reading of the RF counter counts only if it is within 5 kHz of the receiver's frequency,
 - the modulation readings stay empty.

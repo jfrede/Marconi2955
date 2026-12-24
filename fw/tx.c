@@ -1972,7 +1972,11 @@ uint8_t tx_key(uint8_t code)
         level_set_parked(tx.sel);
         rfcounter_search_after(RELAYS_SETTLE_US);
         draw_external_attenuator();
+        /* Another signal, so the measurement starts anew. The conversion that runs is of the old signal, in its range:
+         * read in the new range, 6 mW were up to 15 W. */
         tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
+        tx.pad_undecided = 1;
+        new_modulation(1);
         if (!tx.scope_shown) {
             for (uint8_t row = 18; row <= 31; row++)
                 for (uint8_t col = POWER_SCALE_COL; col <= POWER_UNIT_COL + 2u; col++)
