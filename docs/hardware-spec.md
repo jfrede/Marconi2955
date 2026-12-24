@@ -342,6 +342,10 @@ last byte of an answer. That last request must be dropped when the instrument is
 talker. Otherwise the first byte of the next answer is written while the controller still sends
 commands, and it never reaches the bus.
 
+Status 1, bit 2 says that a byte was lost. With several answers waiting, that happens after the end of
+each: the controller stops listening before it takes the talk address away, and the chip lets go of a
+byte it gets in between. As in the original, the firmware sends that byte again, except for LF and ETX.
+
 The GPIB interface is an option. The firmware checks whether the chip answers.
 
 ## Non-volatile memory

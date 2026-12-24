@@ -22,6 +22,7 @@
 
 #define GPIB_DI 0x01u
 #define GPIB_DO 0x02u
+#define GPIB_ERR 0x04u /* a byte was lost: nobody listened, or it came outside a transfer */
 #define GPIB_ADSC 0x01u
 #define GPIB_REMC 0x02u
 #define GPIB_REM 0x10u
@@ -32,6 +33,7 @@
 #define GPIB_STATUS_TALK 0x02u
 #define GPIB_STATUS_LISTEN 0x04u
 #define GPIB_BYTE_DELAY 400u
+#define GPIB_UNTALK_DELAY 1500u /* from the end of a line until an AR488 takes the talk address away: 0.6 ms */
 
 /* EE00 bit 7 is the line sync and paces screen writes: one line takes 64 us. */
 #define SYNC_HALF_PERIOD 80u
@@ -362,8 +364,16 @@ static void mem_write(void *ctx, uint16_t a, uint8_t v)
     case REG_GPIB_DATA:
         /* Addressed, but the controller still holds ATN: the first byte of the transfer goes lost, because the
          * chip asks for one as soon as it may send, and that one takes its place. */
-        if ((m->gpib_addr_status & GPIB_STATUS_TALK) && m->gpib_out_len == 0 && m->gpib_do_at)
+        if ((m->gpib_addr_status & GPIB_STATUS_TALK) && m->gpib_out_len == 0 && m->gpib_do_at) {
+            m->gpib_isr1 |= GPIB_ERR;
             break;
+        }
+        /* After the end of a line the controller stops listening before it takes the talk address away. The chip
+         * lets go of what it gets then and asks for more. */
+        if (m->gpib_line_done || !(m->gpib_addr_status & GPIB_STATUS_TALK)) {
+            m->gpib_isr1 |= GPIB_ERR | (m->gpib_addr_status & GPIB_STATUS_TALK ? GPIB_DO : 0u);
+            break;
+        }
         if (m->gpib_out_len < GPIB_BUFFER)
             m->gpib_out[m->gpib_out_len++] = v;
         if (v == '\n') {
@@ -696,6 +706,7 @@ size_t machine_gpib_read_line(machine *m, uint64_t max_cycles)
     m->gpib_do_at = m->cpu.cycles + GPIB_BYTE_DELAY;
     while (m->cpu.cycles < end && !m->gpib_line_done && !m->cpu.bad_opcode)
         machine_run(m, 100);
+    machine_run(m, GPIB_UNTALK_DELAY);
     m->gpib_addr_status = 0;
     m->gpib_isr2 |= GPIB_ADSC;
     m->gpib_do_at = 0;

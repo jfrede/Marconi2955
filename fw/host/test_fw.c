@@ -1771,6 +1771,8 @@ static void gpib_read_line(char *out, size_t size)
     m.gpib_do_at = m.cpu.cycles + 100;
     for (int i = 0; i < 60000 && !m.gpib_line_done; i++)
         poll_all();
+    for (int i = 0; i < 4; i++) /* an AR488 stops listening some time before it takes the talk address away */
+        poll_all();
     m.gpib_addr_status = 0;
     m.gpib_isr2 |= 0x01;
     m.gpib_do_at = 0;
@@ -7411,6 +7413,46 @@ static void test_refused_writes(void)
     poll_all();
 }
 
+/* One line may ask for several answers, and the controller reads them one by one. After each of them it stops listening
+ * before it takes the talk address away, and the chip loses what the talker sends meanwhile. */
+static void test_gpib_several_answers(void)
+{
+    static const uint8_t values[] = {184, 196, 199, 10, 10, 20, 5, 5, 0, 255, 7, 100};
+    static uint8_t saved[sizeof m.eeprom];
+    char command[128] = "", answer[64], want[8], what[64];
+    size_t used = 0, count = sizeof values;
+
+    memcpy(saved, m.eeprom, sizeof saved);
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    for (size_t i = 0; i < count; i++) {
+        m.eeprom[0x700u + i] = values[i];
+        used += (size_t)snprintf(command + used, sizeof command - used, "PE%u", 0xF700u + (unsigned)i);
+    }
+    for (int round = 0; round < 3; round++) {
+        gpib_send_line(command);
+        for (size_t i = 0; i < count; i++) {
+            gpib_read_line(answer, sizeof answer);
+            snprintf(want, sizeof want, "%u", values[i]);
+            snprintf(what, sizeof what, "twelve answers to one line, round %d, answer %u", round + 1, (unsigned)i + 1u);
+            check_text(answer, want, what);
+        }
+    }
+
+    /* What is left of a line goes with PG, also the character that was lost. */
+    gpib_send_line(command);
+    gpib_read_line(answer, sizeof answer);
+    gpib_send_line("PG");
+    gpib_send_line("PE63235");
+    gpib_read_line(answer, sizeof answer);
+    check_text(answer, "10", "nothing of the answers before PG");
+    memcpy(m.eeprom, saved, sizeof saved);
+    machine_gpib_set_remote(&m, false);
+    app_init();
+    poll_all();
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -7719,6 +7761,7 @@ int main(int argc, char **argv)
         test_modulation_beside_an_unsteady_counter();
         test_one_reading_moves_no_receiver();
         test_duplex_keeps_its_receiver();
+        test_gpib_several_answers();
         test_no_signal_from_other_test();
         test_readings_after_redraw();
         test_rf_resolution();

@@ -34,6 +34,7 @@
 #define ISR1_DATA_OUT 0x02u
 #define ISR1_DEVICE_CLEAR 0x08u
 #define ISR1_END 0x10u
+#define ISR1_ERROR 0x04u /* a byte was lost */
 #define ISR2_ADDRESS_CHANGE 0x01u
 #define ISR2_REMOTE_CHANGE 0x02u
 #define ISR2_LOCKOUT_CHANGE 0x04u
@@ -145,6 +146,8 @@ static struct {
     uint8_t present;
     uint8_t upper_case;
     uint8_t data_out_ready;
+    uint8_t last_sent; /* the byte the chip got last */
+    uint8_t byte_lost; /* and nobody took it */
     uint8_t end_byte;  /* EOS_LF, or EOS_ETX after the EX command */
     int16_t knob_count;
     uint8_t address;   /* from the switches on the GPIB board */
@@ -900,6 +903,8 @@ static void run_command(char first, char second)
         break;
     case ('P' << 8) | 'G':
         port()->output_head = port()->output_tail;
+        if (gpib.current == PORT_BUS)
+            gpib.byte_lost = 0;
         clear_read_status(gpib.current);
         break;
     case ('U' << 8) | 'C':
@@ -1167,6 +1172,8 @@ static void reset_port(uint8_t p)
     q->key_wanted = 0;
     if (p == PORT_SERIAL)
         gpib.serial_status = 0;
+    else
+        gpib.byte_lost = 0;
 }
 
 /* gpib.serial_open follows the serial port and is left alone here. */
@@ -1256,6 +1263,25 @@ static void receive_byte(uint8_t p, uint8_t byte)
     }
 }
 
+/* After an answer the controller stops listening before it takes the talk address away, and what the chip gets meanwhile
+ * is lost. It says so, and as in the original the byte is sent again, except for the end of a line. */
+static void send_byte(void)
+{
+    uint8_t again = gpib.byte_lost && gpib.last_sent != EOS_LF && gpib.last_sent != EOS_ETX;
+
+    gpib.byte_lost = 0;
+    if (!again) {
+        if (BUS.output_tail == BUS.output_head)
+            return;
+        gpib.last_sent = BUS.output[BUS.output_tail];
+        BUS.output_tail = (uint16_t)((BUS.output_tail + 1u) % OUTPUT_SIZE);
+        if (BUS.output_tail == BUS.output_head)
+            clear_read_status(PORT_BUS);
+    }
+    gpib.data_out_ready = 0;
+    hal_write(REG_DATA, gpib.last_sent);
+}
+
 static void poll_bus(void)
 {
     uint8_t isr1 = hal_read(REG_ISR1);
@@ -1267,9 +1293,12 @@ static void poll_bus(void)
         end_line(PORT_BUS);
     if (isr1 & ISR1_DATA_OUT)
         gpib.data_out_ready = 1;
+    if ((isr1 & ISR1_ERROR) && !gpib.talk_only)
+        gpib.byte_lost = 1;
     if (isr1 & ISR1_DEVICE_CLEAR) {
         BUS.input_len = 0;
         BUS.output_head = BUS.output_tail;
+        gpib.byte_lost = 0;
         app_init();
         return;
     }
@@ -1292,12 +1321,8 @@ static void poll_bus(void)
      * the next answer, before the bus is free, would be lost. */
     if (!gpib.talk_only && !(hal_read(REG_ADDR_MODE) & ADDR_TALKER)) {
         gpib.data_out_ready = 0;
-    } else if (gpib.data_out_ready && BUS.output_tail != BUS.output_head) {
-        gpib.data_out_ready = 0;
-        hal_write(REG_DATA, BUS.output[BUS.output_tail]);
-        BUS.output_tail = (uint16_t)((BUS.output_tail + 1u) % OUTPUT_SIZE);
-        if (BUS.output_tail == BUS.output_head)
-            clear_read_status(PORT_BUS);
+    } else if (gpib.data_out_ready) {
+        send_byte();
     }
 }
 
