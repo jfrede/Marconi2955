@@ -297,9 +297,24 @@ word = offset * 0.00376 / n
 
 In automatic mode, the firmware tunes to whatever the RF counter measures. It retunes once two
 readings in a row are more than 5 kHz away and agree within 1 kHz, or after three readings in a
-row that are more than 5 kHz away. After two that agree, the modulation readings start anew, as after
-a change of test, because the demodulator gave noise or nothing until then. In manual mode you enter
-the frequency, and the screen shows the offset of the measured signal from it.
+row that are more than 5 kHz away. In manual mode you enter the frequency, and the screen shows the
+offset of the measured signal from it.
+
+### Until the receiver is there
+
+The local oscillator (11.5 to 13.8 MHz) follows its tuning word slowly, and the CPU cannot read whether
+it has got there. On one instrument, the IF was away for 0.6 s per MHz of the oscillator's change. Then
+it swung for another 0.2 to 0.7 s: the power came and went, and the demodulator gave bursts of up to
+12 kHz. How far the oscillator has to go does not follow from the frequency. From 68.85 to 68.95 MHz it
+crosses its whole range, because another harmonic is used.
+
+The power is measured at the IF, so it shows when the receiver is there. After every change of the
+tuning word the modulation readings stay empty and the peak detectors are off, until three readings of
+the power in a row agree within a sixteenth. Without a signal this ends after 5 s. Then the modulation
+readings start anew, as after a change of test.
+
+This does not apply when the receiver follows readings of the RF counter that do not agree, as it may
+then be retuned again and again. Nor does it apply in the self test, which has waits of its own.
 
 ### RF counter
 
@@ -392,8 +407,9 @@ demodulator starts the transmitter's turn again.
 
 The transmitter's first turn is longer. It goes on until there is a modulation reading and the power
 range stands, but for no more than 1.5 s, as the receiver has to be measured too. The same holds for
-the first turn after a change of demodulator, and after the receiver has followed the transmitter to
-another frequency.
+the first turn after a change of demodulator, and after the receiver has got to another frequency. While
+it is on its way there, the turns go on, but the transmitter's is as long as a first one once there is
+power at the IF.
 
 The audio counter has the demodulated signal during the transmitter's turn and AF INPUT during the
 receiver's. `FREQ` is the transmitter's: counting starts when the circuits have settled after the

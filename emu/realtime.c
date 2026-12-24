@@ -351,6 +351,25 @@ static void generator_modulation(const machine *m, rf_signal *s)
 #define RECEIVER_IF_HZ 110e3
 #define RECEIVER_IF_WIDTH_HZ 20e3
 
+/*
+ * The loop of its oscillator compares at 265 Hz and is slow. On one instrument, with changes of the oscillator by 9 kHz
+ * to 2.3 MHz, the IF was away for 0.6 s per MHz. Then the oscillator swung about its new frequency for another 0.2 to
+ * 0.7 s: the IF and with it the power came and went, and the demodulator gave bursts of up to 12 kHz. The change may be
+ * large from one channel to the next, where the harmonic changes.
+ * Assumed: the shape of the swing, and what passes the filters of the IF.
+ */
+#define RECEIVER_SLEW_T (0.6e-6 * MACHINE_CPU_HZ) /* T-states per Hz */
+#define RECEIVER_SWING_HZ 40e3
+#define PI 3.14159265358979
+#define RECEIVER_SWING_PERIOD_T TICKS(400000)
+#define RECEIVER_SWING_T TICKS(150000)
+#define RECEIVER_STILL_HZ 20.0
+#define RECEIVER_STEP_T TICKS(1000)
+#define RECEIVER_PASS_LOW_HZ 100e3
+#define RECEIVER_PASS_HIGH_HZ 500e3
+#define RECEIVER_BURST_KHZ 12.0
+#define RECEIVER_SILENT 0.01                      /* with less of the signal at the IF than this there are no bursts */
+
 static bool one_port(const machine *m)
 {
     return !(reg(m, REG_ATTEN) & ATTEN_POWER_RANGE);
@@ -405,14 +424,36 @@ static double counter_mw(machine *m)
     return reg(m, REG_RF_CONTROL) & RF_CONTROL_POWER_RANGE ? mw : mw / COUNTER_PAD_FACTOR;
 }
 
-static double receiver_hz(const machine *m)
+/* The frequency its loop goes to; 0 when it was not programmed. */
+static double receiver_mix_hz(const machine *m)
 {
     double mix = RECEIVER_REFERENCE_HZ * pll_ratio(m->rt.receiver_pll);
 
+    return mix > 0.0 ? fmin(fmax(mix, RECEIVER_MIX_LOW_HZ), RECEIVER_MIX_HIGH_HZ) : 0.0;
+}
+
+static double receiver_hz(const machine *m)
+{
+    double mix = receiver_mix_hz(m);
+
     if (mix <= 0.0)
         return 0.0;
-    mix = fmin(fmax(mix, RECEIVER_MIX_LOW_HZ), RECEIVER_MIX_HIGH_HZ);
+    mix += m->rt.receiver_error_hz;
     return reg(m, REG_RF_CONTROL) & RECEIVER_LOW_BAND ? mix : RECEIVER_OFFSET_HZ + mix;
+}
+
+static void receiver_moves(realtime_model *rt, uint64_t at)
+{
+    double step = rt->receiver_step_hz, since = (double)(at - rt->receiver_changed_at), slew = fabs(step) * RECEIVER_SLEW_T;
+
+    if (since < slew) {
+        rt->receiver_error_hz = step * (1.0 - since / slew);
+        return;
+    }
+    double swing = copysign(fmin(fabs(step), RECEIVER_SWING_HZ), -step) * exp(-(since - slew) / RECEIVER_SWING_T);
+
+    rt->receiver_moves = fabs(swing) > RECEIVER_STILL_HZ;
+    rt->receiver_error_hz = rt->receiver_moves ? swing * sin(2.0 * PI * (since - slew) / RECEIVER_SWING_PERIOD_T) : 0.0;
 }
 
 /* The IF from the nearest harmonic; without a signal or an oscillator there is none. */
@@ -425,18 +466,41 @@ static double receiver_if_hz(machine *m)
     return fabs(fmax(1.0, floor(hz / oscillator + 0.5)) * oscillator - hz);
 }
 
+/* The part of the signal that is at the IF. */
+static double receiver_passes(machine *m)
+{
+    double hz = receiver_if_hz(m);
+
+    if (counter_mw(m) < RECEIVER_NEEDS_MW)
+        return 0.0;
+    if (!m->rt.receiver_moves)
+        return fabs(hz - RECEIVER_IF_HZ) < RECEIVER_IF_WIDTH_HZ ? 1.0 : 0.0;
+    return hz < RECEIVER_PASS_LOW_HZ ? pow(hz / RECEIVER_PASS_LOW_HZ, 3.0)
+                                     : (hz > RECEIVER_PASS_HIGH_HZ ? pow(RECEIVER_PASS_HIGH_HZ / hz, 3.0) : 1.0);
+}
+
 static bool receiver_tuned(machine *m)
 {
-    return fabs(receiver_if_hz(m) - RECEIVER_IF_HZ) < RECEIVER_IF_WIDTH_HZ && counter_mw(m) >= RECEIVER_NEEDS_MW;
+    return !m->rt.receiver_moves && receiver_passes(m) > 0.0;
 }
 
 /* E005 carries a word for the receiver's PLL only while the RF counter does not drive those lines. */
 static void receiver_word(machine *m)
 {
+    realtime_model *rt = &m->rt;
     uint8_t control = reg(m, REG_RF_CONTROL);
+    double before = receiver_mix_hz(m), after;
 
-    if ((control & RECEIVER_STROBE) && (control & COUNTER_BUS_OFF))
-        pll_write(m->rt.receiver_pll, reg(m, REG_RF_SELECT));
+    if (!(control & RECEIVER_STROBE) || !(control & COUNTER_BUS_OFF))
+        return;
+    pll_write(rt->receiver_pll, reg(m, REG_RF_SELECT));
+    after = receiver_mix_hz(m);
+    if (after == before)
+        return;
+    rt->receiver_step_hz = (before > 0.0 ? before + rt->receiver_error_hz : RECEIVER_MIX_LOW_HZ) - after;
+    rt->receiver_error_hz = rt->receiver_step_hz;
+    rt->receiver_changed_at = m->cpu.cycles;
+    rt->receiver_moves = true;
 }
 
 /* ---- demodulator, voltmeter and ADC --------------------------------------------------------- */
@@ -517,10 +581,11 @@ typedef struct {
 static audio demodulated(machine *m)
 {
     const rf_signal *s = measured_signal(m);
+    double passes = receiver_passes(m);
     audio a = {0};
 
-    if (!receiver_tuned(m)) {
-        double highest = m->rt.noise_khz * VOLTS_PER_KHZ;
+    if (passes < 1.0) {
+        double highest = (passes > RECEIVER_SILENT ? RECEIVER_BURST_KHZ : m->rt.noise_khz) * VOLTS_PER_KHZ;
 
         a.volts = highest / NOISE_CREST;
         a.notch_volts = machine_notch_volts(0.0, 0.0, a.volts);
@@ -590,7 +655,7 @@ static void voltmeter_line(machine *m, double *rms, double *peak)
 
     *rms = *peak = 0.0;
     if (path & PATH_POWER) {
-        *rms = *peak = receiver_tuned(m) ? machine_power_counts(m, measured_signal(m)->mw) : 0.0;
+        *rms = *peak = receiver_passes(m) * machine_power_counts(m, measured_signal(m)->mw);
     } else if (volts_per_count > 0.0) {
         audio a = filtered(m);
 
@@ -752,9 +817,20 @@ static void analog_run(machine *m)
 
     if (!elapsed)
         return;
+    while (rt->receiver_moves && elapsed) {
+        uint64_t step = elapsed < RECEIVER_STEP_T ? elapsed : RECEIVER_STEP_T;
+
+        detectors_run(m, step);
+        period_run(m, step);
+        rt->analog_at += step;
+        elapsed -= step;
+        receiver_moves(rt, rt->analog_at);
+    }
     rt->analog_at = m->cpu.cycles;
-    detectors_run(m, elapsed);
-    period_run(m, elapsed);
+    if (elapsed) {
+        detectors_run(m, elapsed);
+        period_run(m, elapsed);
+    }
     if (m->cpu.cycles >= rt->noise_until) {
         rt->noise_until = m->cpu.cycles + NOISE_T;
         rt->noise_peak = random_between(rt, NOISE_PEAK_LOW, 1.0);
@@ -1409,11 +1485,28 @@ void machine_set_gate(machine *m, gate_state state)
     c->out = state == GATE_STOPPED_CLOSED || state == GATE_DELAY || state == GATE_FIRST_TC;
 }
 
+/* Whether the receiver is tuned to the signal once its oscillator stands still. */
+static bool receiver_set(machine *m)
+{
+    realtime_model *rt = &m->rt;
+    double error = rt->receiver_error_hz;
+    bool moves = rt->receiver_moves, set;
+
+    rt->receiver_error_hz = 0.0;
+    rt->receiver_moves = false;
+    set = receiver_tuned(m);
+    rt->receiver_error_hz = error;
+    rt->receiver_moves = moves;
+    return set;
+}
+
 void machine_get_state(machine *m, machine_state *state)
 {
     rf_signal generator;
 
     rt_run(m);
+    if (m->rt.receiver_moves)
+        analog_run(m);
     generator_modulation(m, &generator);
     const rf_signal *s = measured_signal(m);
     *state = (machine_state){
@@ -1428,6 +1521,7 @@ void machine_get_state(machine *m, machine_state *state)
         .signal_mw = s->mw,
         .if_hz = receiver_if_hz(m),
         .receiver_tuned = receiver_tuned(m),
+        .receiver_set = receiver_set(m),
         .pad_in = !(reg(m, REG_RF_CONTROL) & RF_CONTROL_POWER_RANGE),
         .gate_open = !m->rt.gate.out,
         .gate_running = m->rt.gate.armed,

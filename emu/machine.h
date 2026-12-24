@@ -174,6 +174,7 @@ typedef struct {
     double signal_hz, signal_mw;     /* the signal measured now, mW at the power detector */
     double if_hz;                    /* the receiver's IF for it; 110 kHz when tuned exactly */
     bool receiver_tuned;
+    bool receiver_set;               /* it is, or will be as soon as its oscillator has got there */
     bool pad_in;                     /* the 20 dB pad in front of RF counter and receiver */
     bool gate_open, gate_running;    /* counter 2 */
     realtime_counts counts;

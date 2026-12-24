@@ -125,6 +125,10 @@ typedef struct {
 
     divider_chain chain;
     uint8_t receiver_pll[8], af_pll[8]; /* latches of the two MC145145 */
+    double receiver_step_hz;         /* how far its oscillator stood from the new frequency at the last change, and when */
+    uint64_t receiver_changed_at;
+    double receiver_error_hz;        /* how far it stands from it now */
+    bool receiver_moves;
 
     key_contact keys[KEY_CONTACTS];
     bool key_line;                   /* a row is pulled low */

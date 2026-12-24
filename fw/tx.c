@@ -111,6 +111,10 @@
 #define RETUNE_READINGS 3u
 #define STEADY_HZ 1000.0 /* two readings of a transmitter are closer than this, noise is not */
 #define STARTUP_TUNE_HZ 300000000.0
+#define RECEIVER_THERE_READINGS 3u /* so many readings of the power in a row agree once the receiver is there */
+#define RECEIVER_MOVE_MS 5000u     /* without power it counts as there after this time; measured: up to 2.4 s */
+#define POWER_SAME_PART 16u        /* readings agree when they differ by no more than this part and a count */
+#define POWER_PRESENT_COUNTS 10u   /* in the lowest range: above the rest of the meter, below what the RF counter needs */
 
 /* Receiver tuning, from the local oscillator and IF plan. */
 #define TUNE_OFFSET_HZ 110000.0
@@ -210,7 +214,13 @@ static struct {
     uint8_t have_measurement;
     double counted_hz; /* the last reading of the RF counter, also one that does not count; 0 = none yet */
     uint8_t steady; /* the last two of them agree */
-    uint8_t retuned; /* after two that agree: what the demodulator gave before does not count any more */
+    uint8_t retuned; /* what the demodulator gave before does not count any more */
+    /* The oscillator of the receiver is slow. After a change there is no IF, then the IF swings and the demodulator gives
+     * bursts of noise, for up to 2 s together. The power is measured at the IF too: once it stands, so does the IF. */
+    uint8_t receiver_moves;
+    uint32_t moved_at; /* in ms */
+    uint16_t tuning_word;
+    uint8_t same_power, last_power_adc;
     uint8_t sideband;     /* SIDEBAND_*: with AM, the carrier is shown instead of the frequency counted */
 
     uint8_t scope_shown;
@@ -362,6 +372,12 @@ static void tune_receiver(double hz)
     tx.tuned_hz = hz;
     for (uint8_t nibble = 0; nibble < 4; nibble++)
         strobe_tuning_word((uint8_t)(((word >> (nibble * 4u)) & 0x0Fu) | (nibble << 4)));
+    if (word != tx.tuning_word && !tx.selftest) { /* that has its own times */
+        tx.receiver_moves = tx.retuned = 1;
+        tx.moved_at = hal_millis();
+        tx.same_power = 0;
+    }
+    tx.tuning_word = word;
 }
 
 static uint8_t receiver_is_on(double hz)
@@ -380,6 +396,7 @@ static void follow_transmitter(double hz)
             tune_receiver(hz);
             tx.retune_left = RETUNE_READINGS;
             tx.retuned = tx.steady;
+            tx.receiver_moves &= tx.steady; /* otherwise it may never stand still */
         }
     } else {
         tx.retune_left = RETUNE_READINGS;
@@ -446,7 +463,8 @@ static uint8_t mod_range_bottom(void)
 
 /* From the two peaks of one pass. The peak detectors take seconds to fall, so after a change they still have the signal
  * before, or the noise of the change. A reading counts once a second pass shows that the peaks do not fall any more: a
- * lower range raises those of the new signal only. Nor does a full scale count where there is a higher range. */
+ * lower range raises those of the new signal only. Nor does a full scale count where there is a higher range, or
+ * anything while the receiver moves. */
 static void update_modulation(void)
 {
     double factor = meter_volts_per_count(tx.peak_range);
@@ -458,8 +476,9 @@ static void update_modulation(void)
     uint8_t clipped = peak == PEAK_FULL_SCALE && tx.peak_range < MOD_RANGE_TOP;
 
     tx.last_peak = peak;
-    if (tx.mod_outdated && (falling || clipped || tx.pad_undecided)
-        && (uint32_t)(hal_millis() - tx.outdated_at) < PEAK_FALL_MS)
+    if (tx.receiver_moves
+        || (tx.mod_outdated && (falling || clipped || tx.pad_undecided)
+            && (uint32_t)(hal_millis() - tx.outdated_at) < PEAK_FALL_MS))
         return;
     tx.mod_level = meter_smooth(&tx.mod_filter, average * factor * scale);
     tx.mod_peak_pos = tx.peak_pos * factor * scale;
@@ -480,6 +499,26 @@ static void update_power(void)
     else
         tx.power_mw *= pow(10.0, (level_socket_loss(tx.sel == 0) - POWER_CALIBRATED_LOSS) / 100.0);
     tx.new_readings = 1;
+}
+
+/* After each reading of the power. Once the receiver has got there, the modulation starts anew. */
+static void watch_receiver(void)
+{
+    uint8_t change = tx.power_adc > tx.last_power_adc ? tx.power_adc - tx.last_power_adc : tx.last_power_adc - tx.power_adc;
+
+    tx.last_power_adc = tx.power_adc;
+    if (!tx.receiver_moves)
+        return;
+    if (tx.power_adc < POWER_PRESENT_COUNTS || next_power_range() != tx.power_range)
+        tx.same_power = 0;
+    else if (change > tx.power_adc / POWER_SAME_PART + 1u)
+        tx.same_power = 1;
+    else
+        tx.same_power++;
+    if (tx.same_power >= RECEIVER_THERE_READINGS || (uint32_t)(hal_millis() - tx.moved_at) >= RECEIVER_MOVE_MS) {
+        tx.receiver_moves = 0;
+        tx.retuned = 1;
+    }
 }
 
 static void select_power_range(void)
@@ -602,13 +641,14 @@ static void measurement_step(void)
         break;
     case STEP_POWER:
         meter_select_path(PATH_PEAK);
-        meter_set_peak_hold(0);
+        meter_set_peak_hold(tx.receiver_moves);
         tx.pending_peak_range = meter_adjust_range(tx.peak_pos, tx.peak_range, mod_range_bottom(), MOD_RANGE_TOP);
         meter_select_range(tx.pending_peak_range);
         tx.power_adc = adc_read_and_start(ADC_AUX);
         tx.power_range = tx.pending_power_range;
         if (tx.power_range <= POWER_RANGE_NO_PAD || next_power_range() >= tx.power_range)
             tx.pad_undecided = 0;
+        watch_receiver();
         update_power();
         tx.step = STEP_AUX;
         break;
@@ -623,7 +663,7 @@ static void measurement_step(void)
 
 static uint8_t poll_mod_freq(void)
 {
-    if (afcounter_outdated() && tx.pad_undecided) {
+    if (afcounter_outdated() && (tx.pad_undecided || tx.receiver_moves)) {
         afcounter_restart();
         return 0;
     }
@@ -2318,13 +2358,15 @@ static void duplex_go_transmitter(void);
 static void duplex_new_modulation(uint8_t update_display)
 {
     outdate_modulation();
-    duplex_first_turn = 1;
     afcounter_new_signal();
     if (update_display) {
         clear_modulation_readings();
         duplex_draw_modulation();
         duplex_draw_counter();
     }
+    if (tx.receiver_moves)
+        return; /* the turns go on, and the next call comes when it is there */
+    duplex_first_turn = 1;
     if (duplex_on_transmitter)
         duplex_go_transmitter(); /* this turn has peaks of the signal before */
 }
@@ -2354,19 +2396,23 @@ static void duplex_go_transmitter(void)
 {
     duplex_on_transmitter = 1;
     duplex_passes = duplex_counting = 0;
+    duplex_turn_at = hal_millis();
     meter_duplex_measure_transmitter(tx.pending_peak_range);
     if (duplex_first_turn) {
-        duplex_turn_at = hal_millis();
         start_passes();
         return;
     }
+    if (tx.receiver_moves)
+        meter_set_peak_hold(1);
     tx.step = STEP_AUX;
     adc_start(ADC_AUX);
 }
 
 static uint8_t duplex_turn_goes_on(void)
 {
-    return duplex_first_turn && (tx.mod_outdated || next_power_range() != tx.power_range)
+    uint8_t receiver_comes = tx.receiver_moves && tx.power_adc >= POWER_PRESENT_COUNTS;
+
+    return (duplex_first_turn || receiver_comes) && (tx.mod_outdated || next_power_range() != tx.power_range)
            && (uint32_t)(hal_millis() - duplex_turn_at) < DUPLEX_FIRST_TURN_MS;
 }
 
@@ -2426,7 +2472,7 @@ void tx_selftest_begin(void)
     /* Without the 20 dB pad, which would keep the first signal from the RF counter. */
     tx.power_range = tx.pending_power_range = POWER_RANGE_NO_PAD;
     apply_power_range(POWER_RANGE_NO_PAD);
-    tx.pad_undecided = duplex_first_turn = 0;
+    tx.pad_undecided = tx.receiver_moves = duplex_first_turn = 0;
     duplex_go_transmitter();
 }
 

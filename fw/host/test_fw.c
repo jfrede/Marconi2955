@@ -2200,7 +2200,7 @@ static void test_mod_reading_after_demodulator_change(void)
     char line[32];
 
     app_init();
-    poll_all();
+    run_us(5000000); /* the receiver, which goes back to where it is after power-on, has got there */
     machine_gpib_set_remote(&m, true);
     gpib_send_line("TXFM");
     for (int i = 0; i < 2000; i++)
@@ -3229,6 +3229,8 @@ static void bench_tune(unsigned n, unsigned r, uint8_t control)
     }
 }
 
+#define BENCH_RECEIVER_US 3000000 /* until the receiver's oscillator stands still, also after its longest way */
+
 /* The hold register of counter 3; with save, the running count is copied to it first. */
 static uint16_t bench_period(int save)
 {
@@ -3253,10 +3255,12 @@ static void test_model_receiver(void)
     check_value(bench_state().receiver_tuned, 0, "model: the receiver before it is programmed");
 
     bench_tune(2590, 500, 0x08); /* 13.2375 MHz; the 11th harmonic is 112.5 kHz above the signal */
+    check_value(bench_state().receiver_tuned, 0, "model: the receiver just programmed");
+    check_value(bench_state().receiver_set, 1, "model: where the receiver just programmed goes to");
+    bench_wait(BENCH_RECEIVER_US);
     check_near(bench_state().receiver_hz, 13237500, 1, "model: oscillator of the receiver");
     check_near(bench_state().if_hz, 112500, 1, "model: IF of the receiver");
     check_value(bench_state().receiver_tuned, 1, "model: the receiver is tuned");
-    bench_wait(65000);
     check_value(bench_convert(ADC_PEAK), 30, "model: 3 kHz deviation");
     bench_write(REG_RANGE_E3E, 0x11); /* the power meter, with the pad out; peak detectors switched off */
     bench_write(REG_RANGE_E3D, 0x82);
@@ -3264,7 +3268,7 @@ static void test_model_receiver(void)
     check_near(bench_convert(ADC_RMS_INPUT), 165, 2, "model: 20 mW, tuned");
 
     bench_tune(2600, 500, 0x08); /* an IF of 250 kHz */
-    bench_wait(130000);
+    bench_wait(BENCH_RECEIVER_US);
     check_value(bench_state().receiver_tuned, 0, "model: the receiver is tuned beside the signal");
     check_value(bench_convert(ADC_RMS_INPUT), 0, "model: power, not tuned");
     bench_write(REG_RANGE_E3D, 0x80);
@@ -3281,9 +3285,81 @@ static void test_model_receiver(void)
 
     /* 20 dB less reach the receiver with the pad in: enough of 20 mW, not of 1 mW. */
     bench_tune(2590, 500, 0x00);
+    bench_wait(BENCH_RECEIVER_US);
     check_value(bench_state().receiver_tuned, 1, "model: 20 mW behind the pad");
     machine_set_rf_input(&bench, 145500000, 1.0, false);
     check_value(bench_state().receiver_tuned, 0, "model: 1 mW behind the pad");
+}
+
+/* What the instrument does after the receiver was tuned to another frequency: first nothing, for 0.6 s per MHz of its
+ * oscillator, then for some tenths of a second a power that comes and goes, and bursts from the demodulator. */
+static void test_model_receiver_moves(void)
+{
+    static const struct {
+        unsigned from, to;    /* times 1.25 kHz above 10 MHz */
+        uint32_t hz;
+        double away, measured; /* ms: without power at least; until the demodulator was right on the instrument */
+        const char *name;
+    } cases[] = {
+        {2590, 2828, 433000000u, 170.0, 680.0, "13.24 to 13.54 MHz"},
+        {1208, 3028, 82600000u, 1200.0, 1920.0, "11.51 to 13.79 MHz"}, /* some harmonics pass on the way */
+        {3028, 1208, 68950000u, 1200.0, 1550.0, "13.79 to 11.51 MHz"},
+    };
+
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+        double away = 0.0, still = 0.0, at = 0.0;
+        unsigned changes = 0;
+        uint8_t full, before = 0;
+        uint64_t start;
+        char what[128];
+
+        bench_power_on(1);
+        machine_set_noise(&bench, 0.0);
+        bench_write(REG_ATTEN, 0x18);
+        bench_write(REG_AF_FILTER, 0x82);
+        bench_write(REG_RANGE_E3D, 0x82); /* the power meter */
+        bench_write(REG_RANGE_E3E, 0x11);
+        machine_set_rf_input(&bench, cases[c].hz, 20.0, false);
+        machine_set_rf_modulation(&bench, 3.0, 1000.0);
+        bench_tune(cases[c].to, 500, 0x08);
+        bench_wait(BENCH_RECEIVER_US);
+        full = bench_convert(ADC_RMS_INPUT);
+        bench_tune(cases[c].from, 500, 0x08);
+        bench_wait(BENCH_RECEIVER_US);
+        bench_tune(cases[c].to, 500, 0x08);
+        start = bench.cpu.cycles;
+        while (at < 3000.0) {
+            double last = at;
+            uint8_t power, there;
+
+            bench_wait(700);
+            power = bench_convert(ADC_RMS_INPUT);
+            at = (double)(bench.cpu.cycles - start) / ticks(1000);
+            there = power > full / 2u;
+            if (!there)
+                away += at - last;
+            changes += there != before;
+            before = there;
+            if (abs(power - full) > 1)
+                still = at;
+        }
+        snprintf(what, sizeof what, "model: receiver from %s: no power for %.0f ms, %u changes, still after %.0f ms",
+                 cases[c].name, away, changes, still);
+        check_value(full > 100u && away > cases[c].away && changes >= 3u && fabs(still / cases[c].measured - 1.0) < 0.25,
+                    1, what);
+
+        bench_write(REG_RANGE_E3D, 0x80); /* the same way once more for the peak detectors, 0.1 kHz per step */
+        bench_write(REG_RANGE_E3E, 0x10);
+        bench_tune(cases[c].from, 500, 0x08);
+        bench_wait(BENCH_RECEIVER_US * 2);
+        bench_tune(cases[c].to, 500, 0x08);
+        bench_wait(1000.0 * still);
+        snprintf(what, sizeof what, "model: receiver from %s: peaks of the bursts", cases[c].name);
+        check_value(bench_convert(ADC_PEAK) > 50u, 1, what);
+        bench_wait(BENCH_RECEIVER_US * 2);
+        snprintf(what, sizeof what, "model: receiver from %s: 3 kHz deviation in the end", cases[c].name);
+        check_value(bench_convert(ADC_PEAK), 30, what);
+    }
 }
 
 /* The peak detectors rise within milliseconds and fall within seconds. Bit 0 of E03E switches them off,
@@ -3296,6 +3372,8 @@ static void test_model_peak_detectors(void)
     bench_write(REG_RANGE_E3D, 0x80);
     bench_write(REG_RANGE_E3E, 0x10);
     bench_tune(2590, 500, 0x08);
+    machine_set_noise(&bench, 0.0);
+    bench_wait(BENCH_RECEIVER_US);
     machine_set_rf_input(&bench, 145500000, 20.0, false);
     machine_set_rf_modulation(&bench, 10.0, 1000.0);
     bench_write(REG_RANGE_E3D, 0x81);
@@ -4087,7 +4165,7 @@ static void test_transmitter_settings_kept(void)
     rt_key(KEY_HOLD_DISPLAY);
     run_us(200000);
     check_value(app_is_transmit(), 1, "transmitter test after the self test");
-    check_value(rt_state().receiver_tuned, 1, "receiver tuned again after the self test");
+    check_value(rt_state().receiver_set, 1, "receiver tuned again after the self test");
     end_realtime();
 }
 
@@ -5320,6 +5398,7 @@ static void test_screen_sends_changes_only(void)
         unsigned written, changed;
 
         open_knob_screen(i);
+        run_us(5000000); /* the receiver has got to its frequency after power-on */
         screen_snapshot(before);
         screen_char_writes = 0;
         for (int n = 0; n < 1000; n++)
@@ -6418,7 +6497,7 @@ static void test_duplex_follows_soon(void)
     machine_set_rf_modulation(&m, 3.0, 1000.0);
     rt_key(KEY_DUPLEX);
     run_us(1700000);
-    check_value(rt_state().receiver_tuned, 1, "DUPLEX: receiver tuned after two readings");
+    check_value(rt_state().receiver_set, 1, "DUPLEX: receiver tuned after two readings");
     run_us(2000000);
     check_near(reading_value(READING_POWER), 1.0, 0.03, "DUPLEX: power of a transmitter it had to find");
     rt_key(KEY_RX);
@@ -6434,7 +6513,7 @@ static void test_duplex_follows_soon(void)
     machine_set_rf_input(&m, 145500000u, 1000.0, false);
     rt_key(KEY_DUPLEX);
     run_us(1700000);
-    check_value(rt_state().receiver_tuned, 1, "DUPLEX after a transmitter test at 100 MHz: receiver tuned");
+    check_value(rt_state().receiver_set, 1, "DUPLEX after a transmitter test at 100 MHz: receiver tuned");
     end_realtime();
 }
 
@@ -6785,72 +6864,218 @@ static void test_readings_of_a_weak_transmitter(void)
     end_realtime();
 }
 
-/* Once the receiver has followed a transmitter to another frequency, its modulation is measured anew. LEVEL went on with
- * the noise from before, or with what the lowest range can show, and was right only seconds later. */
+/* The ways to another frequency of the receiver. */
+typedef enum { WAY_BEFORE, WAY_RUNNING, WAY_TYPED, WAY_BACK } receiver_way;
+
+static void type_transmitter_mhz(uint32_t hz)
+{
+    static const uint8_t digits[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
+    char text[12];
+
+    snprintf(text, sizeof text, "%u.%02u", (unsigned)(hz / 1000000u), (unsigned)(hz % 1000000u / 10000u));
+    rt_key(KEY_FREQ);
+    for (const char *c = text; *c; c++)
+        rt_key(*c == '.' ? KEY_POINT : digits[*c - '0']);
+    app_key(KEY_MHZ);
+}
+
+/* Once the receiver has moved to the transmitter, its modulation is measured anew. LEVEL went on with the noise from
+ * before, or with what the lowest range can show, and was right only seconds later. Then it began anew at once, but the
+ * receiver was not there yet: on the instrument LEVEL showed up to 12 kHz for 3 kHz, and was right after 3 to 6 s. */
 static void test_modulation_after_retuning(void)
 {
     static const struct {
         const char *name;
-        uint8_t key, running; /* 0: the transmitter has moved before the test begins */
+        uint8_t key;
+        receiver_way way;
+        uint32_t from_hz, to_hz;
         double mw, noise_khz;
-        unsigned there_by_ms; /* the receiver */
+        unsigned set_by_ms; /* the receiver is set to the new frequency */
     } cases[] = {
-        {"RX to TX, 10 W elsewhere", KEY_TX, 0, 10000.0, 18.0, 1100},
-        {"RX to TX, 20 mW elsewhere", KEY_TX, 0, 20.0, 0.0, 1100},
-        {"TX, 10 W moves", KEY_TX, 1, 10000.0, 18.0, 1250},
-        {"TX, 20 mW moves", KEY_TX, 1, 20.0, 0.0, 1000},
-        {"RX to DUPLEX, 10 W elsewhere", KEY_DUPLEX, 0, 10000.0, 18.0, 1000},
-        {"RX to DUPLEX, 10 W elsewhere, no noise", KEY_DUPLEX, 0, 10000.0, 0.0, 1000},
-        {"RX to DUPLEX, 20 mW elsewhere", KEY_DUPLEX, 0, 20.0, 0.0, 1000},
-        {"DUPLEX, 10 W moves", KEY_DUPLEX, 1, 10000.0, 18.0, 1250},
-        {"DUPLEX, 20 mW moves", KEY_DUPLEX, 1, 20.0, 0.0, 1000},
+        {"RX to TX, 10 W elsewhere", KEY_TX, WAY_BEFORE, 145500000u, 433000000u, 10000.0, 18.0, 1100},
+        {"RX to TX, 20 mW elsewhere", KEY_TX, WAY_BEFORE, 145500000u, 433000000u, 20.0, 0.0, 1100},
+        {"RX to TX, 20 mW far away for the oscillator", KEY_TX, WAY_BEFORE, 68950000u, 82600000u, 20.0, 0.0, 1100},
+        {"RX to TX, 20 mW far away, back", KEY_TX, WAY_BEFORE, 82600000u, 68950000u, 20.0, 0.0, 1100},
+        {"RX to TX, 100 mW at 1 GHz", KEY_TX, WAY_BEFORE, 2000000u, 1000000000u, 100.0, 0.0, 1100},
+        {"TX, 10 W moves", KEY_TX, WAY_RUNNING, 145500000u, 433000000u, 10000.0, 18.0, 1250},
+        {"TX, 20 mW moves", KEY_TX, WAY_RUNNING, 145500000u, 433000000u, 20.0, 0.0, 1000},
+        {"TX, 20 mW moves by a channel", KEY_TX, WAY_RUNNING, 145500000u, 145600000u, 20.0, 0.0, 1000},
+        {"TX, 20 mW moves by 12.5 kHz", KEY_TX, WAY_RUNNING, 145500000u, 145512500u, 20.0, 0.0, 1000},
+        {"TX, 5 mW moves", KEY_TX, WAY_RUNNING, 145500000u, 433000000u, 5.0, 0.0, 1000},
+        {"TX, frequency typed", KEY_TX, WAY_TYPED, 82600000u, 68950000u, 20.0, 0.0, 10},
+        {"TX, frequency typed, noise", KEY_TX, WAY_TYPED, 433000000u, 145500000u, 20.0, 18.0, 10},
+        {"DUPLEX to TX", KEY_TX, WAY_BACK, 433000000u, 145500000u, 20.0, 0.0, 10},
+        {"RX to DUPLEX, 10 W elsewhere", KEY_DUPLEX, WAY_BEFORE, 145500000u, 433000000u, 10000.0, 18.0, 1000},
+        {"RX to DUPLEX, 10 W elsewhere, no noise", KEY_DUPLEX, WAY_BEFORE, 145500000u, 433000000u, 10000.0, 0.0, 1000},
+        {"RX to DUPLEX, 20 mW elsewhere", KEY_DUPLEX, WAY_BEFORE, 145500000u, 433000000u, 20.0, 0.0, 1000},
+        {"RX to DUPLEX, 20 mW far away", KEY_DUPLEX, WAY_BEFORE, 68950000u, 82600000u, 20.0, 0.0, 1000},
+        {"DUPLEX, 10 W moves", KEY_DUPLEX, WAY_RUNNING, 145500000u, 433000000u, 10000.0, 18.0, 1250},
+        {"DUPLEX, 20 mW moves", KEY_DUPLEX, WAY_RUNNING, 145500000u, 433000000u, 20.0, 0.0, 1000},
     };
 
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
         for (uint32_t seed = 1; seed <= 3; seed++) {
-            unsigned there = 0, level = 0, tone = 0, power = 0, wrong = 0;
-            char what[112];
+            unsigned set = 0, there = 0, level = 0, tone = 0, power = 0, wrong = 0;
+            uint32_t start;
+            char what[128];
 
             power_on_realtime(seed);
             machine_set_noise(&m, cases[c].noise_khz);
             machine_set_af_input(&m, 0.5, 1000.0, 20.0);
             machine_set_rf_modulation(&m, 3.0, 400.0);
-            machine_set_rf_input(&m, 145500000u, cases[c].mw, false);
-            rt_key(cases[c].key);
+            machine_set_rf_input(&m, cases[c].way == WAY_BACK ? cases[c].to_hz : cases[c].from_hz, cases[c].mw, false);
+            rt_key(cases[c].way == WAY_RUNNING ? cases[c].key : KEY_TX);
             run_us(6000000 + seed * 310000u);
-            if (!cases[c].running)
+            if (cases[c].way == WAY_BACK) { /* the transmitter test was there, DUPLEX is elsewhere */
+                machine_set_rf_input(&m, cases[c].from_hz, cases[c].mw, false);
+                rt_key(KEY_DUPLEX);
+                run_us(6000000);
+            } else if (cases[c].way == WAY_TYPED) {
+                type_transmitter_mhz(cases[c].from_hz);
+                run_us(3000000);
+            } else if (cases[c].way == WAY_BEFORE) {
                 rt_key(KEY_RX);
-            machine_set_rf_input(&m, 433000000u, cases[c].mw, false);
-            if (!cases[c].running) {
-                run_us(500000);
+            }
+            machine_set_rf_input(&m, cases[c].to_hz, cases[c].mw, false);
+            if (cases[c].way == WAY_TYPED) {
+                type_transmitter_mhz(cases[c].to_hz);
+            } else if (cases[c].way != WAY_RUNNING) {
+                run_us(cases[c].way == WAY_BEFORE ? 500000 : 0);
                 app_key(cases[c].key);
             }
-            for (unsigned ms = 1; ms <= 4500 && (!there || ms < there + 1500u); ms++) {
-                double deviation, hz;
+            start = hal_millis();
+            for (unsigned ms = 1; ms <= 6500 && (!set || ms < there + 1500u); ms = hal_millis() - start) {
+                double deviation, peak, hz;
+                machine_state now;
 
                 run_us(1000);
+                now = rt_state();
                 deviation = reading_value(READING_MOD_LEVEL);
+                peak = reading_value(READING_PEAK_POS);
                 hz = reading_value(READING_MOD_FREQ);
-                if (!there && rt_state().receiver_tuned)
-                    there = ms;
-                if (!there || ms < there + 10u) /* one pass of the main loop */
+                if (!set && now.receiver_set && !now.receiver_tuned)
+                    set = ms;
+                if (set && !now.receiver_tuned)
+                    there = ms + 1u;
+                if (!set || ms < set + 10u) /* one pass of the main loop */
                     continue;
-                wrong += (deviation >= 0.0 && fabs(deviation - 3000.0) > 100.0) || (hz >= 0.0 && fabs(hz - 400.0) > 2.0);
+                wrong += (deviation >= 0.0 && fabs(deviation - 3000.0) > 100.0) || (peak >= 0.0 && fabs(peak - 3000.0) > 100.0)
+                         || (hz >= 0.0 && fabs(hz - 400.0) > 2.0);
                 if (deviation < 0.0)
-                    level = ms - there;
+                    level = ms;
                 if (hz < 0.0)
-                    tone = ms - there;
+                    tone = ms;
                 if (fabs(reading_value(READING_POWER) * 1000.0 / cases[c].mw - 1.0) > 0.05)
-                    power = ms - there;
+                    power = ms;
             }
-            snprintf(what, sizeof what, "%s, seed %u: tuned after %u ms", cases[c].name, (unsigned)seed, there);
-            check_value(there > 0 && there <= cases[c].there_by_ms, 1, what);
+            snprintf(what, sizeof what, "%s, seed %u: set after %u ms, there after %u ms", cases[c].name, (unsigned)seed, set,
+                     there);
+            check_value(set > 0 && set <= cases[c].set_by_ms && there >= set, 1, what);
             snprintf(what, sizeof what, "%s, seed %u: wrong numbers after that, in ms", cases[c].name, (unsigned)seed);
             check_value(wrong, 0, what);
-            snprintf(what, sizeof what, "%s, seed %u: LEVEL, MOD FREQ, POWER %u, %u, %u ms after that", cases[c].name,
-                     (unsigned)seed, level, tone, power);
-            check_value(level <= (cases[c].noise_khz > 0.0 ? 1250u : 550u) && tone <= 650u && power <= 900u, 1, what);
+            snprintf(what, sizeof what, "%s, seed %u: there after %u ms, LEVEL, MOD FREQ, POWER after %u, %u, %u ms",
+                     cases[c].name, (unsigned)seed, there, level, tone, power);
+            check_value(level <= there + 700u && tone <= there + 700u && power <= there + 700u, 1, what);
+            snprintf(what, sizeof what, "%s, seed %u: LEVEL waits for three readings of the power: %u ms", cases[c].name,
+                     (unsigned)seed, level - set);
+            check_value(level >= set + 700u, 1, what); /* and two passes for the peaks */
+            if (getenv("VERBOSE"))
+                printf("note: %s set %u wrong %u\n", what, set, wrong);
         }
+    end_realtime();
+}
+
+/* Where the receiver finds nothing, the modulation readings come back after 5 s, also with a transmitter on the frequency
+ * it came from. */
+static void test_modulation_without_a_signal(void)
+{
+    for (int elsewhere = 0; elsewhere < 2; elsewhere++) {
+        unsigned level = 0, tone = 0;
+        uint32_t start;
+        char what[128];
+
+        power_on_realtime(1);
+        machine_set_noise(&m, 0.0);
+        if (elsewhere) {
+            machine_set_rf_input(&m, 145500000u, 20.0, false);
+            machine_set_rf_modulation(&m, 3.0, 400.0);
+        }
+        rt_key(KEY_TX);
+        run_us(6000000);
+        check_value(reading_value(READING_MOD_LEVEL) >= 0.0 && reading_value(READING_MOD_FREQ) >= 0.0, 1, "TX before");
+        type_transmitter_mhz(433000000u);
+        start = hal_millis();
+        for (unsigned ms = 0; ms <= 7000; ms = hal_millis() - start) {
+            run_us(1000);
+            if (reading_value(READING_MOD_LEVEL) < 0.0)
+                level = ms;
+            if (reading_value(READING_MOD_FREQ) < 0.0)
+                tone = ms;
+        }
+        snprintf(what, sizeof what, "a frequency typed, a signal %s: LEVEL comes after %u, MOD FREQ after %u ms",
+                 elsewhere ? "elsewhere" : "nowhere", level, tone);
+        check_value(level >= 5000u && level <= 5600u && tone >= 5000u && tone <= 6000u, 1, what);
+
+        /* The same frequency once more moves nothing. */
+        type_transmitter_mhz(433000000u);
+        level = 0;
+        for (unsigned ms = 1; ms <= 1000; ms++) {
+            run_us(1000);
+            level += reading_value(READING_MOD_LEVEL) < 0.0;
+        }
+        check_value(level, 0, "the same frequency typed again: LEVEL stays");
+    }
+    end_realtime();
+}
+
+/* The self test has its own times for the receiver, as in the original: its peak detectors are off for the switching of
+ * each pass only, also when it begins while the receiver moves. */
+static void test_selftest_while_the_receiver_moves(void)
+{
+    double off = 0.0, longest = 0.0;
+    char what[96];
+
+    power_on_realtime(1);
+    machine_set_rf_input(&m, 145500000u, 20.0, false);
+    machine_set_rf_modulation(&m, 3.0, 1000.0);
+    rt_key(KEY_TX);
+    run_us(5000000);
+    type_transmitter_mhz(433000000u);
+    start_selftest();
+    run_us(50000);
+    for (uint64_t start = m.cpu.cycles, last = start; last < start + ticks(48000000);) {
+        run_us(500);
+        off = m.io[REG_RANGE_E3E - IO_BASE] & 0x01u ? off + (double)(m.cpu.cycles - last) / ticks(1000) : 0.0;
+        longest = fmax(longest, off);
+        last = m.cpu.cycles;
+    }
+    snprintf(what, sizeof what, "self test while the receiver moves: peak detectors off for %.0f ms at the most", longest);
+    check_value(longest > 5.0 && longest < 100.0, 1, what);
+    end_realtime();
+}
+
+/* Of a transmitter whose frequency readings never agree, the receiver follows every third one. Its modulation readings
+ * stay on the screen, or there would never be any. */
+static void test_modulation_beside_an_unsteady_counter(void)
+{
+    static const uint32_t hz[] = {101777000u, 210344000u, 87102000u, 163122000u, 142283000u, 197217000u, 96282000u};
+    unsigned empty = 0, moves = 0;
+    double before = 0.0;
+
+    power_on_realtime(1);
+    rt_key(KEY_TX);
+    for (unsigned i = 0, ms = 0; ms < 12000; ms++) {
+        if (ms % 100u == 0)
+            machine_set_rf_input(&m, hz[i++ % 7u], 1000.0, false);
+        run_us(1000);
+        if (ms >= 6000u) {
+            moves += rt_state().receiver_hz != before;
+            empty += reading_value(READING_MOD_LEVEL) < 0.0;
+        }
+        before = rt_state().receiver_hz;
+    }
+    check_value(moves > 100u, 1, "a counter without two readings alike: the receiver moves");
+    check_value(empty, 0, "a counter without two readings alike: LEVEL stays");
     end_realtime();
 }
 
@@ -6897,6 +7122,7 @@ static void test_duplex_keeps_its_receiver(void)
 {
     static const uint32_t hz[] = {101777000u, 210344000u, 87102000u, 163122000u, 142283000u, 197217000u, 96282000u};
     unsigned slowest = 0;
+    char what[80];
 
     power_on_realtime(1);
     machine_set_af_input(&m, 0.5, 1000.0, 20.0);
@@ -6932,6 +7158,46 @@ static void test_duplex_keeps_its_receiver(void)
             slowest = ms;
     }
     check_value(slowest > 900u && slowest < 1750u, 1, "DUPLEX with peaks from before: AF VOLTS follows after 1.5 s");
+
+    /* Nor while the receiver runs after a transmitter that hops. */
+    slowest = 0;
+    power_on_realtime(1);
+    machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+    rt_key(KEY_DUPLEX);
+    for (unsigned ms = 0, since = 0; ms < 20000; ms++) {
+        if (ms % 1300u == 0)
+            machine_set_rf_input(&m, ms % 2600u ? 82600000u : 68950000u, 1000.0, false);
+        if (ms >= 3000u && (ms - 3000u) % 1900u == 0) {
+            machine_set_af_input(&m, (ms - 3000u) % 3800u ? 0.4 : 0.5, 1000.0, 20.0);
+            since = ms;
+        }
+        run_us(1000);
+        if (since && fabs(reading_value(READING_AF_LEVEL) - ((since - 3000u) % 3800u ? 0.4 : 0.5)) > 0.005 && ms - since > slowest)
+            slowest = ms - since;
+    }
+    snprintf(what, sizeof what, "DUPLEX beside a transmitter that hops: AF VOLTS follows after %u ms", slowest);
+    check_value(slowest < 1750u, 1, what);
+
+    /* Without a transmitter there is nothing to wait for while the receiver moves. */
+    slowest = 0;
+    power_on_realtime(1);
+    machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+    rt_key(KEY_TX);
+    run_us(6000000);
+    type_transmitter_mhz(433000000u);
+    rt_key(KEY_DUPLEX);
+    run_us(2000000);
+    for (unsigned ms = 0, since = 0; ms < 2700; ms++) {
+        if (ms % 900u == 0) {
+            machine_set_af_input(&m, ms % 1800u ? 0.5 : 0.4, 1000.0, 20.0);
+            since = ms;
+        }
+        run_us(1000);
+        if (fabs(reading_value(READING_AF_LEVEL) - (since % 1800u ? 0.5 : 0.4)) > 0.005 && ms - since > slowest)
+            slowest = ms - since;
+    }
+    snprintf(what, sizeof what, "DUPLEX without a transmitter, the receiver moves: AF VOLTS follows after %u ms", slowest);
+    check_value(slowest > 0 && slowest < 450u, 1, what);
     end_realtime();
 }
 
@@ -7380,6 +7646,7 @@ int main(int argc, char **argv)
         test_model_gate_whole_start();
         test_model_dividers();
         test_model_receiver();
+        test_model_receiver_moves();
         test_model_peak_detectors();
         test_model_loop();
         test_model_af_generator();
@@ -7447,6 +7714,9 @@ int main(int argc, char **argv)
         test_readings_after_changes();
         test_readings_of_a_weak_transmitter();
         test_modulation_after_retuning();
+        test_modulation_without_a_signal();
+        test_selftest_while_the_receiver_moves();
+        test_modulation_beside_an_unsteady_counter();
         test_one_reading_moves_no_receiver();
         test_duplex_keeps_its_receiver();
         test_no_signal_from_other_test();
