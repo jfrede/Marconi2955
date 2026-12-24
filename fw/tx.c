@@ -147,8 +147,8 @@
 #define POWER_RANGE_BOTTOM 1u
 #define POWER_RANGE_DEFAULT 6u
 #define POWER_RANGE_NO_PAD 3u    /* the highest one without the 20 dB pad */
-#define POWER_RANGE_TOP_N 8u
-#define POWER_RANGE_TOP_BNC 7u
+#define POWER_RANGE_TOP_N 7u
+#define POWER_RANGE_TOP_BNC 8u
 #define POWER_RANGE_LOW 4u       /* calibration tables have an extra set below this range */
 #define POWER_RANGE_EXTRA 7u     /* this range has an additional correction */
 #define MOD_RANGE_TOP 9u
@@ -448,7 +448,7 @@ static void apply_power_range(uint8_t range)
 
 static uint8_t power_range_top(void)
 {
-    return tx.sel == 1 ? POWER_RANGE_TOP_BNC : POWER_RANGE_TOP_N;
+    return tx.sel == 1 ? POWER_RANGE_TOP_N : POWER_RANGE_TOP_BNC;
 }
 
 static uint8_t next_power_range(void)

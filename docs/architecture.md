@@ -257,7 +257,8 @@ writes the port through the SDK's stdio without changing any byte, and writes on
 the USB buffer holds, so that a program that stops reading cannot stop the instrument.
 
 `bustest` is a small monitor on the USB serial port: it reads, dumps and writes single bus
-addresses and repeats a pattern of bus cycles for a logic analyzer.
+addresses and repeats a pattern of bus cycles for a logic analyzer. It refuses to write the
+calibration data in the EEPROM, as the firmware does, but not the stored settings.
 
 The BOOTSEL button cannot be reached with the board in the instrument. A running firmware
 (either program) reboots into the boot loader over USB instead:

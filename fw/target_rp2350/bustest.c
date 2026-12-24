@@ -3,7 +3,8 @@
  * It only touches the bus when told to. Commands (numbers in hex):
  *   r ADDR            read one byte
  *   d ADDR COUNT      dump bytes
- *   w ADDR VALUE      write one byte (refused in the EEPROM and NOVRAM)
+ *   w ADDR VALUE      write one byte (refused in the calibration data of the EEPROM; the stored settings
+ *                     and the NOVRAM can be overwritten)
  *   s                 show the interrupt and reset inputs
  *   t                 repeat a fixed pattern of cycles for the logic analyzer, until a key
  */

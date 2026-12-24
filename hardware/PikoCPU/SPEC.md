@@ -200,8 +200,9 @@ The bus must stay quiet until the firmware has set it up:
 - On the socket side: /RD and /WR 4.7 k to 5 V, ALE 10 k to GND, RESET OUT 10 k to 5 V (the
   GPIB chip stays in reset), SOD 10 k to 5 V.
 - The firmware waits for /RESET IN to go high, like the 8085, before it starts the bus.
-- When /RESET IN falls (power failing or TP1 shorted), the firmware switches /BUS_OE off at once
-  and restarts when the line is high again.
+- When /RESET IN falls (TP1 shorted, or no +5 V any more), the firmware switches /BUS_OE off at
+  once and restarts when the line is high again. The line hangs on the +5 V, so it gives no
+  warning before the power fails.
 - Before it reboots into BOOTSEL over USB, the firmware sets the RF generator to its lowest
   level, leaves a notice on the screen, lets the queued bus cycles finish and switches /BUS_OE
   off, so the boot loader runs with the translators off.

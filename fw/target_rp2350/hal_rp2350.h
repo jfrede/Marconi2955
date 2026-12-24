@@ -8,7 +8,7 @@
 void bus_init(void);
 void bus_flush(void);
 
-/* Writes without the EEPROM and NOVRAM protection; for the bus test only. */
+/* Writes without the protection of the calibration data; for the bus test only. */
 void bus_write(uint16_t addr, uint8_t value);
 
 /*
