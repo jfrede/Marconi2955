@@ -58,7 +58,7 @@ if(PICO_BOARD STREQUAL "marconi2955_cpu")
         ${FW}/gpib.c ${FW}/ham.c ${FW}/help.c ${FW}/keys.c ${FW}/leds.c ${FW}/level.c ${FW}/meter.c
         ${FW}/modulation.c ${FW}/overload.c ${FW}/params.c ${FW}/readings.c ${FW}/response.c
         ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c ${FW}/sensitivity.c
-        ${FW}/service.c ${FW}/settings.c ${FW}/synth.c ${FW}/tones.c ${FW}/tx.c)
+        ${FW}/service.c ${FW}/settings.c ${FW}/shack.c ${FW}/synth.c ${FW}/tones.c ${FW}/tx.c)
     target_link_libraries(marconi2955 m pico_flash hardware_flash)
 
     # The last 4 KB sector of the flash holds the frequency response table (store.c). The program's

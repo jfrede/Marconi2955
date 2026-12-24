@@ -2168,6 +2168,7 @@ static void test_device_clear_in_menus(void)
         uint8_t (*open)(void); /* what must be open before the device clear, if it is known */
     } cases[] = {
         {"HELP", {KEY_HELP}, 1, 1, help_active},
+        {"HELP shack", {KEY_HELP, KEY_1, KEY_3, KEY_3, KEY_7}, 5, 1, help_active},
         {"self test", {KEY_HELP, KEY_SCOPE}, 2, 1, selftest_active},
         /* The access keys work on the second parameter page, HELP again on it opens the menu. */
         {"calibration data menu", {KEY_HELP, KEY_BAR_CHART, KEY_HELP, KEY_2, KEY_9, KEY_5}, 6, 1, service_active},
@@ -5334,6 +5335,58 @@ static void test_screen_sent_in_parts(void)
     end_realtime();
 }
 
+/* The CW greeting borrows the filter switch, even when HELP was opened with the wide filter. */
+static void test_help_shack(void)
+{
+    power_on_realtime(1);
+    PRESS(KEY_AF_LOW_PASS, KEY_HELP, KEY_1, KEY_3, KEY_RX, KEY_1, KEY_3, KEY_3, KEY_7);
+    check_row(0, "RECEIVER TEST HELP", "1337 ignored on a text page");
+    PRESS(KEY_HOLD_DISPLAY, KEY_3, KEY_7, KEY_1, KEY_3, KEY_DELETE, KEY_3, KEY_7);
+    check_row(0, "HELP", "leaving the menu or another key interrupts 1337");
+
+    uint8_t filter = LAST_REG(REG_AF_FILTER);
+    uint32_t *writes = &m.io_writes[REG_AF_FILTER - IO_BASE];
+    uint32_t before = *writes;
+    PRESS(KEY_1, KEY_1, KEY_3, KEY_3, KEY_7);
+    run_us(200000);
+    check_row(8, "CQ CQ DK3JF K", "the call above Moeppel");
+    check_row(30, "73 DE MOEPPEL", "the sign-off below the radio");
+    check_value(*writes, before, "the greeting starts in silence");
+    run_us(450000); /* the first dash of C ended at 600 ms */
+    check_near(*writes - before, 480, 2, "800 Hz for 300 ms");
+    check_value(LAST_REG(REG_AF_FILTER), filter, "wide filter in the gap");
+    run_us(100000);
+    check_value(m.screen[9][13], SCREEN_CURSOR, "the cursor follows C on the top line");
+    check_value(LAST_REG(REG_AF_FILTER) & 4, 4, "first dot of C");
+    PRESS(KEY_HOLD_DISPLAY);
+    check_value(LAST_REG(REG_AF_FILTER), filter, "leaving during CW restores the filter");
+    check_row(0, "HELP", "one key back to HELP");
+
+    PRESS(KEY_1, KEY_3, KEY_3, KEY_7);
+    run_us(15800000);
+    check_value(m.screen[9][25], ' ', "the cursor has left K");
+    check_value(m.screen[31][13], SCREEN_CURSOR, "the cursor follows 7 on the bottom line");
+    check_value(LAST_REG(REG_AF_FILTER) & 4, 4, "first dash of the sign-off");
+    run_us(12600000);
+    before = *writes;
+    run_us(13000000);
+    check_value(*writes, before, "the greeting does not repeat on its own");
+    PRESS(KEY_SCOPE_REPEAT);
+    run_us(400000);
+    check_value(*writes > before, 1, "REP starts the greeting again");
+    machine_set_overheat(&m, true);
+    run_us(300000);
+    check_value(overload_active(), 1, "the overload warning takes over from CW");
+    check_value(LAST_REG(REG_AF_FILTER), filter, "no CW under the warning");
+    machine_set_overheat(&m, false);
+    run_us(300000);
+    check_row(8, "CQ CQ DK3JF K", "the call returns after the warning");
+    check_row(30, "73 DE MOEPPEL", "the sign-off returns after the warning");
+    PRESS(KEY_HOLD_DISPLAY, KEY_HOLD_DISPLAY);
+    check_value(help_active(), 0, "HELP closes normally after the greeting");
+    end_realtime();
+}
+
 /* At the first wait of the overload warning: the warning is on the screen, the hint under the letters too. */
 static void check_overload_screen(void)
 {
@@ -6582,6 +6635,7 @@ int main(int argc, char **argv)
         test_screen_sends_changes_only();
         test_screen_heals();
         test_screen_sent_in_parts();
+        test_help_shack();
         test_screen_before_overload_wait();
         test_overload_tone_pitch();
         test_rf_gate_after_relays();

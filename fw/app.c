@@ -20,6 +20,7 @@
 #include "overload.h"
 #include "scope.h"
 #include "settings.h"
+#include "shack.h"
 #include "screen.h"
 #include "selftest.h"
 #include "sensitivity.h"
@@ -520,11 +521,14 @@ static void update_leds(void)
 void app_poll(void)
 {
     update_leds();
-    if (overload_poll())
+    if (overload_poll()) {
+        shack_stop();
         return;
+    }
     gpib_poll();
     tones_poll();
     if (help_active()) {
+        shack_poll();
         selftest_poll();
         regmenu_poll();
         return;
@@ -2328,6 +2332,7 @@ void app_firmware_update(void)
         "OR UNPLUG USB AND SWITCH OFF AND ON.",
     };
 
+    shack_stop();
     level_set_lowest();
     modulation_silence();
     leds_set(LEDS_MODULATION, 0);

@@ -2,8 +2,8 @@ CC ?= cc
 CFLAGS ?= -O2 -g -std=c11 -Wall -Wextra
 BUILD := build
 EMU := ../emu
-SRC := adc.c afcounter.c ar488.c hal_common.c regmenu.c app.c bargraph.c control.c format.c gpib.c ham.c help.c keys.c leds.c level.c meter.c modulation.c overload.c params.c readings.c response.c rfcounter.c scope.c screen.c selftest.c sensitivity.c service.c settings.c synth.c tones.c tx.c $(EMU)/machine.c $(EMU)/realtime.c $(EMU)/cpu8085.c
-HDR := level_table.h adc.h afcounter.h app.h ar488.h bargraph.h control.h format.h gpib.h hal.h ham.h help.h keys.h leds.h level.h meter.h modulation.h overload.h params.h regs.h readings.h regmenu.h response.h rfcounter.h scope.h screen.h selftest.h sensitivity.h service.h settings.h synth.h tones.h tx.h $(EMU)/machine.h $(EMU)/machine_internal.h $(EMU)/realtime.h $(EMU)/cpu8085.h
+SRC := adc.c afcounter.c ar488.c hal_common.c regmenu.c app.c bargraph.c control.c format.c gpib.c ham.c help.c keys.c leds.c level.c meter.c modulation.c overload.c params.c readings.c response.c rfcounter.c scope.c screen.c selftest.c sensitivity.c service.c settings.c shack.c synth.c tones.c tx.c $(EMU)/machine.c $(EMU)/realtime.c $(EMU)/cpu8085.c
+HDR := level_table.h adc.h afcounter.h app.h ar488.h bargraph.h control.h format.h gpib.h hal.h ham.h help.h keys.h leds.h level.h meter.h modulation.h overload.h params.h regs.h readings.h regmenu.h response.h rfcounter.h scope.h screen.h selftest.h sensitivity.h service.h settings.h shack.h synth.h tones.h tx.h $(EMU)/machine.h $(EMU)/machine_internal.h $(EMU)/realtime.h $(EMU)/cpu8085.h
 
 .DEFAULT_GOAL := $(BUILD)/test_fw
 

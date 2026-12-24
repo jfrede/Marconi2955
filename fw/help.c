@@ -9,6 +9,7 @@
 #include "selftest.h"
 #include "service.h"
 #include "screen.h"
+#include "shack.h"
 #include "tx.h"
 #include "version.h" /* written by version.sh during the build */
 
@@ -42,6 +43,7 @@
 typedef enum {
     VIEW_CLOSED,
     VIEW_MENU,
+    VIEW_SHACK,
     VIEW_TEXT,
     VIEW_PARAMS_1,
     VIEW_PARAMS_2,
@@ -59,6 +61,7 @@ typedef struct {
 } text_page;
 
 static help_view view;
+static uint8_t shack_position;
 static uint8_t access_position; /* 0, or the next key of the calibration menu sequence */
 static char atten_entry[ATTEN_ENTRY_MAX + 1u];
 static uint8_t atten_entry_len;
@@ -230,6 +233,7 @@ static void draw_menu(void)
     /* Not in the original: whether the RF level follows a frequency response table (response.h). */
     screen_print(1, 31, "FREQ RESPONSE CORR: ");
     screen_print(21, 31, response_status_text());
+    shack_position = 0;
     view = VIEW_MENU;
 }
 
@@ -384,6 +388,17 @@ static void close_help(void)
 
 static void menu_key(uint8_t code)
 {
+    static const uint8_t sequence[] = {KEY_1, KEY_3, KEY_3, KEY_7};
+
+    if (code == sequence[shack_position]) {
+        if (++shack_position == sizeof sequence) {
+            shack_position = 0;
+            view = VIEW_SHACK;
+            shack_start();
+        }
+        return;
+    }
+    shack_position = code == KEY_1; /* a fresh start even after a mistyped digit */
     switch (code) {
     case KEY_TX:
         open_pages(transmitter_pages, PAGE_COUNT(transmitter_pages));
@@ -638,6 +653,9 @@ void help_redraw(void)
     case VIEW_MENU:
         draw_menu();
         break;
+    case VIEW_SHACK:
+        shack_redraw();
+        break;
     case VIEW_TEXT:
         draw_text_page();
         break;
@@ -659,6 +677,7 @@ uint8_t help_active(void)
 
 void help_close(void)
 {
+    shack_stop();
     selftest_stop();
     service_close();
     view = VIEW_CLOSED;
@@ -712,6 +731,13 @@ void help_key(uint8_t code)
     switch (view) {
     case VIEW_MENU:
         menu_key(code);
+        break;
+    case VIEW_SHACK:
+        shack_stop();
+        if (code == KEY_SCOPE_REPEAT)
+            shack_start();
+        else
+            draw_menu();
         break;
     case VIEW_TEXT:
         text_key(code);
