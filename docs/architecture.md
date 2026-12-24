@@ -319,7 +319,7 @@ comparisons stay as they are.
 |---|---|
 | ADC | A conversion takes 0.29 ms and converts what was there at its start. Another start before the end aborts it, and the result of the conversion before stays. |
 | `EE00` bit 2 | Set 65 ms after the last access to `E030`-`E03F`. |
-| Voltmeter | Gets what `E03E` bits 5-4 and `E03D` bits 1-0 connect. The RMS converter settles with a time constant of 5.9 ms. The peak detectors rise within milliseconds and fall with a time constant of 0.89 s, so that a reading soon after a larger one is too high. `E03E` bit 0 disconnects them. |
+| Voltmeter | Gets what `E03E` bits 5-4 and `E03D` bits 1-0 connect. The RMS converter settles with a time constant of 5.9 ms. The peak detectors rise within milliseconds and fall with a time constant of 0.89 s, so that a reading soon after a larger one is too high. `E03E` bit 0 disconnects them. A change of the source gives a jump that dies away with 3 ms. |
 | RF counter | Counter 2 of the Am9513 makes the gate, with a clock of 10 kHz. The gate opens two or three clocks after the start, and until then the status still says "done". A start while the counter runs sets its sequence back; during the overflow that opens the gate, this ends with the gate open for good. Digit F clears the count. |
 | RF generator, `E001` | Two FIFOs with random contents at power-on, and dividers that fetch seven digits from each after an enable, paced by a 5 kHz clock. The frequency comes from the digits that arrived. If they are no frequency, the oscillator stands at its upper stop. |
 | AF generator | Its PLL needs seven words after power-on (`E010`, taken over by `E017` bit 2), else every frequency is wrong. |
@@ -335,10 +335,10 @@ the generator drifts into place for about 3 s, so a count that ends earlier is w
 Assumed, not measured: the width of the IF, the levels that the counter and the receiver need, the
 noise without a signal (peaks of up to 18 kHz deviation unless a script changes it; the instrument
 measured is silent there), the loss between generator and receiver in the self test, 8 us for a line
-of the divider chain, 5 ms for the rise of the peak detectors, how the oscillator of the receiver
-swings, where an oscillator without lock stops, and the frequencies at which the AF counter changes
-its clock. Left out are the audio filters, the lock times of the other PLLs and the time the EEPROM
-needs for a write.
+of the divider chain, 5 ms for the rise of the peak detectors, the shape of the jump they get after
+a change of the source, how the oscillator of the receiver swings, where an oscillator without lock
+stops, and the frequencies at which the AF counter changes its clock. Left out are the audio
+filters, the lock times of the other PLLs and the time the EEPROM needs for a write.
 
 ### Time
 

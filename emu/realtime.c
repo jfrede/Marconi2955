@@ -554,6 +554,16 @@ static void receiver_word(machine *m)
 #define PEAK_DECAY_T TICKS(890000)
 #define PEAK_LIMIT_COUNTS 270.0
 
+/*
+ * After a change between AF INPUT and the demodulator there is a rest of the signal before. On one instrument, with 0.5 V
+ * of 1 kHz at AF INPUT, peak detectors that were on from the start showed 0.9 kHz of deviation where there was none. If
+ * they came on after 2 ms it was 0.3 kHz, and nothing after 10 ms; with 100 and 300 Hz at first 1.9 kHz, and nothing
+ * after 20 ms. Assumed: the shape, and that it depends on how far the signal before filled its range.
+ */
+#define SOURCE_REST_T TICKS(3000)
+#define SOURCE_REST_VOLTS_PER_COUNT 0.04
+#define SOURCE_REST_GONE_VOLTS 0.01
+
 /* Bits that change what an ADC input gets, so that a conversion must not run meanwhile. */
 #define FILTER_SWITCHES 0xCFu         /* E03B without the bit of the warning tone */
 #define PATH_SWITCHES 0x0Fu           /* E03D without the scope */
@@ -660,16 +670,25 @@ static void voltmeter_line(machine *m, double *rms, double *peak)
         audio a = filtered(m);
 
         *rms = (path & PATH_NOTCH ? a.notch_volts : a.volts) / volts_per_count;
-        *peak = (path & PATH_NOTCH ? a.notch_volts * sqrt(2.0) : a.peak_volts) / volts_per_count;
+        *peak = ((path & PATH_NOTCH ? a.notch_volts * sqrt(2.0) : a.peak_volts) + m->rt.source_rest_volts) / volts_per_count;
     }
 }
 
 static void detectors_run(machine *m, uint64_t elapsed)
 {
     realtime_model *rt = &m->rt;
-    double rms, peak;
+    uint8_t source = reg(m, REG_METER_RANGE) & (RANGE_AF_OFF | RANGE_DEMODULATED_OFF);
+    double volts_per_count = machine_volts_per_count(m), rms, peak;
 
+    if (source != rt->source) {
+        rt->source = source;
+        rt->source_rest_volts = fmin(rt->source_counts, PEAK_LIMIT_COUNTS) * SOURCE_REST_VOLTS_PER_COUNT;
+    }
     voltmeter_line(m, &rms, &peak);
+    rt->source_counts = volts_per_count > 0.0 ? filtered(m).peak_volts / volts_per_count : 0.0;
+    rt->source_rest_volts *= exp(-(double)elapsed / SOURCE_REST_T);
+    if (rt->source_rest_volts < SOURCE_REST_GONE_VOLTS)
+        rt->source_rest_volts = 0.0;
     rms = fmin(rms, RMS_LIMIT_COUNTS);
     rt->rms_square = rms * rms + (rt->rms_square - rms * rms) * exp(-(double)elapsed / RMS_T);
 
@@ -817,14 +836,15 @@ static void analog_run(machine *m)
 
     if (!elapsed)
         return;
-    while (rt->receiver_moves && elapsed) {
+    while ((rt->receiver_moves || rt->source_rest_volts > 0.0) && elapsed) {
         uint64_t step = elapsed < RECEIVER_STEP_T ? elapsed : RECEIVER_STEP_T;
 
         detectors_run(m, step);
         period_run(m, step);
         rt->analog_at += step;
         elapsed -= step;
-        receiver_moves(rt, rt->analog_at);
+        if (rt->receiver_moves)
+            receiver_moves(rt, rt->analog_at);
     }
     rt->analog_at = m->cpu.cycles;
     if (elapsed) {

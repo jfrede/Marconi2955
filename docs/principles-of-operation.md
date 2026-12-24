@@ -412,6 +412,12 @@ the first turn after a change of demodulator, and after the receiver has got to 
 it is on its way there, the turns go on, but the transmitter's is as long as a first one once there is
 power at the IF.
 
+The change from AF INPUT to the demodulated signal gives a jump on the way to the peak detectors,
+which lasts 10 to 20 ms. They would hold it for seconds, so they stay off for the first 20 ms of the
+transmitter's turn, and the 65 ms of settling start again when they come on. Without that, one
+instrument showed up to 1.9 kHz of deviation for a transmitter that had none, depending on the signal
+at AF INPUT.
+
 The audio counter has the demodulated signal during the transmitter's turn and AF INPUT during the
 receiver's. `FREQ` is the transmitter's: counting starts when the circuits have settled after the
 switch to the transmitter (`EE00` bit 2), and the periods up to the end of its turn make one reading.

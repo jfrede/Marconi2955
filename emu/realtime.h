@@ -103,6 +103,9 @@ typedef struct {
     uint64_t adc_done_at;
     double rms_square;               /* output of the RMS converter, in ADC counts, squared */
     double peak;                     /* of the peak detectors, in ADC counts */
+    uint8_t source;                  /* what the switches in front of the filters let through */
+    double source_counts;            /* its peaks, in counts of the voltmeter's range */
+    double source_rest_volts;        /* a rest of the one before */
     double noise_peak, noise_hz;     /* the noise now: a part of noise_khz, and its zero crossings */
     uint64_t noise_until;
     uint64_t analog_at;              /* detectors and counter 3 are worked out up to this T-state */

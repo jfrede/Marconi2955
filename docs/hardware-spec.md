@@ -131,6 +131,9 @@ counter then measures one false period. The loudspeaker is behind the gains of b
 and in front of the notch filter. Bits 3-2 of `E03D` are the stage between the two (`11`, `10`, `01`, `00` for
 a factor of 1, 2, 5 and 10 in volts).
 
+A change of the source with bits 5-4 of `E03E` gives a jump behind the filters that lasts 10 to 20 ms, measured
+on one instrument. Peak detectors that are on at that moment hold it, and fall with a time constant of 0.89 s.
+
 ## ADC
 
 An ADC0809 with four inputs. Writing to an address starts a conversion on that input.

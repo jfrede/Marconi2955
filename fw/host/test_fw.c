@@ -7722,6 +7722,36 @@ static void test_readings_after_select(void)
     }
 }
 
+/* DUPLEX: what AF INPUT has does not show in the transmitter's deviation. The peak detectors must stay off until the
+ * change from AF INPUT to the demodulator is over, or they hold the jump that it gives. */
+static void test_duplex_deviation_beside_af_input(void)
+{
+    static const struct { double khz, low, high; } deviations[] = {{0.0, 0.0, 0.05}, {1.0, 0.95, 1.05}, {3.0, 2.9, 3.1}};
+    static const double volts[] = {0.005, 0.5, 1.7};
+
+    for (size_t d = 0; d < sizeof deviations / sizeof *deviations; d++) {
+        power_on_realtime(3);
+        machine_set_noise(&m, 5.0);
+        machine_set_af_input(&m, volts[0], 1000.0, 40.0);
+        machine_set_rf_input(&m, 145500000u, 20.0, false);
+        machine_set_rf_modulation(&m, deviations[d].khz, 400.0);
+        rt_key(KEY_DUPLEX);
+        run_us(6000000);
+        for (size_t v = 0; v < sizeof volts / sizeof *volts; v++) {
+            char what[80];
+            double shown;
+
+            machine_set_af_input(&m, volts[v], 1000.0, 40.0);
+            run_us(6000000); /* the detectors fall slowly */
+            shown = reading_value(READING_MOD_LEVEL) / 1000.0;
+            snprintf(what, sizeof what, "DUPLEX, deviation %.0f kHz, %.3f V at AF INPUT: %s", deviations[d].khz, volts[v],
+                     readings_get(READING_MOD_LEVEL));
+            check_value(shown >= deviations[d].low && shown <= deviations[d].high, 1, what);
+        }
+        end_realtime();
+    }
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -8037,6 +8067,7 @@ int main(int argc, char **argv)
         test_store_cut_short();
         test_power_after_select();
         test_readings_after_select();
+        test_duplex_deviation_beside_af_input();
         test_no_signal_from_other_test();
         test_readings_after_redraw();
         test_rf_resolution();

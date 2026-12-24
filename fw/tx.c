@@ -2277,6 +2277,10 @@ static uint8_t duplex_on_transmitter, duplex_passes, duplex_counting;
 #define DUPLEX_FIRST_TURN_MS 1500u
 static uint8_t duplex_first_turn;
 static uint32_t duplex_turn_at;
+/* The change from AF INPUT to the demodulator gives a jump that lasts 10 to 20 ms. The peak detectors would hold it for
+ * seconds, as up to 1.9 kHz of deviation, so they stay off until it is over. The original has them on from the start. */
+#define DUPLEX_SWITCHING_MS 20u
+static uint8_t duplex_peaks_off;
 
 /* A very weak transmitter is counted wrong, each time with another result. So the first reading shown is one that
  * agrees with the last or with the receiver's frequency, or the third. This many are left until then, 0 from the first
@@ -2399,15 +2403,14 @@ static void duplex_apply_af(void)
 static void duplex_go_transmitter(void)
 {
     duplex_on_transmitter = 1;
-    duplex_passes = duplex_counting = 0;
+    duplex_passes = duplex_counting = duplex_peaks_off = 0;
     duplex_turn_at = hal_millis();
     meter_duplex_measure_transmitter(tx.pending_peak_range);
     if (duplex_first_turn) {
         start_passes();
         return;
     }
-    if (tx.receiver_moves)
-        meter_set_peak_hold(1);
+    duplex_peaks_off = 1;
     tx.step = STEP_AUX;
     adc_start(ADC_AUX);
 }
@@ -2601,6 +2604,10 @@ uint8_t tx_duplex_poll(uint8_t update_display)
 
         if (!tx.selftest)
             tx.mod_filter.primed = 0; /* one reading per turn is too slow to smooth, as in the original */
+        if (duplex_peaks_off && (uint32_t)(hal_millis() - duplex_turn_at) > DUPLEX_SWITCHING_MS) {
+            duplex_peaks_off = 0;
+            meter_set_peak_hold(tx.receiver_moves); /* from here on the circuits settle once more */
+        }
         measurement_step();
         if (tx.new_readings && update_display)
             duplex_draw_readings();

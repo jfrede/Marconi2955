@@ -9,7 +9,7 @@
 
 #define STATUS_SETTLED 0x04u
 #define DUPLEX_E3E_TX_KEEP 0xC6u
-#define DUPLEX_E3E_TX_SET 0x10u
+#define DUPLEX_E3E_TX_SET 0x11u /* the peak detectors off, as in the receiver half: see tx.c */
 #define DUPLEX_E3E_RX_KEEP 0xC7u
 #define DUPLEX_E3E_RX_SET 0x21u
 #define DUPLEX_E3B_CLEAR 0x30u
