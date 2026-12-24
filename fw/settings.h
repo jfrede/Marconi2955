@@ -66,7 +66,7 @@ typedef struct {
 /* Returns 0 if storing is disabled or the slot number is not valid. */
 uint8_t settings_store(uint8_t slot, const instrument_settings *settings);
 
-/* Returns 0 if the slot number is not valid. */
+/* Returns 0 if the slot number is not valid, the slot is empty or a STORE into it was cut short. */
 uint8_t settings_recall(uint8_t slot, instrument_settings *settings);
 
 /* The settings as a 64-byte image for the SV command: the slot contents with the

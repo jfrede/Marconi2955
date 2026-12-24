@@ -86,6 +86,7 @@ These can change a displayed value in the last digit.
 | External attenuator | New. Set per socket on the second parameter page, with the two keys the original leaves free there, by typing or with the VARIABLE control. Changes the RF level, its limits and the power reading. |
 | AF generator attenuator | Set from 0 to 30 dB like the external attenuators instead of switched on or off at a fixed 20 dB. The level increment is shown after the attenuator too, like the level. |
 | AF generator level display | Shows the level that really leaves, after the DAC step and the attenuator, instead of the value typed. |
+| STORE cut short | Switched off in a STORE, the slot counts as empty, and `RECALL` of an empty slot changes nothing. In the emulator, the original takes the `FF` of an empty slot for settings and shows levels and modulation that make no sense. |
 | STORE FUNCTION | Has a third state, `RECALL`: storing allowed, and power-on carries on with the settings at power-off. HELP held while switching on skips this once. |
 | `RECALL 00` from a damaged NOVRAM | An image that fails the plausibility check (see data formats) is ignored and the settings stay as they are. |
 | Recalled values out of range | A recalled value outside what the keys accept (deviation, AM depth, sub-audible tone, increments, manual TX frequency) keeps its previous value, or switches the tone or increment off. This applies to `RECALL` 00 to 37 and to a settings image sent over GPIB. |

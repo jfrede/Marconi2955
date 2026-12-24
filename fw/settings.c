@@ -26,6 +26,10 @@
 #define OFS_FLAGS2 38u
 #define OFS_MODES 39u
 #define OFS_FLAGS3 40u
+/* The highest byte of the frequency, 0 to 10 in BCD, is NOT_STORED in an empty slot, and while a STORE writes the
+ * others. */
+#define OFS_STORED (OFS_RF_FREQ + BCD_BYTES - 1u)
+#define NOT_STORED 0xFFu
 /* Not in the original: the sideband of an SSB test, in bit 7 of two flag bytes. The original's
  * RECALL never reads these two bits, and its STORE leaves them clear. */
 #define FLAGS1_LSB 0x80u
@@ -300,14 +304,23 @@ static uint8_t slot_valid(uint8_t slot)
 
 uint8_t settings_store(uint8_t slot, const instrument_settings *settings)
 {
-    uint8_t bytes[SLOT_SIZE];
-    uint16_t address = slot_address(slot);
+    uint8_t bytes[SLOT_SIZE], changes = 0;
+    uint16_t address = slot_address(slot), mark = (uint16_t)(address + OFS_STORED);
 
     if (!slot_valid(slot) || hal_read(PARAM_STORE_DISABLE))
         return 0;
     encode(bytes, settings);
     for (uint8_t i = 0; i < SLOT_SIZE; i++)
-        param_set((uint16_t)(address + i), bytes[i]);
+        if (hal_read((uint16_t)(address + i)) != bytes[i])
+            changes++;
+    /* This takes up to half a second. If the instrument is switched off in it, the slot must not look good with a
+     * mixture of old and new settings. */
+    if (changes > 1u)
+        param_set(mark, NOT_STORED);
+    for (uint8_t i = 0; i < SLOT_SIZE; i++)
+        if (i != OFS_STORED)
+            param_set((uint16_t)(address + i), bytes[i]);
+    param_set(mark, bytes[OFS_STORED]);
     return 1;
 }
 
@@ -320,6 +333,8 @@ uint8_t settings_recall(uint8_t slot, instrument_settings *settings)
         return 0;
     for (uint8_t i = 0; i < SLOT_SIZE; i++)
         bytes[i] = hal_read((uint16_t)(address + i));
+    if (bytes[OFS_STORED] == NOT_STORED)
+        return 0;
     /* The audio test does not exist yet. */
     uint8_t mode = (bytes[OFS_MODES] >> 5) & 0x03u;
     if (mode != MODE_TRANSMIT && mode != MODE_RECEIVE && mode != MODE_DUPLEX && mode != MODE_AUDIO)

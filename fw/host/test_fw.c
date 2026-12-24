@@ -300,8 +300,16 @@ static void note_gate_after_relays(uint16_t addr, uint8_t value)
 static uint16_t last_written; /* the register written last */
 static int calibration_locked; /* as the RP2350 board keeps it: see write_allowed there */
 
+/* While 0 or more: that many writes to the EEPROM are left, and then the instrument has been switched off. */
+static int eeprom_writes_left = -1;
+
 void hal_poke(uint16_t addr, uint8_t value)
 {
+    if (eeprom_writes_left >= 0 && addr >= EEPROM_FIRST && addr <= EEPROM_LAST) {
+        if (!eeprom_writes_left)
+            return;
+        eeprom_writes_left--;
+    }
     if (calibration_locked && addr >= EEPROM_FIRST && addr <= EEPROM_LAST && !nonvolatile_user_data(addr))
         return;
     last_written = addr;
@@ -7453,6 +7461,89 @@ static void test_gpib_several_answers(void)
     poll_all();
 }
 
+/* Switched off in a STORE, after any number of its writes: the slot then gives the settings of before, the new ones or
+ * none, and never a mixture. */
+static void test_store_cut_short(void)
+{
+    static uint8_t saved[sizeof m.eeprom], before[sizeof m.eeprom];
+    uint8_t old_image[SETTINGS_IMAGE_SIZE], new_image[SETTINGS_IMAGE_SIZE], image[SETTINGS_IMAGE_SIZE];
+    uint8_t *slot = &m.eeprom[4u * 45u];
+    instrument_settings old, new, s = {0};
+    int counts[4] = {0}, done = 0;
+
+    memcpy(saved, m.eeprom, sizeof saved);
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0;
+    app_init();
+    poll_all();
+    app_get_settings(&old);
+    new = old;
+    new.rf_hz = 987654320u;
+    new.level_tenths = -733;
+    new.deviation = 24000u;
+    new.transmit = 1u;
+    settings_store(5, &new);
+    check_value(settings_recall(5, &s), 1, "RECALL of the new settings");
+    settings_to_image(&s, new_image);
+    settings_store(5, &old);
+    check_value(settings_recall(5, &s), 1, "RECALL of the old settings");
+    settings_to_image(&s, old_image);
+    memcpy(before, m.eeprom, sizeof before);
+
+    for (int writes = 0; !done && writes < 60; writes++) {
+        int kind = 0; /* none, old, new, mixture */
+
+        memcpy(m.eeprom, before, sizeof before);
+        eeprom_writes_left = writes;
+        settings_store(5, &new);
+        done = eeprom_writes_left > 0;
+        eeprom_writes_left = -1;
+        memset(&s, 0, sizeof s);
+        if (settings_recall(5, &s)) {
+            settings_to_image(&s, image);
+            kind = !memcmp(image, old_image, sizeof image) ? 1 : !memcmp(image, new_image, sizeof image) ? 2 : 3;
+        }
+        counts[kind]++;
+        if (kind == 3 && counts[3] == 1)
+            printf("FAIL: a mixture of settings after %d bytes of a STORE\n", writes);
+    }
+    failures += counts[3];
+    printf("note: STORE cut short: %d times none, %d old, %d new\n", counts[0], counts[1], counts[2]);
+    check_value(done, 1, "the STORE is finished in the end");
+    check_value(counts[1], 1, "old settings: only before the first write");
+    check_value(counts[2], 2, "new settings: after the last write");
+
+    /* From the keys: nothing changes, the prompt closes as always, and the next STORE is a good one again. */
+    app_set_settings(&new);
+    PRESS(KEY_STORE, KEY_0);
+    memcpy(m.eeprom, before, sizeof before);
+    eeprom_writes_left = 2;
+    PRESS(KEY_5);
+    eeprom_writes_left = -1;
+    app_set_settings(&old);
+    PRESS(KEY_RECALL, KEY_0, KEY_5);
+    poll_all();
+    check_value(app_is_transmit(), 0, "RECALL after a STORE cut short changes nothing");
+    check_value(app_menu_open(), 0, "no menu after it");
+    check_row_has(0, "RECALL", 0, "prompt closed after a STORE cut short");
+    app_set_settings(&new);
+    PRESS(KEY_STORE, KEY_0, KEY_5);
+    app_set_settings(&old);
+    PRESS(KEY_RECALL, KEY_0, KEY_5);
+    poll_all();
+    check_value(app_is_transmit(), 1, "RECALL after the next STORE");
+
+    /* An empty slot. */
+    app_set_settings(&old);
+    memset(slot, 0xFF, 45);
+    PRESS(KEY_RECALL, KEY_0, KEY_5);
+    poll_all();
+    check_value(app_is_transmit() || app_is_duplex(), 0, "RECALL of an empty slot changes nothing");
+
+    memcpy(m.eeprom, saved, sizeof saved);
+    app_init();
+    poll_all();
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -7762,6 +7853,7 @@ int main(int argc, char **argv)
         test_one_reading_moves_no_receiver();
         test_duplex_keeps_its_receiver();
         test_gpib_several_answers();
+        test_store_cut_short();
         test_no_signal_from_other_test();
         test_readings_after_redraw();
         test_rf_resolution();

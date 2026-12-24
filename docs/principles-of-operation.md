@@ -595,6 +595,10 @@ Neither applies in DUPLEX or the audio test.
 
 There are 37 storage slots of 45 bytes in the EEPROM. See [data-formats.md](data-formats.md).
 
+A STORE takes up to half a second, as each byte that changes needs 10 ms. It marks the slot first and
+takes the mark away last. `RECALL` of a slot with the mark, because the instrument was switched off in a
+STORE, or of one that was never stored, changes nothing.
+
 ## Power-on
 
 1. The NOVRAM's saved copy is loaded into its RAM.

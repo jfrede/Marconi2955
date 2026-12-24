@@ -38,6 +38,10 @@ One slot is 45 bytes.
 | 35-40 | 6 | Packed flags, see below |
 | 41-44 | 4 | Sub-audible tone level, float |
 
+Byte 4 holds the highest digits of the frequency and is never above `10`. Our STORE writes `FF` there
+first and the right value last, so a slot with `FF` was never stored or a STORE into it was cut short.
+Our RECALL ignores it. The original does not know this mark and takes whatever the slot holds.
+
 Modulation level in the slot:
 
 - FM: kHz divided by 10
