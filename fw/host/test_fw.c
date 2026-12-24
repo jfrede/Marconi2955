@@ -1660,11 +1660,12 @@ static void test_power_on_help(void)
     poll_all();
 }
 
-/* The first HELP page shows the version of the build. */
+/* The first HELP page shows the name of the firmware and the version of the build. */
 static void test_help_version(void)
 {
     PRESS(KEY_HELP);
     poll_all();
+    check_row(29, "2955 OPEN FIRMWARE DK3JF", "HELP: name");
     check_row(30, "VERSION 1.0", "HELP: version");
     PRESS(KEY_HOLD_DISPLAY); /* RETURN */
     poll_all();

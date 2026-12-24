@@ -13,7 +13,7 @@
 #include "tx.h"
 #include "version.h" /* written by version.sh during the build */
 
-#define FIRMWARE_NAME "2955 OPEN FIRMWARE"
+#define FIRMWARE_NAME "2955 OPEN FIRMWARE DK3JF"
 
 /* The mode keys beside the screen, from the top. */
 #define POS_TX 0u
