@@ -24,6 +24,10 @@ synthesizer frequency = offset + output frequency * multiplier
 
 The result is sent as two blocks of seven decimal digits over a simple serial interface.
 
+The output has steps of 50 Hz, and of 100 Hz from 530 MHz on. Any other frequency, whether typed, recalled
+or reached in steps, becomes the nearest of these, and the screen shows that one. What the rounding
+leaves over goes into the next step, so that steps of 6.25 kHz add up exactly.
+
 FM deviation depends on the synthesizer frequency, so the tracking DAC is corrected from
 EEPROM tables. For AM, a different table is used, and it depends on the output level.
 
@@ -154,6 +158,10 @@ nothing about the ADC. A conversion takes 0.3 ms, and until it is over a read gi
 the one before, often of another input. So both measuring cycles do nothing at all, not even
 switch a path, until the conversion they started has had its time (`adc.c`).
 
+When a test starts, or the second reading changes, the result at hand can come from the notch path or
+from another test. The firmware drops it and begins with a conversion of its own. The readings
+follow after about 0.13 s, and their places stay empty until then.
+
 ## SINAD, S/N and distortion
 
 There is a notch filter fixed at 1 kHz. The firmware measures the signal, then the signal through
@@ -228,6 +236,9 @@ frequency = clock / count
 The hardware picks the clock (500 kHz, 5 MHz or 50 MHz) and shows which one in the status register.
 The firmware averages 16 measurements. If no signal edges arrive for 20 measurements,
 it shows 0 Hz.
+
+The counter gets AF INPUT in the receiver and audio tests, and the demodulated signal in the
+transmitter test. After a change it starts again, and nothing is shown until it has a reading.
 
 ## Audio filters
 
@@ -311,10 +322,18 @@ of a second later than it would without these waits.
 The transmitter measurement repeats these steps, one per poll:
 
 1. Read positive peak, start negative peak.
-2. Set peak hold and power range, wait until settled, read negative peak, start power.
+2. Set peak hold and power range, wait until settled, read negative peak, start power. The two
+   peaks make the reading of the modulation.
 3. Optional: distortion.
 4. Select peak path and read power.
 5. Read the auxiliary input.
+
+After a change of test or demodulator the firmware waits until the circuits have settled, drops the
+last conversion and begins with the power. The peak detectors are off until then. They rise within
+milliseconds and fall with a time constant of 0.9 s, so they would hold the noise of the change for
+seconds. The first peaks are measured in the highest range. A reading is shown once a second cycle
+confirms it. As long as the peaks fall by more than 3 % from one cycle to the next, they still belong
+to the signal before the change; after 5 s they are taken in any case.
 
 ### Power
 
@@ -357,7 +376,8 @@ the receiver test. The measuring hardware is shared, so the firmware takes turns
 two transmitter cycles -> switch -> two receiver cycles -> switch -> ...
 ```
 
-Only one modulation reading comes out of each turn, so it is shown without smoothing.
+Only one modulation reading comes out of each turn, so it is shown without smoothing. A change of
+demodulator starts the transmitter's turn again.
 
 The audio counter has the demodulated signal during the transmitter's turn and AF INPUT during the
 receiver's. `FREQ` is the transmitter's: counting starts when the circuits have settled after the

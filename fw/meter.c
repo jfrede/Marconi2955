@@ -24,6 +24,7 @@
 #define SWITCH_E3E_TX_SET 0x10u
 #define SWITCH_E3D_MODE_KEEP 0x3Fu
 #define SWITCH_E3D_TX 0x80u
+#define COUNTER_INPUT_MASK 0xC0u /* E03D: the source of the audio counter */
 #define PATH_MASK 0x03u
 #define PATH_VOLTS 0x00u
 #define PATH_NOTCH 0x01u
@@ -89,6 +90,7 @@ static struct {
     meter_state state;
     uint8_t switching_done;
     uint8_t e3e, e3d, e3b;
+    uint8_t counter_inputs;     /* how often the audio counter has got another input */
     uint8_t e3e_written;
     uint32_t gain_stepped_at;   /* in microseconds */
     uint8_t volts_adc, volts_range;
@@ -103,6 +105,7 @@ static struct {
     uint8_t silent, no_signal; /* silent: nothing to count at AF INPUT */
     void (*mod_gate)(uint8_t enable);
     uint8_t new_results;
+    uint8_t measured;           /* there have been results since the last restart */
     uint8_t gain_following;
     uint8_t range_bottom, range_top, switch_offset;
     uint8_t scope_active, gain_index;
@@ -245,7 +248,7 @@ static double adc_volts(uint8_t adc, uint8_t range)
 
 static void update_results(void)
 {
-    meter.new_results = 1;
+    meter.new_results = meter.measured = 1;
     meter.volts = meter.volts_adc * volts_per_count[meter.volts_range];
 
     if (!meter.scope_active) {
@@ -293,16 +296,18 @@ static void update_results(void)
     }
 }
 
+/* Begins with a conversion of its own: the last one can be of the notch path, or of another test. */
 static void restart_measurement(void)
 {
     if (meter.mod_gated)
         gate_modulation(1);
+    meter.measured = 0;
     meter.second_filter.primed = 0;
     meter.second_value = meter.second_raw = 0.0;
     meter.switching_done = 0;
     meter.conversion_range = meter.selected_range = meter.volts_range;
     meter.group = group_of(meter.volts_range);
-    meter.state = STATE_VOLTS_READ;
+    meter.state = STATE_HORIZONTAL_READ;
 }
 
 /* REG_AF_FILTER value for each af_filter position. */
@@ -397,6 +402,8 @@ void meter_duplex_measure_receiver(void)
 
 void meter_prepare_transmit(uint8_t transmit)
 {
+    uint8_t before = meter.e3d;
+
     if (transmit) {
         meter.e3e = (uint8_t)((meter.e3e & SWITCH_E3E_TX_KEEP) | SWITCH_E3E_TX_SET);
         meter.e3d = (uint8_t)((meter.e3d & SWITCH_E3D_MODE_KEEP) | SWITCH_E3D_TX);
@@ -407,8 +414,15 @@ void meter_prepare_transmit(uint8_t transmit)
         meter_set_filter(AF_FILTER_BAND_PASS);
         restart_measurement();
     }
+    if ((before ^ meter.e3d) & COUNTER_INPUT_MASK)
+        meter.counter_inputs++;
     write_e3e();
     hal_write(REG_RANGE_E3D, meter.e3d);
+}
+
+uint8_t meter_counter_input(void)
+{
+    return meter.counter_inputs;
 }
 
 void meter_set_ac_coupled(uint8_t ac)
@@ -522,6 +536,7 @@ double meter_volts(void) { return meter.volts; }
 double meter_second_value(void) { return meter.second_value; }
 double meter_second_raw(void) { return meter.second_raw; }
 uint8_t meter_no_signal(void) { return meter.no_signal; }
+uint8_t meter_measured(void) { return meter.measured; }
 void meter_set_silent(uint8_t silent) { meter.silent = silent; }
 uint8_t meter_second_valid(void) { return meter.mode == MEASURE_DBV || !meter.mod_off; }
 

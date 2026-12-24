@@ -150,6 +150,10 @@
 #define MOD_RANGE_TOP 9u
 #define MOD_RANGE_BOTTOM_AM 9u
 #define MOD_RANGE_BOTTOM_ANGLE 6u
+#define PEAK_FULL_SCALE 255u
+#define PEAK_STEADY_PART 32u /* from one pass to the next, the peaks of a steady signal fall by less than this part */
+#define PEAK_REST_COUNTS 4u  /* no more than this does not matter in the lowest range: 40 Hz of FM, 2 % of AM */
+#define PEAK_FALL_MS 5000u   /* after this time the peak detectors have lost any signal before */
 #define SCOPE_GAIN_FM_AM 9u
 #define SCOPE_GAIN_PHASE 10u
 #define POWER_CALIBRATED_LOSS 200 /* 0.1 dB: the power calculation assumes the 20 dB pad of the N socket */
@@ -170,7 +174,7 @@
 #define AF_LEVEL_DEFAULT_TENTH_MV 100L /* 10 mV after the attenuator: safe for any microphone input */
 
 typedef enum { MOD_AM = 1, MOD_FM = 2, MOD_PM = 3 } mod_kind;
-typedef enum { STEP_PEAK_POS, STEP_PEAK_NEG, STEP_DIST, STEP_POWER, STEP_AUX } tx_step;
+typedef enum { STEP_FIRST, STEP_PEAK_POS, STEP_PEAK_NEG, STEP_DIST, STEP_POWER, STEP_AUX } tx_step;
 typedef enum { GROUP_NONE, GROUP_RF, GROUP_AF } tx_group;
 typedef enum { FIELD_NONE, FIELD_FREQ, FIELD_LEVEL } tx_field;
 
@@ -183,7 +187,10 @@ static struct {
     double power_mw;
     double mod_level, mod_peak_pos, mod_peak_neg;
     meter_smoother mod_filter;
-    uint8_t mod_outdated; /* mod_level and the peaks are from before the demodulator changed */
+    uint8_t mod_outdated; /* mod_level, the peaks and the distortion are of the test or demodulator before */
+    uint8_t outdated_before; /* they were so already before the last change */
+    uint8_t last_peak;    /* the higher one of the last pass */
+    uint32_t outdated_at; /* in ms */
     uint8_t new_readings;
 
     mod_kind mod;
@@ -407,12 +414,26 @@ static uint8_t power_range_top(void)
     return tx.sel == 1 ? POWER_RANGE_TOP_BNC : POWER_RANGE_TOP_N;
 }
 
+static uint8_t mod_range_bottom(void)
+{
+    return tx.mod == MOD_AM ? MOD_RANGE_BOTTOM_AM : MOD_RANGE_BOTTOM_ANGLE;
+}
+
+/* From the two peaks of one pass. The peak detectors take seconds to fall, so after a change they still have the signal
+ * before, or the noise of the change. A reading counts once a second pass shows that the peaks do not fall any more: a
+ * lower range raises those of the new signal only. */
 static void update_modulation(void)
 {
     double factor = meter_volts_per_count(tx.peak_range);
     double scale = tx.mod == MOD_FM ? 0.2 : (tx.mod == MOD_PM ? 0.1 : 1.0);
     double average = (tx.peak_pos + tx.peak_neg) / 2.0;
+    uint8_t peak = tx.peak_pos > tx.peak_neg ? tx.peak_pos : tx.peak_neg;
+    uint8_t falling = (peak > PEAK_REST_COUNTS || tx.peak_range > mod_range_bottom())
+                      && peak + peak / PEAK_STEADY_PART < tx.last_peak;
 
+    tx.last_peak = peak;
+    if (tx.mod_outdated && falling && (uint32_t)(hal_millis() - tx.outdated_at) < PEAK_FALL_MS)
+        return;
     tx.mod_level = meter_smooth(&tx.mod_filter, average * factor * scale);
     tx.mod_peak_pos = tx.peak_pos * factor * scale;
     tx.mod_peak_neg = tx.peak_neg * factor * scale;
@@ -432,11 +453,6 @@ static void update_power(void)
     else
         tx.power_mw *= pow(10.0, (level_socket_loss(tx.sel == 0) - POWER_CALIBRATED_LOSS) / 100.0);
     tx.new_readings = 1;
-}
-
-static uint8_t mod_range_bottom(void)
-{
-    return tx.mod == MOD_AM ? MOD_RANGE_BOTTOM_AM : MOD_RANGE_BOTTOM_ANGLE;
 }
 
 static void select_power_range(void)
@@ -461,15 +477,46 @@ static void update_distortion(void)
     tx.dist_percent = percent > DIST_MAX_PERCENT ? DIST_MAX_PERCENT : percent;
 }
 
+/* Begins the passes with the power. Until the circuits have settled, the peak detectors are off, or they would hold the
+ * noise of the relays and of the demodulator for seconds. The modulation is measured in the highest range first. */
+static void start_passes(void)
+{
+    meter_set_peak_hold(1);
+    select_power_range();
+    tx.peak_pos = PEAK_FULL_SCALE; /* so that STEP_POWER stays in it */
+    tx.peak_range = MOD_RANGE_TOP;
+    tx.mod_filter.primed = 0;
+    tx.dist_volts_range = tx.dist_pending_volts = MOD_RANGE_TOP;
+    tx.dist_notch_range = tx.dist_pending_notch = MOD_RANGE_TOP;
+    tx.dist_passes = 0;
+    tx.switching_done = 0;
+    tx.step = STEP_FIRST;
+}
+
+/* The places of the modulation readings stay empty until update_modulation has the first new one. */
+static void outdate_modulation(void)
+{
+    tx.outdated_before = tx.mod_outdated;
+    tx.mod_outdated = 1;
+    tx.outdated_at = hal_millis();
+    tx.last_peak = PEAK_FULL_SCALE; /* the first pass has nothing to compare with */
+}
+
 static void measurement_step(void)
 {
     if (!adc_done())
         return; /* nor may a step switch the path or the range while a conversion runs */
     switch (tx.step) {
+    case STEP_FIRST:
+        if (!meter_settled())
+            break;
+        (void)adc_read_and_start(ADC_RMS); /* of the test or the demodulator before */
+        afcounter_restart();
+        tx.step = STEP_POWER;
+        break;
     case STEP_PEAK_POS:
         tx.peak_pos = adc_read_and_start(ADC_PEAK_NEG);
         tx.peak_range = tx.pending_peak_range;
-        update_modulation();
         tx.switching_done = 0;
         tx.step = STEP_PEAK_NEG;
         break;
@@ -491,6 +538,7 @@ static void measurement_step(void)
         if (!meter_settled())
             break;
         tx.peak_neg = adc_read_and_start(ADC_RMS);
+        update_modulation();
         tx.switching_done = 0;
         tx.step = tx.dist_on ? STEP_DIST : STEP_POWER;
         break;
@@ -624,17 +672,19 @@ static void format_mod_level(char *out)
 /* The peak readings beside the bars: the positive one ends at the bar, the negative starts there. */
 static void draw_peak_values_at(uint8_t left_first, uint8_t left_last, uint8_t right)
 {
-    char text[12];
+    char text[12] = "";
     uint8_t length = 0;
 
-    format_mod_value(text, tx.mod_peak_pos);
+    if (!tx.mod_outdated)
+        format_mod_value(text, tx.mod_peak_pos);
     while (text[length])
         length++;
     for (uint8_t col = left_first; col <= left_last; col++) {
         uint8_t from_end = (uint8_t)(left_last - col);
         screen_put(col, BAR_ZERO_ROW, from_end < length ? (uint8_t)text[length - 1u - from_end] : ' ');
     }
-    format_mod_value(text, tx.mod_peak_neg);
+    if (!tx.mod_outdated)
+        format_mod_value(text, tx.mod_peak_neg);
     print_field(right, BAR_ZERO_ROW, text, MOD_PEAK_WIDTH);
 }
 
@@ -1099,7 +1149,7 @@ static void draw_all(void)
 
 /* The modulation reading; in the SSB test USB or LSB follows it on the screen, not over GPIB, in
  * the same column whatever the number of digits, and at least one space after a longer reading.
- * After a change of demodulator the place stays empty until the first reading in the new unit. */
+ * After a change of test or demodulator the place stays empty until the first reading of its own. */
 static void draw_mod_level(void)
 {
     char text[20] = "";
@@ -1119,13 +1169,11 @@ static void draw_mod_level(void)
     print_field(VALUE_COL, 8, text, VALUE_WIDTH);
 }
 
-static void draw_readings(void)
+/* The readings of the modulation in numbers. */
+static void draw_modulation(void)
 {
     char text[20];
-    const char *unit = format_power(text, tx.power_mw);
 
-    print_field(VALUE_COL, 4, text, VALUE_WIDTH);
-    readings_set(READING_POWER, text);
     draw_mod_level();
     if (!tx.mod_outdated) {
         put_text(format_mod_value(text, tx.mod_peak_pos), mod_unit());
@@ -1134,28 +1182,59 @@ static void draw_readings(void)
         readings_set(READING_PEAK_NEG, text);
     }
     if (tx.dist_on) {
-        put_text(put_fixed(text, round_scaled(tx.dist_percent, 10.0), 1), "%");
+        *text = 0;
+        if (!tx.mod_outdated) {
+            put_text(put_fixed(text, round_scaled(tx.dist_percent, 10.0), 1), "%");
+            readings_set(READING_TX_DISTORTION, text);
+        }
         print_field(VALUE_COL, DIST_LABEL_ROW, text, DIST_VALUE_WIDTH);
-        readings_set(READING_TX_DISTORTION, text);
     }
+    if (!tx.scope_shown)
+        draw_peak_values();
+}
+
+/* Not even over GPIB is the last reading given in the unit of a new demodulator. */
+static void clear_modulation_readings(void)
+{
+    static const uint8_t outdated[] = {READING_MOD_LEVEL, READING_PEAK_POS, READING_PEAK_NEG, READING_TX_DISTORTION};
+
+    for (uint8_t i = 0; i < sizeof outdated; i++)
+        readings_set(outdated[i], "");
+}
+
+static void draw_readings(void)
+{
+    char text[20];
+    const char *unit = format_power(text, tx.power_mw);
+
+    print_field(VALUE_COL, 4, text, VALUE_WIDTH);
+    readings_set(READING_POWER, text);
+    draw_modulation();
     if (tx.scope_shown)
         return;
 
     bargraph_update(&power_bar, tx.power_mw, unit);
-    if (!tx.mod_outdated) {
-        bargraph_update(&mod_bar, tx.mod_peak_pos, mod_bar_unit());
-        bargraph_update_mirrored(&mod_neg_bar, &mod_bar, tx.mod_peak_neg);
-        draw_peak_values();
-    }
+    if (tx.mod_outdated)
+        return;
+    bargraph_update(&mod_bar, tx.mod_peak_pos, mod_bar_unit());
+    bargraph_update_mirrored(&mod_neg_bar, &mod_bar, tx.mod_peak_neg);
     if (tx.dist_on)
         bargraph_update(&dist_bar, tx.dist_percent, "%  ");
+}
+
+/* Nothing until the counter has a reading of the demodulated signal. */
+static void format_mod_freq(char *out)
+{
+    *out = 0;
+    if (!afcounter_outdated())
+        put_measured_freq(out, afcounter_hz());
 }
 
 static void draw_af_counter(void)
 {
     char text[20];
 
-    put_measured_freq(text, afcounter_hz());
+    format_mod_freq(text);
     print_field(VALUE_COL, 6, text, VALUE_WIDTH);
     readings_set(READING_MOD_FREQ, text);
     readings_set(READING_AF_FREQ, text);
@@ -1345,19 +1424,17 @@ void tx_resume(void)
 
 void tx_draw_held_readings(void)
 {
+    tx.mod_outdated = tx.outdated_before;
     draw_readings();
     draw_af_counter();
+    tx.mod_outdated = 1;
 }
 
 void tx_enter(void)
 {
-    tx.step = STEP_PEAK_POS;
-    tx.switching_done = 0;
-    tx.peak_pos = tx.peak_neg = 0;
-    tx.peak_range = tx.pending_peak_range = MOD_RANGE_TOP;
     tx.power_adc = 0;
     tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
-    tx.mod_filter.primed = 0;
+    outdate_modulation();
     tx.new_readings = 0;
     tx.have_measurement = 0;
     tx.group = tx.recall_group;
@@ -1367,9 +1444,6 @@ void tx_enter(void)
     tx.entering_inc = 0;
     tx.cursor_shown = 0;
     tx.scope_shown = 0;
-    tx.dist_passes = 0;
-    tx.dist_volts_range = tx.dist_pending_volts = MOD_RANGE_TOP;
-    tx.dist_notch_range = tx.dist_pending_notch = MOD_RANGE_TOP;
     entry_clear();
 
     modulation_set_transmit(1);
@@ -1384,6 +1458,7 @@ void tx_enter(void)
 
     meter_set_filter((af_filter)tx.filter);
     meter_set_filter_extra(0x03u, tx.mod == MOD_AM ? 0x00u : (tx.mod == MOD_FM ? 0x02u : 0x01u));
+    start_passes();
     rfcounter_search_after(RELAYS_SETTLE_US);
     if (tx.manual_recalled) {
         double hz = tx.tuned_hz;
@@ -1417,7 +1492,7 @@ void tx_poll(uint8_t update_display)
     double hz;
 
     measurement_step();
-    if (afcounter_poll() && update_display)
+    if (tx.step != STEP_FIRST && afcounter_poll() && update_display)
         draw_af_counter();
 
     if (rfcounter_poll(&hz)) {
@@ -1705,19 +1780,21 @@ static void apply_scope_gain(void)
 
 static void select_mod(mod_kind mod)
 {
-    if (mod != tx.mod) {
-        /* Not even over GPIB is the last reading given in the new unit. */
-        tx.mod_outdated = 1;
-        readings_set(READING_MOD_LEVEL, "");
-        readings_set(READING_PEAK_POS, "");
-        readings_set(READING_PEAK_NEG, "");
-    }
+    uint8_t changed = mod != tx.mod;
+
     tx.mod = mod;
     if (!tx.scope_shown)
         apply_scope_gain();
     tx.mod_filter.primed = 0;
-    tx.pending_peak_range = MOD_RANGE_TOP;
     meter_set_filter_extra(0x03u, mod == MOD_AM ? 0x00u : (mod == MOD_FM ? 0x02u : 0x01u));
+    if (changed) {
+        outdate_modulation();
+        start_passes();
+        afcounter_new_signal();
+        clear_modulation_readings();
+        draw_modulation();
+        draw_af_counter();
+    }
     if (tx.scope_shown) {
         scope_show(current_scope_kind(), 1);
         return;
@@ -2121,6 +2198,19 @@ static void duplex_draw_mod_bars(void)
                   DUPLEX_MOD_NEG_BAR_COL);
 }
 
+/* The place of LEVEL and those beside the bars; empty until the first reading of its own. */
+static void duplex_draw_modulation(void)
+{
+    char text[20] = "";
+
+    if (!tx.mod_outdated) {
+        format_mod_level(text);
+        readings_set(READING_MOD_LEVEL, text);
+    }
+    print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_MOD_LEVEL, text, DUPLEX_VALUE_WIDTH);
+    draw_peak_values_at(DUPLEX_PEAK_LEFT_FIRST_COL, DUPLEX_PEAK_LEFT_LAST_COL, DUPLEX_PEAK_RIGHT_COL);
+}
+
 static void duplex_draw_static(void)
 {
     screen_print(17, 0, "DUPLEX");
@@ -2147,14 +2237,14 @@ static void duplex_draw_static(void)
     bargraph_init(&power_bar, DUPLEX_POWER_BAR_COL, DUPLEX_POWER_BAR_COL + 1, DUPLEX_POWER_SCALE_COL,
                   DUPLEX_POWER_UNIT_COL, BAR_SCALE_30, 13u, 0);
     duplex_draw_mod_bars();
-    draw_peak_values_at(DUPLEX_PEAK_LEFT_FIRST_COL, DUPLEX_PEAK_LEFT_LAST_COL, DUPLEX_PEAK_RIGHT_COL);
+    duplex_draw_modulation();
 }
 
 static void duplex_draw_counter(void)
 {
     char text[20];
 
-    put_measured_freq(text, afcounter_hz());
+    format_mod_freq(text);
     print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_MOD_FREQ, text, DUPLEX_VALUE_WIDTH);
     readings_set(READING_MOD_FREQ, text);
 }
@@ -2169,6 +2259,8 @@ static uint8_t duplex_filter(void)
     return tx.mod == MOD_FM ? DUPLEX_FILTER_FM : (tx.mod == MOD_PM ? DUPLEX_FILTER_PM : DUPLEX_FILTER_AM);
 }
 
+static void duplex_go_transmitter(void);
+
 void tx_duplex_set_modulation(uint8_t kind_value)
 {
     mod_kind kind = duplex_kind(kind_value);
@@ -2176,8 +2268,16 @@ void tx_duplex_set_modulation(uint8_t kind_value)
     if (kind == tx.mod)
         return;
     tx.mod = kind;
+    tx.pending_peak_range = MOD_RANGE_TOP;
     meter_set_filter_extra(0x03u, duplex_filter());
+    outdate_modulation();
+    afcounter_new_signal();
+    clear_modulation_readings();
     duplex_draw_mod_bars();
+    duplex_draw_modulation();
+    duplex_draw_counter();
+    if (duplex_on_transmitter)
+        duplex_go_transmitter(); /* this turn has peaks of the old demodulator */
 }
 
 static void duplex_apply_af(void)
@@ -2192,7 +2292,7 @@ static void duplex_apply_af(void)
 static void duplex_go_transmitter(void)
 {
     duplex_on_transmitter = 1;
-    duplex_passes = 0;
+    duplex_passes = duplex_counting = 0;
     meter_duplex_measure_transmitter(tx.pending_peak_range);
     tx.step = STEP_AUX;
     adc_start(ADC_AUX);
@@ -2225,7 +2325,7 @@ void tx_duplex_begin(uint8_t mod_kind_value)
     tx.dist_on = 0;
     tx.scope_shown = 0;
     tx.sel = 1;
-    tx.peak_pos = tx.peak_neg = 0;
+    outdate_modulation();
     tx.peak_range = tx.pending_peak_range = MOD_RANGE_TOP;
     tx.power_adc = 0;
     tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
@@ -2323,19 +2423,20 @@ static void duplex_draw_readings(void)
 
     print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_POWER, text, DUPLEX_VALUE_WIDTH);
     readings_set(READING_POWER, text);
-    format_mod_level(text);
-    print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_MOD_LEVEL, text, DUPLEX_VALUE_WIDTH);
-    readings_set(READING_MOD_LEVEL, text);
+    duplex_draw_modulation();
     bargraph_update(&power_bar, tx.power_mw, unit);
+    if (tx.mod_outdated)
+        return;
     bargraph_update(&mod_bar, tx.mod_peak_pos, mod_bar_unit());
     bargraph_update_mirrored(&mod_neg_bar, &mod_bar, tx.mod_peak_neg);
-    draw_peak_values_at(DUPLEX_PEAK_LEFT_FIRST_COL, DUPLEX_PEAK_LEFT_LAST_COL, DUPLEX_PEAK_RIGHT_COL);
 }
 
 void tx_duplex_draw_held_readings(void)
 {
+    tx.mod_outdated = tx.outdated_before;
     duplex_draw_readings();
     duplex_draw_counter();
+    tx.mod_outdated = 1;
 }
 
 uint8_t tx_duplex_poll(uint8_t update_display)

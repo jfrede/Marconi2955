@@ -86,7 +86,7 @@
 
 #define RF_FREQ_MIN 40000L       /* 0.4 MHz, in 10 Hz units */
 #define RF_FREQ_MAX 100000000L   /* 1000 MHz */
-#define RF_FREQ_FINE_LIMIT 53000000L /* 530 MHz: the knob step doubles from here */
+#define RF_FREQ_FINE_LIMIT 53000000L /* 530 MHz: the resolution is 50 Hz below, 100 Hz from here */
 
 /* Level limits in 0.1 dB units, depending on the selected RF socket. */
 #define DUPLEX_LEVEL_MIN_TWO_PORT (-1200)
@@ -198,7 +198,8 @@ typedef enum { FIELD_NONE, FIELD_FREQ, FIELD_LEVEL } field_t;
 typedef enum { GROUP_NONE, GROUP_RF, GROUP_MOD, GROUP_SINAD, GROUP_AF, GROUP_TX } group_t;
 
 typedef struct {
-    int32_t rf_freq;      /* 10 Hz units */
+    int32_t rf_freq;      /* 10 Hz units; always one that the generator can make */
+    int8_t rf_freq_rest;  /* what rounding to that left out, for the next step */
     int16_t rf_level;     /* 0.1 dBm */
     int32_t rf_freq_inc;  /* 10 Hz units, 0 = not set */
     char rf_freq_inc_text[ENTRY_SIZE + UNIT_SIZE];
@@ -292,6 +293,22 @@ static int32_t sideband_offset(uint8_t sideband)
 static void output_rf_freq(void)
 {
     synth_set_frequency(app.rf_freq + sideband_offset(app.sideband));
+}
+
+/* The generator's resolution, in 10 Hz units. */
+static int32_t rf_freq_resolution(int32_t freq)
+{
+    return freq < RF_FREQ_FINE_LIMIT ? 5 : 10;
+}
+
+/* Sets the nearest frequency that the generator can make. Steps such as 6.25 kHz still add up above 530 MHz, because
+ * the next one takes the rest into account. */
+static void set_rf_freq(int32_t exact)
+{
+    int32_t resolution = rf_freq_resolution(exact);
+
+    app.rf_freq = (exact + resolution / 2) / resolution * resolution;
+    app.rf_freq_rest = (int8_t)(exact - app.rf_freq);
 }
 
 /* Whether a frequency can be shown with this sideband: the generator must be in its range too. */
@@ -389,7 +406,7 @@ void app_init(void)
     leave_duplex();
     leave_transmit_if_active();
     settings_pending = 0;
-    app.rf_freq = 30000000L;
+    set_rf_freq(30000000L);
     app.rf_level = -1000;
     app.rf_freq_inc = 0;
     app.rf_freq_inc_text[0] = 0;
@@ -549,7 +566,7 @@ void app_poll(void)
     }
 
     /* With the scope on, its scale sets the sensitivity of the counter: no edges prove nothing then. */
-    meter_set_silent(!app.scope_shown && afcounter_hz() == 0.0);
+    meter_set_silent(!app.scope_shown && !afcounter_outdated() && afcounter_hz() == 0.0);
     uint8_t new_readings = meter_poll();
     uint8_t new_frequency = afcounter_poll();
 
@@ -785,16 +802,19 @@ static uint8_t second_reading_valid(void)
     return meter_second_valid() && !(meter_mode() == MEASURE_SN && tones_continuous());
 }
 
+/* After a change of test or of the second reading, nothing old is shown until there are results. */
 static void draw_readings(void)
 {
     char text[20];
 
-    format_volts(text, meter_volts());
-    print_field(layout->value_col, 11, text, app.audio ? (uint8_t)(AF_VALUE_WIDTH - 1u) : AF_VALUE_WIDTH);
-    readings_set(READING_AF_LEVEL, text);
-    if (!app.scope_shown)
-        bargraph_update(&volts_bar, meter_volts(), volts_in_millivolts(meter_volts()) ? "mV " : "V  ");
-    if (second_reading_valid()) {
+    if (meter_measured()) {
+        format_volts(text, meter_volts());
+        print_field(layout->value_col, 11, text, app.audio ? (uint8_t)(AF_VALUE_WIDTH - 1u) : AF_VALUE_WIDTH);
+        readings_set(READING_AF_LEVEL, text);
+        if (!app.scope_shown)
+            bargraph_update(&volts_bar, meter_volts(), volts_in_millivolts(meter_volts()) ? "mV " : "V  ");
+    }
+    if (meter_measured() && second_reading_valid()) {
         double value = meter_second_value();
         measure_mode mode = meter_mode();
         char *end = text;
@@ -902,9 +922,10 @@ static void redraw_duplex(void)
 
 static void draw_af_frequency(void)
 {
-    char text[20];
+    char text[20] = "";
 
-    put_measured_freq(text, afcounter_hz());
+    if (!afcounter_outdated())
+        put_measured_freq(text, afcounter_hz());
     print_field(AF_FREQ_VALUE_COL, 11, text, AF_FREQ_VALUE_WIDTH);
     readings_set(READING_AF_FREQ, text);
     readings_set(READING_MOD_FREQ, text);
@@ -939,6 +960,7 @@ static void select_measure(measure_mode mode)
         select_filter(AF_FILTER_BAND_PASS);
     if (!app.scope_shown)
         draw_second_bar();
+    draw_readings(); /* empties the second one */
 }
 
 /*
@@ -1218,7 +1240,7 @@ static void finish_rf_freq(int32_t scale, const char *unit)
         app.entering_inc = 0;
         entry_clear();
     } else if (rf_freq_fits(value, app.sideband)) {
-        app.rf_freq = value;
+        set_rf_freq(value);
         output_rf_freq();
         entry_clear();
     } else {
@@ -1543,13 +1565,13 @@ static void move_rf_freq(int32_t delta)
 {
     int32_t lowest = RF_FREQ_MIN + (app.sideband == SIDEBAND_LSB ? SIDEBAND_OFFSET : 0);
     int32_t highest = RF_FREQ_MAX - (app.sideband == SIDEBAND_USB ? SIDEBAND_OFFSET : 0);
-    int32_t value = app.rf_freq + delta;
+    int32_t value = app.rf_freq + app.rf_freq_rest + delta;
 
     if (value < lowest)
         value = lowest;
     if (value > highest)
         value = highest;
-    app.rf_freq = value;
+    set_rf_freq(value);
 }
 
 static void step_rf_freq(int32_t delta)
@@ -1893,7 +1915,7 @@ static void apply_settings(const instrument_settings *s)
         app.bnc_selected = !app.one_port;
     }
     if (s->rf_hz >= RF_FREQ_MIN * 10L && s->rf_hz <= (uint32_t)RF_FREQ_MAX * 10u)
-        app.rf_freq = (int32_t)(s->rf_hz / 10u);
+        set_rf_freq((int32_t)(s->rf_hz / 10u));
     if (!s->duplex)
         app.bnc_selected = s->input_select == 0;
     {
@@ -1986,7 +2008,7 @@ static void step_band(int8_t direction)
     uint32_t middle = ham_band_step((uint32_t)app.rf_freq, direction, RF_FREQ_MIN, RF_FREQ_MAX);
 
     if (middle) {
-        app.rf_freq = (int32_t)middle;
+        set_rf_freq((int32_t)middle);
         output_rf_freq();
     }
 }
@@ -2563,7 +2585,11 @@ void app_selftest_end(void)
     if (app.audio)
         tx_audio_begin();
     else {
-        output_rf_level();
+        if (app.transmit)
+            level_set_parked(tx_input_select()); /* at the other socket, as in the transmitter test, which comes back
+                                                  * when HELP closes */
+        else
+            output_rf_level();
         output_rf_freq();
         apply_modulation();
     }
@@ -2707,7 +2733,7 @@ static uint8_t duplex_key(uint8_t code)
         double steps = floor(tx_measured_hz() / 10.0 + 0.5);
 
         if (steps >= RF_FREQ_MIN && steps <= RF_FREQ_MAX && rf_freq_fits((int32_t)steps, app.sideband)) {
-            app.rf_freq = (int32_t)steps;
+            set_rf_freq((int32_t)steps);
             output_rf_freq();
         }
         break;
@@ -2797,7 +2823,7 @@ static void key_action(uint8_t code)
             if (front_panel_key)
                 tx_set_frequency(app.rf_freq);
             else if (frequency && rf_freq_fits(frequency, app.sideband))
-                app.rf_freq = frequency;
+                set_rf_freq(frequency);
         } else {
             tx_key(code);
         }
@@ -2840,7 +2866,7 @@ static void key_action(uint8_t code)
         if (app.audio || !frequency || !rf_freq_fits(frequency, app.sideband))
             break;
         entry_clear();
-        app.rf_freq = frequency;
+        set_rf_freq(frequency);
         output_rf_freq();
         break;
     }
@@ -3058,7 +3084,7 @@ static void knob_rf(int8_t direction, uint32_t count)
 {
     if (app.field == FIELD_FREQ) {
         for (uint32_t i = 0; i < count; i++)
-            move_rf_freq(direction * (app.rf_freq < RF_FREQ_FINE_LIMIT ? 5 : 10));
+            move_rf_freq(direction * rf_freq_resolution(app.rf_freq));
         output_rf_freq();
     } else if (app.field == FIELD_LEVEL) {
         uint8_t moved = 0;

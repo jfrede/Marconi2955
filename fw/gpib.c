@@ -608,7 +608,7 @@ static void read_memory(void)
 static void poke_memory(uint8_t max_bytes)
 {
     uint16_t address, value;
-    uint8_t count = 0, synth_written = 0;
+    uint8_t count = 0, synth_written = 0, refused = 0;
 
     if (hal_read(PARAM_STORE_DISABLE) || !read_number(&address)) {
         report_error(ERROR_DATA);
@@ -620,6 +620,7 @@ static void poke_memory(uint8_t max_bytes)
             gpib.settings_received = 1;
         } else if (address >= EEPROM_START && address < EEPROM_END) {
             param_set(address, (uint8_t)value);
+            refused |= hal_read(address) != value; /* the board keeps calibration data */
         } else {
             hal_write(address, (uint8_t)value);
             screen_register_written(address);
@@ -631,6 +632,8 @@ static void poke_memory(uint8_t max_bytes)
     }
     if (synth_written)
         synth_recover();
+    if (refused)
+        report_error(ERROR_DATA);
 }
 
 static void write_screen(void)

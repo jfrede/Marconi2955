@@ -17,6 +17,11 @@ uint8_t afcounter_finish(void);
 /* Last reading in Hz; 0 when no signal is present. */
 double afcounter_hz(void);
 
+/* 1 while the last reading is one of another signal: until the first one after a change of test, which the counter
+ * notices by itself, and after afcounter_new_signal, for another demodulator. */
+uint8_t afcounter_outdated(void);
+void afcounter_new_signal(void);
+
 /* One period at a time, without averaging, for short tones. Returns 0 if nothing is new;
  * hz is 0 when no edges arrive. */
 uint8_t afcounter_sample(double *hz);

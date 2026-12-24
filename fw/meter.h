@@ -70,6 +70,9 @@ void meter_set_mod_gate(void (*gate)(uint8_t enable));
 
 double meter_volts(void);
 
+/* 0 from the start of a test, or a change of what the second reading shows, until the first results. */
+uint8_t meter_measured(void);
+
 /* Second reading: dB for SINAD, S/N and dBV, percent for distortion. */
 double meter_second_value(void);
 uint8_t meter_second_valid(void);
@@ -85,6 +88,9 @@ void meter_debug(uint8_t values[4]);
 void meter_set_scope_gain_following(uint8_t following);
 void meter_duplex_measure_transmitter(uint8_t range);
 void meter_duplex_measure_receiver(void);
+
+/* Another number each time the audio counter gets another input: AF INPUT or the transmitter's modulation. */
+uint8_t meter_counter_input(void);
 
 /* When the trigger gain last changed, in hal_micros(): that makes a false edge for the audio counter. */
 uint32_t meter_gain_stepped_at(void);

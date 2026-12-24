@@ -40,6 +40,8 @@ static struct {
     uint32_t span_us; /* that the last period took to measure */
     float seen[PERIODS_MAX]; /* sorted, in Hz */
     double hz;
+    uint8_t input;    /* meter_counter_input() of the periods seen */
+    uint8_t outdated; /* hz is of another input or signal */
 } counter;
 
 static uint16_t read_hold(void)
@@ -67,11 +69,24 @@ void afcounter_init(void)
     counter.last_poll = counter.reading_since = counter.last_period = now;
     counter.hz = 0.0;
     counter.maybe_none = 0;
+    counter.input = meter_counter_input();
+    counter.outdated = 0;
 }
 
 double afcounter_hz(void)
 {
     return counter.hz;
+}
+
+uint8_t afcounter_outdated(void)
+{
+    return counter.outdated || counter.input != meter_counter_input();
+}
+
+static void set_reading(double hz)
+{
+    counter.hz = hz;
+    counter.outdated = 0;
 }
 
 /*
@@ -155,6 +170,9 @@ static double mean_near_median(void)
 
 uint8_t afcounter_poll(void)
 {
+    if (counter.input != meter_counter_input())
+        afcounter_new_signal();
+
     uint32_t now = hal_micros();
 
     if ((uint32_t)(now - counter.last_poll) < POLL_INTERVAL_US)
@@ -172,7 +190,7 @@ uint8_t afcounter_poll(void)
         counter.reported_none = 1;
         counter.samples = 0;
         counter.reading_since = now;
-        counter.hz = 0.0;
+        set_reading(0.0);
         return 1;
     }
     if (seen) {
@@ -187,7 +205,7 @@ uint8_t afcounter_poll(void)
     }
     if ((uint32_t)(now - counter.reading_since) < READING_US)
         return 0;
-    counter.hz = mean_near_median();
+    set_reading(mean_near_median());
     counter.samples = 0;
     counter.reading_since = now;
     return 1;
@@ -197,10 +215,18 @@ void afcounter_restart(void)
 {
     double old;
 
+    counter.outdated = afcounter_outdated();
+    counter.input = meter_counter_input();
     (void)afcounter_sample(&old); /* from now on, the period in the hold register counts as seen */
     counter.samples = 0;
     counter.reported_none = counter.maybe_none = 0;
     counter.last_poll = counter.reading_since = counter.last_period = hal_micros();
+}
+
+void afcounter_new_signal(void)
+{
+    afcounter_restart();
+    counter.outdated = 1;
 }
 
 uint8_t afcounter_finish(void)
@@ -208,9 +234,9 @@ uint8_t afcounter_finish(void)
     double hz;
 
     if (counter.samples)
-        counter.hz = mean_near_median();
+        set_reading(mean_near_median());
     else if (afcounter_sample(&hz) && hz == 0.0)
-        counter.hz = 0.0;
+        set_reading(0.0);
     else
         return 0; /* edges, but no whole period without a gain step */
     counter.samples = 0;

@@ -298,9 +298,12 @@ static void note_gate_after_relays(uint16_t addr, uint8_t value)
 }
 
 static uint16_t last_written; /* the register written last */
+static int calibration_locked; /* as the RP2350 board keeps it: see write_allowed there */
 
 void hal_poke(uint16_t addr, uint8_t value)
 {
+    if (calibration_locked && addr >= EEPROM_FIRST && addr <= EEPROM_LAST && !nonvolatile_user_data(addr))
+        return;
     last_written = addr;
     if (watch_rf_lines)
         note_rf_write(addr, value);
@@ -2761,7 +2764,7 @@ static void test_typed_values(void)
     PRESS(KEY_1, KEY_0, KEY_0, KEY_POINT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_MHZ);
     poll_all();
     app_get_settings(&s);
-    check_value((long)s.rf_hz, 100123460L, "100.123456 MHz: rounded to 10 Hz");
+    check_value((long)s.rf_hz, 100123450L, "100.123456 MHz: rounded to 50 Hz, the generator's step");
 
     PRESS(KEY_SET_MOD, KEY_LEVEL, KEY_1, KEY_POINT, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_KHZ);
     poll_all();
@@ -4099,19 +4102,21 @@ static uint32_t next_random(uint32_t *state, uint32_t below)
     return (*state >> 8) % below;
 }
 
-/* What arrives in the dividers must be exactly the frequency asked for, given in 100 Hz units. */
-static void check_rf(long hundred_hz, const char *what)
+/* What arrives in the dividers must be exactly the frequency asked for. */
+static void check_rf_hz(double hz, const char *what)
 {
     machine_state state;
 
     run_us(2000);
     state = rt_state();
-    if (!state.generator_locked || state.generator_hz != hundred_hz * 100.0) {
+    if (!state.generator_locked || state.generator_hz != hz) {
         printf("FAIL: %s: %s at %.0f Hz instead of %.0f Hz\n", what, state.generator_locked ? "locked" : "not locked",
-               state.generator_hz, hundred_hz * 100.0);
+               state.generator_hz, hz);
         failures++;
     }
 }
+
+static void check_rf(long hundred_hz, const char *what) { check_rf_hz(hundred_hz * 100.0, what); }
 
 /* Every frequency arrives, from the first one after power-on, with anything in the FIFOs. */
 static void test_rf_generator(void)
@@ -5060,8 +5065,8 @@ static void test_tones_by_length(void)
  * reaches over the step to the next tone, and after a pause the first is only a part of ten periods. A tone
  * of 930 Hz then has one clean sample only; the decoder asked for two and lost it, or the first tone of ZVEI.
  * Which seeds go wrong depends on where the main loop stands, so any change of timing elsewhere picks others. Of 1080
- * runs 1.6 % went wrong with CCIR 0-11, 0.3 % with ZVEI 1-5, 1.7 % with DZVEI low and 7.6 % with pauses of 30 ms.
- * The limits leave about 4 % that such a change fails this test by chance. With two samples asked for, 7 to 12 of
+ * runs 2.2 % went wrong with CCIR 0-11, 0.3 % with ZVEI 1-5, 1.7 % with DZVEI low and 7.6 % with pauses of 30 ms.
+ * The limits leave about 3 % that such a change fails this test by chance. With two samples asked for, 7 to 12 of
  * 12 seeds go wrong in all of these but ZVEI 1-5. */
 static void test_tones_of_25_ms(void)
 {
@@ -5074,7 +5079,7 @@ static void test_tones_of_25_ms(void)
         size_t count;
         double hz[12];
     } cases[] = {
-        {"CCIR 0-11", KEY_RX, 1, 25, 0, 1, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
+        {"CCIR 0-11", KEY_RX, 1, 25, 0, 2, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
                                       2400.0, 930.0}},
         {"ZVEI 1-5", KEY_DUPLEX, 1, 25, 0, 1, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
         {"DZVEI low", KEY_TONES, 1, 25, 0, 1, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
@@ -5290,8 +5295,8 @@ static void open_knob_screen(size_t index)
     app_init();
     poll_all();
     press(knob_screens[index].keys, knob_screens[index].count);
-    for (int i = 0; i < 300; i++)
-        poll_all(); /* readings settle */
+    for (int i = 0; i < 1500; i++)
+        poll_all(); /* readings settle; the AF counter waits 0.5 s before it reports no signal */
 }
 
 /* A step of the knob sends only the cells that end up different, and a screen at rest sends nothing. */
@@ -6568,6 +6573,364 @@ static void test_sn_beside_calling_tones(void)
     end_realtime();
 }
 
+/* ---- readings after a change ----------------------------------------------------------------- */
+
+/* A reading after a change of test: nothing, or right, and right from by_ms on. */
+typedef struct {
+    uint8_t reading, row, first_col, last_col; /* and its place on the screen */
+    double value, tolerance;
+    unsigned by_ms;
+} reading_after_change;
+
+#define TX_LEVEL(value, tolerance, by_ms) {READING_MOD_LEVEL, 8, 11, 20, value, tolerance, by_ms}
+#define TX_PEAK(value, tolerance, by_ms) {READING_PEAK_POS, 25, 12, 15, value, tolerance, by_ms}
+#define TX_FREQ(value, by_ms) {READING_MOD_FREQ, 6, 11, 23, value, 1.0, by_ms}
+#define RX_VOLTS {READING_AF_LEVEL, 11, 11, 20, 0.5, 0.006, 250}
+#define RX_SECOND(value) {READING_RX_SECOND, 13, 11, 19, value, 0.4, 250}
+#define RX_FREQ {READING_AF_FREQ, 11, 29, 39, 1000.0, 1.0, 400}
+#define DUPLEX_VOLTS {READING_AF_LEVEL, 11, 7, 18, 0.5, 0.006, 250}
+#define DUPLEX_SINAD {READING_RX_SECOND, 13, 7, 15, 20.0, 0.4, 250}
+#define DUPLEX_LEVEL(value, tolerance, by_ms) {READING_MOD_LEVEL, 9, 28, 39, value, tolerance, by_ms}
+#define DUPLEX_PEAK(value, tolerance, by_ms) {READING_COUNT, 25, 25, 28, value, tolerance, by_ms}
+#define DUPLEX_FREQ(value, by_ms) {READING_MOD_FREQ, 7, 28, 39, value, 1.0, by_ms}
+
+/* The number in a place of the screen, in its base unit but for the peaks beside the bars, which show none. */
+static double number_on_screen(const reading_after_change *place, char *text)
+{
+    char *unit;
+    double value;
+    uint8_t length = 0;
+
+    for (uint8_t col = place->first_col; col <= place->last_col; col++) {
+        uint8_t c = m.screen[place->row][col];
+
+        text[length++] = c == 41u ? 'k' : (c == 39u ? 'm' : (c >= ' ' && c < 0x7Fu ? (char)c : ' '));
+    }
+    text[length] = 0;
+    value = strtod(text, &unit);
+    if (unit == text)
+        return -1.0;
+    return unit[0] == 'k' ? value * 1e3 : (unit[0] == 'm' ? value * 1e-3 : value);
+}
+
+/*
+ * For some tenths of a second after a change of test, the readings came from the test before: 6.4 kHz of deviation in
+ * the transmitter test from the conversion of the receiver test that was left over, MOD FREQ from AF INPUT, SINAD and AF
+ * VOLTS from the notch path. The peak detectors kept them wrong for seconds. Until there is a reading of the new
+ * test, its place stays empty now, on the screen and over GPIB. The original shows such numbers for longer, but it
+ * leaves the fields of the transmitter test empty at first.
+ */
+static void test_readings_after_changes(void)
+{
+    static const struct {
+        const char *name;
+        uint8_t before[2], then; /* keys; the first test makes the transmitter known */
+        double first_khz, deviation_khz; /* FM during the first test, and from then on. After another one the stay in
+                                          * the second test is short, so that the peak detectors still have it */
+        reading_after_change readings[4];
+    } cases[] = {
+        {"RX to TX", {KEY_TX, KEY_RX}, KEY_TX, 3.0, 3.0,
+         {TX_LEVEL(3000.0, 60.0, 400), TX_PEAK(3.0, 0.06, 400), TX_FREQ(400.0, 600)}},
+        {"RX to TX, no modulation", {KEY_TX, KEY_RX}, KEY_TX, 0.0, 0.0,
+         {TX_LEVEL(0.0, 60.0, 600), TX_PEAK(0.0, 0.06, 600), TX_FREQ(0.0, 900)}},
+        {"RX to TX, 15 kHz there before", {KEY_TX, KEY_RX}, KEY_TX, 15.0, 1.5,
+         {TX_LEVEL(1500.0, 60.0, 3500), TX_PEAK(1.5, 0.06, 3500), TX_FREQ(400.0, 600)}},
+        {"RX to TX, no modulation, 15 kHz there before", {KEY_TX, KEY_RX}, KEY_TX, 15.0, 0.0,
+         {TX_LEVEL(0.0, 60.0, 5500), TX_PEAK(0.0, 0.06, 5500), TX_FREQ(0.0, 900)}},
+        {"RX to DUPLEX, 15 kHz in TX before", {KEY_TX, KEY_RX}, KEY_DUPLEX, 15.0, 1.5,
+         {DUPLEX_LEVEL(1500.0, 60.0, 6000), DUPLEX_PEAK(1.5, 0.06, 6000), DUPLEX_FREQ(400.0, 700)}},
+        {"DUPLEX to TX", {KEY_TX, KEY_DUPLEX}, KEY_TX, 3.0, 3.0,
+         {TX_LEVEL(3000.0, 60.0, 900), TX_PEAK(3.0, 0.06, 900), TX_FREQ(400.0, 600)}},
+        {"TX to RX", {KEY_RX, KEY_TX}, KEY_RX, 3.0, 3.0, {RX_VOLTS, RX_SECOND(20.0), RX_FREQ}},
+        {"TX to RX, no modulation", {KEY_RX, KEY_TX}, KEY_RX, 0.0, 0.0, {RX_VOLTS, RX_SECOND(20.0), RX_FREQ}},
+        {"TX, FM to phase modulation", {KEY_TX, KEY_FM}, KEY_PM, 3.0, 3.0,
+         {TX_LEVEL(7.5, 0.15, 400), TX_PEAK(7.5, 0.15, 400), TX_FREQ(400.0, 600)}},
+        {"TX, FM to AM", {KEY_TX, KEY_FM}, KEY_AM_PERCENT, 3.0, 3.0,
+         {TX_LEVEL(0.0, 3.0, 5500), TX_PEAK(0.0, 3.0, 5500), TX_FREQ(0.0, 900)}},
+        {"TX with DIST'N, FM to phase modulation", {KEY_TX, KEY_DISTORTION}, KEY_PM, 3.0, 3.0,
+         {{READING_TX_DISTORTION, 10, 11, 19, 24.1, 0.5, 800}, TX_LEVEL(7.5, 0.15, 800)}}, /* 400 Hz pass the notch */
+        {"TX, FM pressed again", {KEY_TX, KEY_FM}, KEY_FM, 3.0, 3.0,
+         {TX_LEVEL(3000.0, 60.0, 0), TX_PEAK(3.0, 0.06, 0), TX_FREQ(400.0, 0)}},
+        {"RX to DUPLEX", {KEY_TX, KEY_RX}, KEY_DUPLEX, 3.0, 3.0,
+         {DUPLEX_VOLTS, DUPLEX_SINAD, DUPLEX_LEVEL(3000.0, 60.0, 1700), DUPLEX_FREQ(400.0, 700)}},
+        {"TX to DUPLEX", {KEY_RX, KEY_TX}, KEY_DUPLEX, 3.0, 3.0,
+         {DUPLEX_VOLTS, DUPLEX_SINAD, DUPLEX_LEVEL(3000.0, 60.0, 1700), DUPLEX_FREQ(400.0, 700)}},
+        {"RX to DUPLEX, peaks", {KEY_TX, KEY_RX}, KEY_DUPLEX, 3.0, 3.0, {DUPLEX_PEAK(3.0, 0.06, 1700)}},
+        {"DUPLEX, FM to AM", {KEY_TX, KEY_DUPLEX}, KEY_AM_PERCENT, 3.0, 3.0,
+         {DUPLEX_VOLTS, DUPLEX_LEVEL(0.0, 3.0, 6000), DUPLEX_PEAK(0.0, 3.0, 6000), DUPLEX_FREQ(0.0, 1200)}},
+        {"DUPLEX to RX", {KEY_TX, KEY_DUPLEX}, KEY_RX, 3.0, 3.0, {RX_VOLTS, RX_SECOND(20.0), RX_FREQ}},
+        {"SINAD to DIST'N", {KEY_TX, KEY_RX}, KEY_DISTORTION, 3.0, 3.0, {RX_VOLTS, RX_SECOND(10.0), RX_FREQ}},
+    };
+
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
+        for (uint32_t seed = 1; seed <= 3; seed++) {
+            enum { SENT_AFTER_MS = 40, SENDING_MS = 3 }; /* the whole screen, and a number: it is sent in parts */
+            unsigned right_from[4] = {0}, wrong[4] = {0}, wrong_gpib[4] = {0}, end_ms = 0;
+            char first_wrong[4][24], what[96];
+
+            power_on_realtime(seed);
+            machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+            machine_set_rf_input(&m, 145500000u, 1000.0, false);
+            machine_set_rf_modulation(&m, cases[c].first_khz, 400.0);
+            for (size_t i = 0; i < sizeof cases[c].before; i++) {
+                rt_key(cases[c].before[i]);
+                run_us(i && cases[c].first_khz != cases[c].deviation_khz ? 500000 : 3000000);
+                if (!i)
+                    machine_set_rf_modulation(&m, cases[c].deviation_khz, 400.0);
+            }
+            run_us(seed * 23000u); /* another place in the cycle of the measurements */
+            for (size_t i = 0; i < 4; i++)
+                if (cases[c].readings[i].by_ms + 500u > end_ms)
+                    end_ms = cases[c].readings[i].by_ms + 500u;
+            app_key(cases[c].then);
+            run_us(SENT_AFTER_MS * 1000u);
+            for (unsigned ms = SENT_AFTER_MS; ms <= end_ms; ms++) {
+                run_us(1000);
+                for (size_t i = 0; i < 4 && cases[c].readings[i].row; i++) {
+                    const reading_after_change *r = &cases[c].readings[i];
+                    char text[24];
+                    double on_screen = number_on_screen(r, text);
+                    uint8_t shown = on_screen >= 0.0, bad = shown && fabs(on_screen - r->value) > r->tolerance;
+
+                    if (r->reading < READING_COUNT) {
+                        double value = reading_value(r->reading);
+
+                        if (r->reading == READING_PEAK_POS && strchr(readings_get(r->reading), 'k'))
+                            value /= 1000.0;
+                        wrong_gpib[i] += value >= 0.0 && fabs(value - r->value) > r->tolerance;
+                    }
+                    if (bad && !wrong[i]++)
+                        snprintf(first_wrong[i], sizeof first_wrong[i], "%s", text);
+                    if (bad || !shown)
+                        right_from[i] = ms + 1u;
+                }
+            }
+            for (size_t i = 0; i < 4 && cases[c].readings[i].row; i++) {
+                const reading_after_change *r = &cases[c].readings[i];
+
+                if (wrong[i] > SENDING_MS || wrong_gpib[i]) {
+                    printf("FAIL: %s, seed %u, row %u: wrong for %u ms, over GPIB for %u ms, '%s' first\n", cases[c].name,
+                           (unsigned)seed, r->row, wrong[i], wrong_gpib[i], wrong[i] ? first_wrong[i] : "");
+                    failures++;
+                }
+                snprintf(what, sizeof what, "%s, seed %u, row %u: a reading after %u ms", cases[c].name, (unsigned)seed,
+                         r->row, right_from[i]);
+                check_value(right_from[i] <= r->by_ms + 1u, 1, what);
+            }
+        }
+    end_realtime();
+}
+
+/* A transmitter without modulation gives MOD FREQ 0.0Hz. That made NO SIGNAL of a good signal at AF INPUT, until the
+ * counter had a reading of it. */
+static void test_no_signal_from_other_test(void)
+{
+    unsigned wrong = 0;
+
+    power_on_realtime(1);
+    machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    machine_set_rf_modulation(&m, 0.0, 400.0);
+    rt_key(KEY_TX);
+    run_us(5000000);
+    check_text(readings_get(READING_MOD_FREQ), "0.0Hz", "MOD FREQ of a transmitter without modulation");
+    app_key(KEY_RX);
+    for (int ms = 0; ms < 1000; ms++) {
+        run_us(1000);
+        wrong += screen_has("NO SIGNAL");
+    }
+    check_value(wrong, 0, "TX to RX: NO SIGNAL beside a good one, in ms");
+    end_realtime();
+}
+
+/* The menus and RS draw the same test again: its last readings are still its own. */
+static void test_readings_after_redraw(void)
+{
+    power_on_realtime(1);
+    machine_set_af_input(&m, 0.5, 1000.0, 20.0);
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    machine_set_rf_modulation(&m, 3.0, 400.0);
+    machine_gpib_set_remote(&m, true);
+    run_us(3000000);
+    gpib_send_line("RS");
+    check_row(11, "FREQ: 1.000kHz", "RX: AF FREQ right after RS");
+    gpib_send_line("TX");
+    run_us(5000000);
+    gpib_send_line("RS");
+    check_row(6, "MOD FREQ : 400.0Hz", "TX: MOD FREQ right after RS");
+    check_near(reading_value(READING_MOD_LEVEL), 3000.0, 60.0, "TX: the deviation over GPIB right after RS");
+    gpib_send_line("DX");
+    run_us(5000000);
+    gpib_send_line("RS");
+    check_row(7, "FREQ: 400.0Hz", "DUPLEX: MOD FREQ right after RS");
+    end_realtime();
+}
+
+/* ---- what the generator can make --------------------------------------------------------------- */
+
+/* The generator's frequency is that on the screen. */
+static void check_shown_rf(const char *shown, const char *what)
+{
+    check_row(2, shown, what);
+    check_rf_hz(round(strtod(shown, NULL) * 1e6), what);
+}
+
+static void type_rf_freq(const char *mhz)
+{
+    for (; *mhz; mhz++) {
+        static const uint8_t digits[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
+
+        rt_key(*mhz == '.' ? KEY_POINT : digits[*mhz - '0']);
+    }
+    rt_key(KEY_MHZ);
+}
+
+/* The generator has steps of 50 Hz, from 530 MHz on of 100 Hz. The screen kept a finer frequency, and the generator made
+ * the next lower one: 849.9999 MHz for 849.99999. The original refuses such a frequency; here the nearest one that the
+ * generator can make is set and shown. */
+static void test_rf_resolution(void)
+{
+    static const struct {
+        const char *typed, *shown;
+    } typed[] = {
+        {"849.99999", "850.00000MHz"}, {"600.00004", "600.00000MHz"}, {"600.00005", "600.00010MHz"},
+        {"530.00001", "530.00000MHz"}, {"529.99999", "530.00000MHz"}, {"529.99997", "529.99995MHz"},
+        {"300.00002", "300.00000MHz"}, {"300.00003", "300.00005MHz"}, {"145.50005", "145.50005MHz"},
+        {"0.40001", ".40000MHz"},      {"999.99999", "1000.0000MHz"},
+    };
+    /* Steps of 6.25 kHz: from 530 MHz on every other one lies between two frequencies of the generator, and they
+     * still add up. */
+    static const char *const steps[] = {"529.98750MHz", "529.99375MHz", "530.00000MHz", "530.00630MHz",
+                                        "530.01250MHz", "530.01880MHz", "530.02500MHz"};
+    enum { STEPS = sizeof steps / sizeof steps[0] };
+    instrument_settings s;
+
+    power_on_realtime(1);
+    rt_key(KEY_RF_GEN);
+    rt_key(KEY_FREQ);
+    for (size_t i = 0; i < sizeof typed / sizeof typed[0]; i++) {
+        type_rf_freq(typed[i].typed);
+        check_shown_rf(typed[i].shown, "a typed frequency");
+    }
+
+    machine_gpib_set_remote(&m, true);
+    rt_gpib("RGFR529.9875MZDI6.25KZ");
+    for (int i = 0; i < STEPS; i++) {
+        check_shown_rf(steps[i], "steps of 6.25 kHz up");
+        rt_gpib("FU");
+    }
+    for (int i = STEPS - 1; i >= 0; i--) {
+        rt_gpib("FD");
+        check_shown_rf(steps[i], "steps of 6.25 kHz down");
+    }
+    for (int i = 0; i < 16; i++)
+        rt_gpib("FU");
+    check_shown_rf("530.08750MHz", "16 steps of 6.25 kHz add up to 100 kHz");
+    rt_gpib("FU");
+    check_shown_rf("530.09380MHz", "a step of 6.25 kHz above 530 MHz");
+    rt_gpib("RGFR600.1MZ");
+    rt_gpib("FU");
+    check_shown_rf("600.10630MHz", "a step of 6.25 kHz after a typed frequency");
+    machine_gpib_set_remote(&m, false);
+    run_us(10000);
+    app_knob(1);
+    check_shown_rf("600.10640MHz", "the knob up");
+    app_knob(-1);
+    app_knob(-1);
+    check_shown_rf("600.10620MHz", "the knob down");
+
+    /* A setting stored by an earlier version. */
+    app_get_settings(&s);
+    s.rf_hz = 600123460u;
+    check_value(settings_store(5, &s), 1, "STORE 05");
+    rt_slot(KEY_RECALL, KEY_5);
+    check_shown_rf("600.12350MHz", "RECALL");
+
+    machine_set_rf_input(&m, 600000053u, 1000.0, false);
+    rt_key(KEY_TX);
+    run_us(5000000);
+    rt_key(KEY_RX);
+    rt_key(KEY_RX_EQUALS_TX);
+    check_shown_rf("600.00010MHz", "RX=TX FREQ");
+    end_realtime();
+}
+
+/* After a self test from the transmitter test, the generator had the level of the receiver test until HELP closed. */
+static void test_level_after_selftest(void)
+{
+    power_on_realtime(1);
+    machine_gpib_set_remote(&m, true);
+    rt_gpib("IP0RGLV-30DM");
+    check_level(-30.0, "-30.0dBm", "level of the receiver test");
+    rt_gpib("TX");
+    check_value(rt_state().generator_dbm < -95.0, 1, "transmitter test: generator parked");
+    machine_gpib_set_remote(&m, false);
+    run_us(10000);
+    start_selftest();
+    run_us(3000000);
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(100000);
+    check_value(help_active() && !selftest_active(), 1, "self test over, HELP still open");
+    check_value(rt_state().generator_dbm < -95.0, 1, "after the self test, HELP still open: generator parked");
+    check_value(LAST_REG(REG_ATTEN) & GENERATOR_AT_BNC, app_input_select() ? GENERATOR_AT_BNC : 0,
+                "after the self test, HELP still open: generator at the other socket");
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(100000);
+    check_value(app_is_transmit() && !help_active(), 1, "transmitter test again");
+    check_value(rt_state().generator_dbm < -95.0, 1, "transmitter test after a self test: generator parked");
+    rt_key(KEY_RX);
+    run_us(100000);
+    check_level(-30.0, "-30.0dBm", "level of the receiver test after all that");
+
+    start_selftest(); /* from the receiver test, its level comes back at once */
+    run_us(3000000);
+    rt_key(KEY_HOLD_DISPLAY);
+    run_us(100000);
+    check_value(help_active() && !selftest_active(), 1, "self test from the receiver test over, HELP still open");
+    check_level(-30.0, NULL, "after a self test from the receiver test");
+    end_realtime();
+}
+
+/* The board keeps the calibration data. PO and DU did not tell that they wrote nothing. */
+static void test_refused_writes(void)
+{
+    enum { ERROR_BITS = 0x2F, FIRST = 0x7A7 }; /* F7A7 and F7AA are calibration data, the two between are settings */
+    uint8_t saved[4], store_disable = m.eeprom[PARAM_STORE_DISABLE - 0xF000u];
+
+    app_init();
+    poll_all();
+    machine_gpib_set_remote(&m, true);
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0;
+    memcpy(saved, &m.eeprom[FIRST], sizeof saved);
+    memcpy(&m.eeprom[FIRST], (const uint8_t[]){10, 0, 0, 20}, sizeof saved);
+    calibration_locked = 1;
+
+    gpib_send_line("PO63399,11");
+    check_value(m.eeprom[FIRST], 10, "PO to calibration data writes nothing");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0x28, "PO to calibration data: data error");
+    gpib_send_line("PG");
+    gpib_send_line("PO63399,10");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0, "PO of what is there already: no error");
+    gpib_send_line("DU63399,11,1,1,20");
+    check_value(m.eeprom[FIRST], 10, "DU to calibration data writes nothing");
+    check_value(m.eeprom[FIRST + 1] + m.eeprom[FIRST + 2], 2, "DU: the settings after it");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0x28, "DU to calibration data: data error");
+    gpib_send_line("PG");
+    gpib_send_line("DU63400,0,0");
+    check_value(m.eeprom[FIRST + 1] + m.eeprom[FIRST + 2], 0, "DU to settings only");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0, "DU to settings only: no error");
+
+    calibration_locked = 0;
+    gpib_send_line("PO63399,12");
+    check_value(m.eeprom[FIRST], 12, "PO to calibration data on a board that takes it");
+    check_value(machine_gpib_serial_poll(&m) & ERROR_BITS, 0, "PO to calibration data on a board that takes it: no error");
+    memcpy(&m.eeprom[FIRST], saved, sizeof saved);
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = store_disable;
+    machine_gpib_set_remote(&m, false);
+    app_init();
+    poll_all();
+}
+
 int main(int argc, char **argv)
 {
     machine_init(&m);
@@ -6867,6 +7230,12 @@ int main(int argc, char **argv)
     test_rf_counter_lines();
     test_gpib_input_select();
         test_sn_beside_calling_tones();
+        test_readings_after_changes();
+        test_no_signal_from_other_test();
+        test_readings_after_redraw();
+        test_rf_resolution();
+        test_level_after_selftest();
+        test_refused_writes();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;
