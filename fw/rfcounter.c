@@ -121,6 +121,13 @@ void rfcounter_start_after(uint32_t us)
     rf.settle_us = us;
 }
 
+void rfcounter_search_after(uint32_t us)
+{
+    if (hal_read(PARAM_COUNTER_FINE)) /* the short fine gate is quicker than the coarse one */
+        select_coarse();
+    rfcounter_start_after(us);
+}
+
 void rfcounter_init(void)
 {
     rf.control = RF_CONTROL_DEFAULT;

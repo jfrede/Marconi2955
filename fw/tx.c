@@ -344,19 +344,35 @@ static void tune_receiver(double hz)
         strobe_tuning_word((uint8_t)(((word >> (nibble * 4u)) & 0x0Fu) | (nibble << 4)));
 }
 
-/* The receiver follows a transmitter that has moved, after RETUNE_READINGS readings in a row that are off. */
-static void follow_transmitter(double hz)
+static uint8_t receiver_is_on(double hz)
 {
     double error = hz - tx.tuned_hz;
 
-    if (hz > TUNE_MIN_HZ && (error < 0 ? -error : error) > RETUNE_HZ) {
-        if (--tx.retune_left == 0) {
+    return (error < 0 ? -error : error) <= RETUNE_HZ;
+}
+
+/* The receiver follows a transmitter that has moved: once two readings in a row that are off agree, or after
+ * RETUNE_READINGS that are off. */
+static void follow_transmitter(double hz)
+{
+    if (hz > TUNE_MIN_HZ && !receiver_is_on(hz)) {
+        if (--tx.retune_left == 0 || tx.steady) {
             tune_receiver(hz);
             tx.retune_left = RETUNE_READINGS;
         }
     } else {
         tx.retune_left = RETUNE_READINGS;
     }
+}
+
+/* A reading of the RF counter, in the transmitter test and in DUPLEX. */
+static void take_counter_reading(double hz)
+{
+    tx.steady = tx.have_measurement && hz - tx.measured_hz < STEADY_HZ && tx.measured_hz - hz < STEADY_HZ;
+    tx.measured_hz = hz;
+    tx.have_measurement = 1;
+    if (!tx.manual)
+        follow_transmitter(hz);
 }
 
 /* ---- measurement --------------------------------------------------------------------- */
@@ -1361,7 +1377,7 @@ void tx_enter(void)
 
     meter_set_filter((af_filter)tx.filter);
     meter_set_filter_extra(0x03u, tx.mod == MOD_AM ? 0x00u : (tx.mod == MOD_FM ? 0x02u : 0x01u));
-    rfcounter_start_after(RELAYS_SETTLE_US);
+    rfcounter_search_after(RELAYS_SETTLE_US);
     if (tx.manual_recalled) {
         double hz = tx.tuned_hz;
         char *out = put_fixed(tx.manual_text, (uint32_t)(hz / 10.0 + 0.5), 5);
@@ -1398,11 +1414,7 @@ void tx_poll(uint8_t update_display)
         draw_af_counter();
 
     if (rfcounter_poll(&hz)) {
-        tx.steady = tx.have_measurement && hz - tx.measured_hz < STEADY_HZ && tx.measured_hz - hz < STEADY_HZ;
-        tx.measured_hz = hz;
-        tx.have_measurement = 1;
-        if (!tx.manual)
-            follow_transmitter(hz);
+        take_counter_reading(hz);
         if (update_display) {
             draw_frequency();
             draw_offset();
@@ -1787,7 +1799,7 @@ uint8_t tx_key(uint8_t code)
     case KEY_SELECT:
         tx.sel = !tx.sel;
         level_set_parked(tx.sel);
-        rfcounter_start_after(RELAYS_SETTLE_US);
+        rfcounter_search_after(RELAYS_SETTLE_US);
         draw_external_attenuator();
         tx.power_range = tx.pending_power_range = POWER_RANGE_DEFAULT;
         if (!tx.scope_shown) {
@@ -2084,6 +2096,11 @@ void tx_audio_draw(void)
 
 static uint8_t duplex_on_transmitter, duplex_passes, duplex_counting;
 
+/* DUPLEX begins with the 20 dB pad in, and a weak transmitter behind it is counted wrong, each time with another
+ * result. So the first reading shown is one that agrees with the last or with the receiver's frequency, or the
+ * third. This many are left until then, 0 from the first one shown. */
+static uint8_t duplex_unproven;
+
 /* What the transmitter test finds again after DUPLEX or a self test. */
 static uint8_t duplex_running, saved_manual;
 static double saved_tuned_hz;
@@ -2208,12 +2225,13 @@ void tx_duplex_begin(uint8_t mod_kind_value)
     tx.mod_filter.primed = 0;
     tx.new_readings = 0;
     tx.have_measurement = 0;
+    duplex_unproven = RETUNE_READINGS;
     tx.switching_done = 0;
     meter_prepare_transmit(1);
     meter_set_scope_gain_following(0);
     meter_set_filter_extra(0x03u, duplex_filter());
     duplex_apply_af();
-    rfcounter_start_after(RELAYS_SETTLE_US);
+    rfcounter_search_after(RELAYS_SETTLE_US);
     duplex_draw_static();
     duplex_draw_counter();
     duplex_go_receiver();
@@ -2329,17 +2347,15 @@ uint8_t tx_duplex_poll(uint8_t update_display)
         duplex_counting = 1;
     }
     if (rfcounter_poll(&hz)) {
-        tx.measured_hz = hz;
-        tx.have_measurement = 1;
-        if (!tx.manual) {
-            follow_transmitter(hz);
-            if (update_display) {
-                char text[20];
+        take_counter_reading(hz);
+        if (duplex_unproven)
+            duplex_unproven = tx.steady || receiver_is_on(hz) ? 0u : (uint8_t)(duplex_unproven - 1u);
+        if (!tx.manual && !duplex_unproven && update_display) {
+            char text[20];
 
-                format_rf_tens(text, hz);
-                print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FREQ, text, DUPLEX_VALUE_WIDTH);
-                readings_set(READING_RF_COUNTER, text);
-            }
+            format_rf_tens(text, hz);
+            print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FREQ, text, DUPLEX_VALUE_WIDTH);
+            readings_set(READING_RF_COUNTER, text);
         }
     }
 
@@ -2385,7 +2401,7 @@ void tx_duplex_draw(uint8_t one_port, uint8_t filter, uint8_t af_selected, uint8
         print_field(DUPLEX_FREQ_COL, DUPLEX_ROW_FREQ, entry, DUPLEX_VALUE_WIDTH);
     } else if (tx.manual) {
         print_field(DUPLEX_FREQ_COL, DUPLEX_ROW_FREQ, tx.manual_text, DUPLEX_VALUE_WIDTH);
-    } else if (tx.have_measurement) {
+    } else if (tx.have_measurement && !duplex_unproven) {
         format_rf_tens(text, tx.measured_hz);
         print_field(DUPLEX_FREQ_COL, DUPLEX_ROW_FREQ, "", DUPLEX_VALUE_WIDTH);
         print_field(DUPLEX_VALUE_COL, DUPLEX_ROW_FREQ, text, DUPLEX_VALUE_WIDTH);

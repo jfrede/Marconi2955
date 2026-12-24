@@ -191,6 +191,21 @@ static void capture_level_write(uint16_t addr, uint8_t value)
         add_level_step("DAC");
     }
 }
+/* The 10 dB pad and the socket switch are relays, which may take 6 ms to operate (Teledyne 172). Until then the
+ * pad counts as out here, and the socket that is left still has the generator. A pad that comes out and the
+ * socket that gets the generator count at once, which gives the highest level. */
+#define RELAY_US 6000u
+static uint32_t pad_left_us, socket_left_us;
+static void note_relay_write(uint16_t addr, uint8_t value)
+{
+    if (addr == REG_ATTEN && ((value ^ m.io[REG_ATTEN - IO_BASE]) & 0x10u))
+        socket_left_us = RELAY_US;
+    if (addr == REG_SYNTH_DATA && (value & 0x80u))
+        pad_left_us = 0;
+    else if (addr == REG_SYNTH_DATA && (m.io[REG_SYNTH_DATA - IO_BASE] & 0x80u))
+        pad_left_us = RELAY_US;
+}
+static uint32_t less(uint32_t left_us, uint32_t us) { return us < left_us ? left_us - us : 0; }
 /* The generator's level at each socket after every write, while watch_peaks is set: 0.1 dB below
  * the top of the DAC, without the socket pads. Needs calibration data of zero. */
 #define SOCKET_OFF (-10000)
@@ -201,12 +216,12 @@ static int socket_level(int bnc)
     uint8_t atten = m.io[REG_ATTEN - IO_BASE], dac = m.io[REG_LEVEL_DAC_HIGH - IO_BASE];
     int fine = 0;
 
-    if (((atten >> 4) & 1) != bnc)
+    if (((atten >> 4) & 1) != bnc && !socket_left_us)
         return SOCKET_OFF;
     while (fine < (int)LEVEL_TABLE_SIZE - 1 && level_table[fine] > dac)
         fine++;
     return -(fine + (atten & 0x80 ? 400 : 0) + (atten & 0x40 ? 400 : 0) + (atten & 0x20 ? 200 : 0)
-             + (m.io[REG_SYNTH_DATA - IO_BASE] & 0x80 ? 0 : 100));
+             + ((m.io[REG_SYNTH_DATA - IO_BASE] & 0x80) || pad_left_us ? 0 : 100));
 }
 static void note_peaks(void)
 {
@@ -258,6 +273,7 @@ void hal_poke(uint16_t addr, uint8_t value)
                                              "%04X=%02X ", addr, value);
     if (addr == REG_SCREEN_CHAR)
         screen_char_writes++;
+    note_relay_write(addr, value);
     if (m.rt.on)
         bus_cycle();
     m.cpu.write(&m, addr, value);
@@ -268,6 +284,8 @@ static void (*delay_hook)(void); /* runs once, at the next hal_delay_ms */
 
 static void delay(uint32_t us)
 {
+    pad_left_us = less(pad_left_us, us);
+    socket_left_us = less(socket_left_us, us);
     if (!m.rt.on)
         return;
     wait_for_bus();
@@ -929,7 +947,7 @@ static void press_watched(const char *action, uint8_t code, int8_t knob)
 }
 
 /* Whatever changes the level, no socket may get more on the way than the higher of the levels
- * before and after. */
+ * before and after, with the time the relays of the 10 dB pad and of the socket switch take. */
 static void test_no_level_peaks(void)
 {
     static const uint8_t digits[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
@@ -992,8 +1010,8 @@ static void check_level_steps(const char *expected, const char *what)
     check_text(level_steps, expected, what);
 }
 
-/* The attenuator switches with the waits of the original, but always lowers the level before it
- * moves the socket switch and raises the level after that. The pads are 40, 40 and 20 dB in
+/* The attenuator switches with the waits of the original, but for the two relays, and always
+ * lowers the level before it moves the socket switch and raises the level after that. The pads are 40, 40 and 20 dB in
  * REG_ATTEN bits 7-5 and 10 dB on the synthesizer register; bit 4 is the socket switch. */
 static void test_attenuator_order(void)
 {
@@ -1004,13 +1022,13 @@ static void test_attenuator_order(void)
     m.key_row = m.key_col = -1;
     m.eeprom[PARAM_POWER_ON_RECALL & 0x7FFu] = 0;
     CAPTURE_LEVEL(app_power_on());
-    check_level_steps("DAC 10dB-in 1400us E017=00 20ms E017=E0 1400us E017=C0 1400us 10dB-out 1400us DAC 35ms",
+    check_level_steps("DAC 10dB-in 7000us E017=00 20ms E017=E0 1400us E017=C0 1400us 10dB-out 1400us DAC 35ms",
                       "power-on: DAC at zero, pads out, all in, then -100 dBm");
 
     /* A device clear goes straight there: the pads do not all go out. */
     PRESS(KEY_SELECT, KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_3, KEY_0, KEY_DBM);
     CAPTURE_LEVEL(app_init());
-    check_level_steps("E017=B0 1400us E017=F0 1400us DAC E017=E0 1400us E017=C0 1400us 10dB-out 1400us 35ms",
+    check_level_steps("E017=B0 1400us E017=F0 1400us DAC E017=E0 7000us E017=C0 1400us 10dB-out 1400us 35ms",
                       "device clear from -30 dBm on the BNC socket");
     PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_9, KEY_9, KEY_DBM);
     app_init();
@@ -1019,7 +1037,7 @@ static void test_attenuator_order(void)
     /* A typed value lowers the level first: pads in and the DAC down, then pads out. */
     PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_5, KEY_9);
     CAPTURE_LEVEL(PRESS(KEY_DBM));
-    check_level_steps("E017=E0 1400us 10dB-in 1400us DAC E017=60 1400us E017=20 1400us 35ms",
+    check_level_steps("E017=E0 1400us 10dB-in 7000us DAC E017=60 1400us E017=20 1400us 35ms",
                       "typed -59 dBm: lower first");
 
     /* Hysteresis: from 30 dB, the knob keeps the step up to 40.9 dB. */
@@ -1044,17 +1062,17 @@ static void test_attenuator_order(void)
     /* Lower, then the socket, then raise: never above -45.5 dBm on either socket. */
     PRESS(KEY_MINUS, KEY_4, KEY_5, KEY_POINT, KEY_5, KEY_DBM);
     CAPTURE_LEVEL(PRESS(KEY_SELECT));
-    check_level_steps("E017=60 1400us DAC E017=70 1400us E017=50 1400us 35ms", "BNC socket: lower first");
+    check_level_steps("E017=60 1400us DAC E017=70 7000us E017=50 1400us 35ms", "BNC socket: lower first");
 
     /* The transmitter test parks the generator at 100 dB whatever the receiver test had; the
      * socket switch alone changes with SELECT. */
     CAPTURE_LEVEL(PRESS(KEY_TX));
-    check_level_steps("E017=D0 1400us E017=F0 1400us E017=E0 1400us DAC 35ms", "TX: 100 dB, lower first");
+    check_level_steps("E017=D0 1400us E017=F0 1400us E017=E0 7000us DAC 35ms", "TX: 100 dB, lower first");
     CAPTURE_LEVEL(PRESS(KEY_SELECT));
-    check_level_steps("DAC E017=F0 1400us", "TX SELECT: only the socket, and the DAC as before");
+    check_level_steps("DAC E017=F0 7000us", "TX SELECT: only the socket, and the DAC as before");
     PRESS(KEY_SELECT);
     CAPTURE_LEVEL(PRESS(KEY_RX));
-    check_level_steps("DAC E017=F0 1400us E017=70 1400us E017=50 1400us 35ms", "back to RX: lower first");
+    check_level_steps("DAC E017=F0 7000us E017=70 1400us E017=50 1400us 35ms", "back to RX: lower first");
     memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
     app_init();
 }
@@ -4988,7 +5006,11 @@ static void test_tones_by_length(void)
 /* Tones of 25 ms, the shortest in the specification, as the instrument counts them: over ten periods above about
  * 900 Hz, so that a sample comes only every 3 to 11 ms. One of them
  * reaches over the step to the next tone, and after a pause the first is only a part of ten periods. A tone
- * of 930 Hz then has one clean sample only; the decoder asked for two and lost it, or the first tone of ZVEI. */
+ * of 930 Hz then has one clean sample only; the decoder asked for two and lost it, or the first tone of ZVEI.
+ * Which seeds go wrong depends on where the main loop stands, so any change of timing elsewhere picks others. Of 1080
+ * runs 1.6 % went wrong with CCIR 0-11, 0.3 % with ZVEI 1-5, 1.7 % with DZVEI low and 7.6 % with pauses of 30 ms.
+ * The limits leave about 4 % that such a change fails this test by chance. With two samples asked for, 7 to 12 of
+ * 12 seeds go wrong in all of these but ZVEI 1-5. */
 static void test_tones_of_25_ms(void)
 {
     static const struct {
@@ -5000,13 +5022,13 @@ static void test_tones_of_25_ms(void)
         size_t count;
         double hz[12];
     } cases[] = {
-        {"CCIR 0-11", KEY_RX, 1, 25, 0, 0, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
+        {"CCIR 0-11", KEY_RX, 1, 25, 0, 1, 12, {1981.0, 1124.0, 1197.0, 1275.0, 1358.0, 1446.0, 1540.0, 1640.0, 1747.0, 1860.0,
                                       2400.0, 930.0}},
-        {"ZVEI 1-5", KEY_DUPLEX, 1, 25, 0, 0, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
-        {"DZVEI low", KEY_TONES, 1, 25, 0, 0, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
+        {"ZVEI 1-5", KEY_DUPLEX, 1, 25, 0, 1, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
+        {"DZVEI low", KEY_TONES, 1, 25, 0, 1, 5, {970.0, 2600.0, 885.0, 1060.6, 825.0}},
         /* Shorter than the standard with pauses: after a pause the counter may stand still and then give two
          * parts, which leave no clean sample of a tone of 25 ms. */
-        {"ZVEI 1-5, pauses of 30 ms", KEY_DUPLEX, 1, 25, 30, 1, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
+        {"ZVEI 1-5, pauses of 30 ms", KEY_DUPLEX, 1, 25, 30, 3, 5, {1060.6, 1160.0, 1270.0, 1400.0, 1530.0}},
         /* After the last count, far too low, the counter may go over to the slow clock and show no pause. */
         {"CCIR 1-5, pauses of 100 ms", KEY_RX, 1, 100, 100, 0, 5, {1124.0, 1197.0, 1275.0, 1358.0, 1446.0}},
         /* Over single periods the first count after a pause is a part of one: a tone of its own once. */
@@ -5662,6 +5684,7 @@ static turn_result turn_knob(size_t screen_index, int steps, int spaced)
                           KEY_HOLD_CYCLES);
         run_us(200000);
     }
+    run_us(1000000); /* DUPLEX shows the counter's reading once a second one agrees */
     uint32_t start = hal_micros();
 
     for (int i = 0; i < steps; i++) {
@@ -6316,6 +6339,88 @@ static void test_duplex_after_recall(void)
     end_realtime();
 }
 
+/* The measuring receiver follows a transmitter once two readings of the RF counter agree, and a test begins with the
+ * coarse gate. It waited for three readings, and at a resolution of 1 Hz each of them took a second if the test before
+ * had left the fine gate. RX=TX FREQ then knows the transmitter from DUPLEX alone. */
+static void test_duplex_follows_soon(void)
+{
+    power_on_realtime(1);
+    m.eeprom[PARAM_COUNTER_FINE - 0xF000u] = 1;
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    machine_set_rf_modulation(&m, 3.0, 1000.0);
+    rt_key(KEY_DUPLEX);
+    run_us(1700000);
+    check_value(rt_state().receiver_tuned, 1, "DUPLEX: receiver tuned after two readings");
+    run_us(2000000);
+    check_near(reading_value(READING_POWER), 1.0, 0.03, "DUPLEX: power of a transmitter it had to find");
+    rt_key(KEY_RX);
+    rt_key(KEY_RX_EQUALS_TX);
+    run_us(200000);
+    check_value(screen_has("145.50000MHz"), 1, "RX=TX FREQ after DUPLEX, with no transmitter test before");
+
+    machine_set_rf_input(&m, 100000000u, 1000.0, false);
+    rt_key(KEY_TX);
+    run_us(5000000);
+    check_value(rt_state().receiver_tuned, 1, "transmitter test at 100 MHz: receiver tuned");
+    rt_key(KEY_RX);
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    rt_key(KEY_DUPLEX);
+    run_us(1700000);
+    check_value(rt_state().receiver_tuned, 1, "DUPLEX after a transmitter test at 100 MHz: receiver tuned");
+    end_realtime();
+}
+
+/* DUPLEX begins with the 20 dB pad in front of the counter. An instrument counted 20 mW at 145.5 MHz behind it as 210.2
+ * to 210.4 MHz, each time another value, until the pad was out. Such readings are not shown. The input itself
+ * changes here, as the model has no counter that counts too little signal wrong. */
+static void test_duplex_first_frequency(void)
+{
+    static const uint32_t wrong_hz[] = {210344870u, 210261000u, 210318160u, 210233560u, 210329980u, 210253550u};
+    unsigned shown = 0;
+
+    power_on_realtime(1);
+    m.eeprom[PARAM_COUNTER_FINE - 0xF000u] = 1;
+    machine_set_rf_input(&m, wrong_hz[0], 1000.0, false);
+    rt_key(KEY_DUPLEX);
+    for (unsigned i = 0; i < 11; i++) { /* 1.1 s: two readings, the third begins */
+        machine_set_rf_input(&m, wrong_hz[i % 6u], 1000.0, false);
+        run_us(100000);
+        shown += readings_get(READING_RF_COUNTER)[0] != 0;
+    }
+    check_value(shown, 0, "DUPLEX: frequencies shown that no second reading agrees with");
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    run_us(1700000);
+    check_near(reading_value(READING_RF_COUNTER), 145500000.0, 100.0, "DUPLEX: the right frequency after them");
+
+    /* From then on every reading is shown, as before. */
+    machine_set_rf_input(&m, 145600000u, 1000.0, false);
+    run_us(1000000);
+    check_near(reading_value(READING_RF_COUNTER), 145550000.0, 51000.0, "DUPLEX: a transmitter that moves later");
+    end_realtime();
+
+    /* A transmitter that never gives two readings alike appears with the third. */
+    power_on_realtime(1);
+    rt_key(KEY_DUPLEX);
+    for (unsigned i = 0; i < 25; i++) {
+        machine_set_rf_input(&m, wrong_hz[i % 6u] + i * 30011u, 1000.0, false);
+        run_us(100000);
+    }
+    check_value(readings_get(READING_RF_COUNTER)[0] != 0, 1, "DUPLEX: an unsteady transmitter appears too");
+    end_realtime();
+
+    /* The transmitter that the receiver is already on appears with the first reading. */
+    power_on_realtime(1);
+    m.eeprom[PARAM_COUNTER_FINE - 0xF000u] = 1;
+    machine_set_rf_input(&m, 145500000u, 1000.0, false);
+    rt_key(KEY_TX);
+    run_us(5000000);
+    rt_key(KEY_RX);
+    rt_key(KEY_DUPLEX);
+    run_us(1100000);
+    check_near(reading_value(READING_RF_COUNTER), 145500000.0, 100.0, "DUPLEX: the transmitter of the test before");
+    end_realtime();
+}
+
 /* S/N switches the modulation off and on again. While calling tones repeat, that put 1 kHz in the place of tones. */
 static void test_sn_beside_calling_tones(void)
 {
@@ -6654,6 +6759,8 @@ int main(int argc, char **argv)
         test_duplex_mod_freq();
         test_modulation_switch_of_each_test();
         test_duplex_after_recall();
+        test_duplex_follows_soon();
+        test_duplex_first_frequency();
         test_sn_beside_calling_tones();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");

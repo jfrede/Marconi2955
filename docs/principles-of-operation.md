@@ -72,16 +72,23 @@ The knob and the step keys add to an offset in dB. A value entered in volts stay
 The four pads are 40, 40 and 20 dB in the attenuator register and 10 dB on a bit of the
 synthesizer register; the socket switch shares the attenuator register. Not every instrument
 has the same attenuator, and some have been modified, so the firmware keeps the waits of the
-original firmware. It splits each change into what lowers the level and what raises it:
+original firmware, except for longer ones for the two relays. It splits each change into what
+lowers the level and what raises it:
 
 1. Lower: pads in, then a smaller DAC value.
-2. Move the socket switch, if it changes, and wait about 1.4 ms.
+2. Move the socket switch, if it changes, and wait 7 ms.
 3. Raise: pads out, then a larger DAC value.
 4. If any pad switched, wait another 35 ms.
 
 Pads switch one at a time, from the first 40 dB pad down to the 10 dB pad, each followed by about
 1.4 ms. In this order neither socket gets more than the higher of the old and the new level, as
 long as the pads follow within those waits.
+
+The 10 dB pad gets 7 ms when it goes in, because it is a relay, as the socket switch is. Such a relay
+(Teledyne 172) may take 6 ms to operate. Measured on one instrument, the level falls about 1.9 ms
+after the write to the 10 dB pad, and the contacts are quiet after up to 2.9 ms. With 1.4 ms and a
+solid-state attenuator, whose pads switch at once, a step from -20 to -19 dBm at the BNC socket gave
+about 10 dB too much for 0.5 ms.
 
 At power-on the DAC goes to zero, the 40 and 20 dB pads go out for about 20 ms, and then all pads
 are in before the first level is set. The original does this too, for a reason that is not known,
@@ -267,8 +274,9 @@ word = offset * 0.00376 / n
 
 ### Automatic or manual
 
-In automatic mode, the firmware tunes to whatever the RF counter measures. It retunes after
-three readings that are more than 5 kHz away. In manual mode you enter the frequency, and
+In automatic mode, the firmware tunes to whatever the RF counter measures. It retunes once two
+readings in a row are more than 5 kHz away and agree within 1 kHz, or after three readings in a
+row that are more than 5 kHz away. In manual mode you enter the frequency, and
 the screen shows the offset of the measured signal from it.
 
 ### RF counter
@@ -281,7 +289,9 @@ Every start sets the gate timer up from scratch, so the counter also recovers wh
 in an odd state. For the first millisecond after a start the firmware does not look at the status,
 which still says "done" from the time before. The transmitter test and DUPLEX start a new count when
 they begin, and the transmitter test does when SELECT changes the socket or when the power range
-moves the pad relays. That count starts 20 ms later, once the relays have settled; a gate open
+moves the pad relays. At a resolution of 1 Hz, where the fine gate takes a second, a new test or
+socket begins with the coarse gate of 0.4 s, so that another transmitter is found sooner. The new
+count starts 20 ms later, once the relays have settled; a gate open
 while they move counts too little. The main loop does not wait for it. After the change to the
 transmitter test, the power range first steps to the signal, so the first count comes a few tenths
 of a second later than it would without these waits.
@@ -345,6 +355,12 @@ switch to the transmitter (`EE00` bit 2), and the periods up to the end of its t
 
 DUPLEX starts with the measuring receiver on the frequency of the transmitter test, also on one
 that came by `RECALL`, and follows the transmitter from there.
+
+It also starts with the 20 dB pad in front of the RF counter. Until the transmitter's turns have
+found the power range, a weak transmitter can be counted wrong: on one instrument, 20 mW at
+145.5 MHz read as 210 MHz for a second, with another value each time. So the first `FREQ` shown is
+one that agrees with the reading before (within 1 kHz) or with the receiver's frequency (within
+5 kHz), or else the third reading. From then on every reading is shown.
 
 DUPLEX has its own settings, separate from RX and TX. Its generator step sizes come from RX.
 Modulation and AF generator frequency are fixed at 1 kHz.

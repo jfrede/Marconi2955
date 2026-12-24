@@ -15,6 +15,10 @@ void rfcounter_start(void);
  * switch the input are still moving, and a gate open then counts too little. */
 void rfcounter_start_after(uint32_t us);
 
+/* The same for a signal that may be another one than before: at a resolution of 1 Hz with the coarse gate of 0.4 s
+ * first, because the fine one that the last signal left behind takes a second. */
+void rfcounter_search_after(uint32_t us);
+
 /* Returns 1 and stores the frequency in Hz when a new measurement is complete. */
 uint8_t rfcounter_poll(double *hz);
 

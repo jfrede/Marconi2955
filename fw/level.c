@@ -31,12 +31,17 @@
 /*
  * Timing of the original, from its delay loops at 2.5 MHz: each pad gets about 1.4 ms before the
  * next one switches, and after a change that switched any pad the firmware waits another 35 ms.
+ * Ours waits longer for the two relays before anything raises the level: when the 10 dB pad goes in, and
+ * when the socket switch moves. They may take 6 ms to operate (Teledyne 172); measured, the 10 dB pad is
+ * in after 1.9 ms and quiet after 2.9 ms. With 1.4 ms a larger pad that switches at once was out before
+ * it was in, and the output passed 10 dB above the new level for 0.5 ms.
  * At power-on the three pads of REG_ATTEN are out for about 20 ms before all go in. Why is not
  * known, so it stays, but with the DAC at zero first: the original leaves the DAC as it was. The
  * original does it on a device clear too. We do not: the DAC takes off only about 33 dB, so a
  * receiver at the socket would get a far higher level than the one before and the one after.
  */
 #define PAD_SETTLE_US 1400u
+#define RELAY_SETTLE_US 7000u
 #define PADS_SETTLED_MS 35u
 #define PADS_OUT_AT_START_MS 20u
 
@@ -148,7 +153,7 @@ void level_init(void)
     write_dac_low();
     hal_write(REG_LEVEL_DAC_HIGH, 0);
     synth_set_aux(0); /* the 10 dB pad in */
-    hal_delay_us(PAD_SETTLE_US);
+    hal_delay_us(RELAY_SETTLE_US);
     atten_value &= (uint8_t)~ATTEN_PADS;
     write_atten();
     hal_delay_ms(PADS_OUT_AT_START_MS);
@@ -285,7 +290,7 @@ static void switch_pads(uint8_t mask, uint8_t in)
     }
     if (mask & PAD_10DB) {
         synth_set_aux(!in); /* the 10 dB pad is in with the bit low */
-        hal_delay_us(PAD_SETTLE_US);
+        hal_delay_us(in ? RELAY_SETTLE_US : PAD_SETTLE_US);
         pads_switched = 1;
     }
     pads = in ? (uint8_t)(pads | mask) : (uint8_t)(pads & ~mask);
@@ -329,7 +334,7 @@ static void switch_socket(uint8_t socket_bits)
     if ((uint8_t)(atten_value | active_range_bit()) != atten_written)
         write_atten();
     if (moved)
-        hal_delay_us(PAD_SETTLE_US); /* before anything raises the level */
+        hal_delay_us(RELAY_SETTLE_US); /* before anything raises the level */
 }
 
 /*
