@@ -206,6 +206,8 @@ The bus must stay quiet until the firmware has set it up:
 - Before it reboots into BOOTSEL over USB, the firmware sets the RF generator to its lowest
   level, leaves a notice on the screen, lets the queued bus cycles finish and switches /BUS_OE
   off, so the boot loader runs with the translators off.
+- If the firmware hangs, the watchdog resets the chip after 8 s. Its pins then go to high impedance
+  and the pull-ups switch the translators off, as at power-on.
 
 When U2 drives /RD or /WR high at 3.3 V, about 0.4 mA flows from the 5 V pull-ups into U2's
 supply. That is harmless.

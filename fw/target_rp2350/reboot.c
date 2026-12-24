@@ -1,5 +1,5 @@
 /*
- * Reboots the host asks for over USB.
+ * Reboots the host asks for over USB, and the one when the firmware hangs.
  *
  * The board's BOOTSEL button cannot be reached in the instrument, so new firmware comes in
  * through the RP2350 boot loader, entered over USB: `picotool load -f` sends a request to the
@@ -30,6 +30,26 @@ static volatile board_reboot_kind requested;
 static volatile bool deferred;
 static uint32_t disable_interface_mask;
 static uint8_t reset_interface;
+
+static bool after_hang;
+
+/* The watchdog resets the chip without any help of the program. The pull-ups on the board then switch the level
+ * translators off, as at power-on. */
+void board_watch_for_hangs(void)
+{
+    after_hang = watchdog_enable_caused_reboot(); /* before watchdog_enable, which marks the next one */
+    watchdog_enable(HAL_HANG_MS, true);
+}
+
+void hal_alive(void)
+{
+    watchdog_update();
+}
+
+uint8_t hal_restarted_after_hang(void)
+{
+    return after_hang;
+}
 
 void board_reboot(board_reboot_kind kind)
 {

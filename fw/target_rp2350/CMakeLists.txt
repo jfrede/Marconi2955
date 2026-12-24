@@ -44,6 +44,9 @@ function(add_program name)
     target_link_libraries(${name} bus)
     pico_enable_stdio_usb(${name} 1)
     pico_enable_stdio_uart(${name} 0)
+    # The boot ROM checks this hash at every start. If an update was cut short, it waits in the USB boot
+    # loader for the next one. Half a program could hang there, out of reach of the BOOTSEL button.
+    pico_hash_binary(${name})
     pico_add_extra_outputs(${name})
 endfunction()
 

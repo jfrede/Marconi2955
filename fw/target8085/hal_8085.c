@@ -29,6 +29,16 @@ void hal_boot_loader(void)
     /* none: new firmware means new EPROMs */
 }
 
+/* No watchdog on the original board. */
+void hal_alive(void)
+{
+}
+
+uint8_t hal_restarted_after_hang(void)
+{
+    return 0;
+}
+
 /* No serial port on the original board. */
 int16_t hal_serial_read(void)
 {

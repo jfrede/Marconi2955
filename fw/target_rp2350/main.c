@@ -13,13 +13,18 @@ int main(void)
     stdio_init_all();
     board_start();
 
+    board_watch_for_hangs();
     app_power_on();
     board_defer_reboots();
     for (;;) {
+        hal_alive();
+
         board_reboot_kind reboot = board_reboot_requested();
         if (reboot != BOARD_REBOOT_NONE) {
             if (reboot == BOARD_REBOOT_BOOT_LOADER)
                 app_firmware_update();
+            else
+                app_silence();
             screen_flush_all();
             board_reboot(reboot);
         }

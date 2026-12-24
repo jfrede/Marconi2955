@@ -39,6 +39,18 @@ uint32_t hal_micros(void);
 void hal_boot_loader(void);
 
 /*
+ * A sign of life for the watchdog of the board. It starts the firmware again after HAL_HANG_MS without one: a
+ * firmware that hangs would leave the RF generator on and the keys dead. The main loop gives a sign in each
+ * pass, and a GPIB line before each of its commands, as it may hold many slow ones. What runs in between takes
+ * 0.6 s at most, or 4.6 s for a whole new screen without the line sync, after a fault on the video board.
+ */
+#define HAL_HANG_MS 8000u
+void hal_alive(void);
+
+/* 1 if the watchdog started the firmware this time. */
+uint8_t hal_restarted_after_hang(void);
+
+/*
  * The serial port (USB on the RP2350 board), which takes the GPIB commands too (see ar488.c).
  * A target without one returns -1 from hal_serial_read and 0 from hal_serial_session.
  */

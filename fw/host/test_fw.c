@@ -485,12 +485,36 @@ void hal_boot_loader(void)
     boot_loader_notice = !memcmp(&m.screen[2][12], "firmware update", 15);
 }
 
+/* The watchdog of the board, which stops the test here instead of starting the firmware again. The main loop and a
+ * GPIB line in it must give their signs of life in half of its time: a fault in the instrument takes time as well. */
+static uint64_t alive_at, longest_gap;
+static uint8_t watched, restarted_after_hang;
+
+void hal_alive(void)
+{
+    uint64_t gap = m.cpu.cycles - alive_at;
+
+    alive_at = m.cpu.cycles;
+    if (!watched)
+        return;
+    if (gap > longest_gap)
+        longest_gap = gap;
+    if (gap > ticks(HAL_HANG_MS * 1000u / 2u)) {
+        printf("FAIL: no sign of life for %.1f s\n", (double)gap / MACHINE_CPU_HZ);
+        failures++;
+    }
+}
+
+uint8_t hal_restarted_after_hang(void) { return restarted_after_hang; }
+
 /* The steps of the VARIABLE control that have come in; the interrupt of the board counts them. */
 static int32_t knob_pending;
 
 /* One pass of the main loop in target_rp2350/main.c, at its speed. */
 static void main_loop_pass(void)
 {
+    hal_alive();
+    watched = 1;
     app_poll();
     uint8_t code = keys_poll(m.key_irq);
 
@@ -505,6 +529,8 @@ static void main_loop_pass(void)
     screen_flush();
     pass_time(PASS_T);
     machine_tick(&m);
+    hal_alive();
+    watched = 0;
 }
 
 /* These run the main loop for a time. They need the real-time model. */
@@ -7461,6 +7487,81 @@ static void test_gpib_several_answers(void)
     poll_all();
 }
 
+/* The watchdog of the board has started the firmware: the default settings with a notice, and not the last session,
+ * which may have the RF level up or be what the firmware hung on. */
+static void test_restart_after_a_hang(void)
+{
+    uint8_t *novram = &m.io[0xEC00 - IO_BASE];
+    instrument_settings s = {0};
+
+    m.eeprom[0x6BB] = 0;
+    m.eeprom[0x693] = 1; /* STORE FUNCTION set to RECALL */
+    s.rf_hz = 145500000u;
+    s.level_unit = LEVEL_UNIT_DBM;
+    s.level_tenths = -200;
+    s.mod_kind = 2u;
+    s.af_level = 1000;
+    s.deviation = 15000u;
+    settings_to_image(&s, novram);
+    app_power_on();
+    poll_all();
+    check_text(readings_get(READING_GEN_LEVEL), "-20.0dBm", "RF level after power-on with RECALL");
+    check_row_has(10, "restarted", 0, "no notice after power-on");
+
+    restarted_after_hang = 1;
+    app_power_on();
+    poll_all();
+    check_text(readings_get(READING_GEN_LEVEL), "-100.0dBm", "RF level after a hang");
+    check_text(readings_get(READING_GEN_FREQ), "300.00000MHz", "RF frequency after a hang");
+    check_row(10, "restarted after the firmware hung", "notice after a hang");
+    PRESS(KEY_TX, KEY_RX);
+    poll_all();
+    check_row_has(10, "restarted", 0, "no notice any more after a change of the test");
+
+    restarted_after_hang = 0;
+    m.eeprom[0x693] = 0;
+    app_init();
+    poll_all();
+}
+
+/* Before the firmware starts again on request, too, the outputs are at their lowest. The screen stays. */
+static void test_silence_before_a_restart(void)
+{
+    app_init();
+    PRESS(KEY_RF_GEN, KEY_LEVEL, KEY_MINUS, KEY_2, KEY_0, KEY_DBM);
+    poll_all();
+    check_value(m.io[REG_ATTEN - IO_BASE] & 0xE0, 0, "no attenuator at -20 dBm");
+    app_silence();
+    screen_flush_all();
+    check_value(m.io[REG_ATTEN - IO_BASE] & 0xE0, 0xE0, "attenuators before a restart");
+    check_value(m.io[REG_SYNTH_DATA - IO_BASE] & 0x80, 0, "fourth pad before a restart");
+    check_value(m.io[REG_LEVEL_DAC_LOW - IO_BASE] & 0x0F, 7, "modulation output before a restart");
+    check_value(m.io[REG_AF_RANGE_DAC - IO_BASE], 0, "AF generator output before a restart");
+    check_row(0, "RECEIVER TEST", "screen before a restart");
+    app_init();
+    poll_all();
+}
+
+/* A GPIB line runs in one pass of the main loop. This one takes longer than the pass may, but no command in it does. */
+static void test_signs_of_life_in_a_long_line(void)
+{
+    char line[128] = "";
+    uint64_t start;
+
+    power_on_realtime(1);
+    machine_gpib_set_remote(&m, true);
+    for (int i = 0; i < 31; i++)
+        strcat(line, "TXRX");
+    run_us(100000);
+    longest_gap = 0;
+    machine_gpib_send(&m, line);
+    start = m.cpu.cycles;
+    run_us(8000000);
+    printf("note: long line, longest gap %.3f s, %.3f s\n", (double)longest_gap / MACHINE_CPU_HZ, (double)(m.cpu.cycles - start) / MACHINE_CPU_HZ);
+    check_value(longest_gap < ticks(500000), 1, "signs of life within a long GPIB line");
+    end_realtime();
+}
+
 /* Switched off in a STORE, after any number of its writes: the slot then gives the settings of before, the new ones or
  * none, and never a mixture. */
 static void test_store_cut_short(void)
@@ -7853,6 +7954,9 @@ int main(int argc, char **argv)
         test_one_reading_moves_no_receiver();
         test_duplex_keeps_its_receiver();
         test_gpib_several_answers();
+        test_restart_after_a_hang();
+        test_silence_before_a_restart();
+        test_signs_of_life_in_a_long_line();
         test_store_cut_short();
         test_no_signal_from_other_test();
         test_readings_after_redraw();

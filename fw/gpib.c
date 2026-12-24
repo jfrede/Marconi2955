@@ -1014,6 +1014,7 @@ static void run_line(uint8_t p)
     while (has_more()) {
         char first = *line_pos++;
 
+        hal_alive();
         if (is_separator(first) || first == '+')
             continue;
         if (is_number_char(first)) {

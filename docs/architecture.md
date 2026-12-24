@@ -269,9 +269,23 @@ picotool load -f -x build/marconi2955.uf2       # reboot into the boot loader, l
 
 Setting the board's USB serial port to 1200 baud does the same; the board then appears as a
 USB drive that takes the `.uf2` file. Pick the port by its name in `/dev/serial/by-id/`, since
-other USB serial devices may react to 1200 baud too. `picotool reboot -f` restarts the firmware.
+other USB serial devices may react to 1200 baud too. `picotool reboot -f` restarts the firmware,
+which first sets the RF generator to its lowest level (`app_silence`).
 Holding HOLD DISPLAY while switching on the instrument also enters the boot loader, for a
 firmware that does not answer over USB (`app_power_on`, through `hal_boot_loader`).
+
+Each image carries a SHA-256 hash (`pico_hash_binary`), and the boot ROM of the RP2350 checks it at
+every start. If an update was cut short, or a byte in the flash is wrong, the program does not start
+and the board waits in the boot loader for the next `picotool load`. Both were tried in the
+instrument. Older images without a hash still start.
+
+If the firmware hangs, the watchdog of the chip starts it again after 8 s (`HAL_HANG_MS`). Until
+then the RF generator keeps its level. The main loop gives a sign of life in each pass, and a GPIB
+line before each of its commands (`hal_alive`), so nothing in between may take that long; the host
+tests allow half of it. After such a restart the instrument has the default settings, also with
+`STORE FUNCTION` set to `RECALL`, as the settings of before may be what the firmware hung on. A
+notice in the receiver test says what happened. The watchdog does not run in the boot loader or
+while the board waits for the instrument to be switched on.
 
 The SDK would reboot inside the USB interrupt, at any point of the main loop. `reboot.c` takes
 over its reset interface and the 1200 baud check: the interrupt only notes the request, and the

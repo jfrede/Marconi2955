@@ -78,6 +78,7 @@
 #define HOLD_BOX_LAST_ROW 26
 #define PROMPT_COL 0
 #define PROMPT_ROW 0
+#define HANG_ROW 10 /* empty in the receiver test */
 #define PROMPT_DIGITS_COL_STORE 5
 #define PROMPT_DIGITS_COL_RECALL 6
 #define PROMPT_CLEAR_WIDTH 10
@@ -2330,6 +2331,11 @@ void app_power_on(void)
         hal_boot_loader();
     }
     app_init();
+    if (hal_restarted_after_hang()) {
+        /* Without RECALL 00: it would bring the RF level of the last session, or what the firmware hung on. */
+        screen_print_reverse(2, HANG_ROW, "RESTARTED AFTER THE FIRMWARE HUNG");
+        return;
+    }
     /* HELP held while switching on skips RECALL 00: a way out of a stored state that does not
      * work. Scanning the held key sets the key latch, so it is cleared, and the key does nothing
      * else. */
@@ -2338,6 +2344,14 @@ void app_power_on(void)
             recall_last_session();
         keys_rearm();
     }
+}
+
+void app_silence(void)
+{
+    shack_stop();
+    level_set_lowest();
+    modulation_silence();
+    leds_set(LEDS_MODULATION, 0);
 }
 
 void app_firmware_update(void)
@@ -2355,10 +2369,7 @@ void app_firmware_update(void)
         "OR UNPLUG USB AND SWITCH OFF AND ON.",
     };
 
-    shack_stop();
-    level_set_lowest();
-    modulation_silence();
-    leds_set(LEDS_MODULATION, 0);
+    app_silence();
 
     /* Above row 15, where a scope trace could still be drawn. */
     screen_set_output(1);

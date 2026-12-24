@@ -615,6 +615,8 @@ STORE, or of one that was never stored, changes nothing.
    the instrument then stays on the default settings. A single damaged value keeps its default.
    Holding HELP while switching on skips `RECALL 00`, as a way out of a stored state that does
    not work. The key does nothing else then.
+   There is no `RECALL 00` either after the firmware has hung and was started again by the watchdog
+   of the RP2350 board. The receiver test then shows `RESTARTED AFTER THE FIRMWARE HUNG`.
 
 While running, the firmware keeps the current settings in the NOVRAM. When power fails, the
 NOVRAM hardware saves them by itself.

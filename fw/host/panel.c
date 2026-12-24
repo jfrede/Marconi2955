@@ -132,6 +132,9 @@ uint32_t hal_millis(void) { return (uint32_t)(ours.cpu.cycles / (CPU_HZ / 1000u)
 /* Time passes with every call, so that a loop waiting for it ends. */
 uint32_t hal_micros(void) { return (uint32_t)(++ours.cpu.cycles * 10u / (CPU_HZ / 100000u)); }
 
+void hal_alive(void) {}
+uint8_t hal_restarted_after_hang(void) { return 0; }
+
 /* The page has no serial port. */
 int16_t hal_serial_read(void) { return -1; }
 uint16_t hal_serial_write(const uint8_t *data, uint16_t length) { (void)data; return length; }

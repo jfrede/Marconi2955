@@ -25,6 +25,9 @@ typedef enum { BOARD_REBOOT_NONE, BOARD_REBOOT_BOOT_LOADER, BOARD_REBOOT_FIRMWAR
 void board_defer_reboots(void);
 board_reboot_kind board_reboot_requested(void);
 
+/* From here on the firmware starts again when it hangs, that is when hal_alive is not called for HAL_HANG_MS. */
+void board_watch_for_hangs(void);
+
 /* Stops the bus and reboots. */
 void __attribute__((noreturn)) board_reboot(board_reboot_kind kind);
 
