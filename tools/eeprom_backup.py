@@ -74,7 +74,7 @@ class Instrument:
             raise Failure(f"cannot open {port}: {error.strerror}")
         mode = termios.tcgetattr(self.fd)
         mode[0] = mode[1] = mode[3] = 0
-        mode[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        mode[2] = termios.CS8 | termios.CREAD | termios.CLOCAL | termios.HUPCL  # closing the port drops DTR
         mode[4] = mode[5] = termios.B115200
         mode[6][termios.VMIN] = mode[6][termios.VTIME] = 0
         termios.tcsetattr(self.fd, termios.TCSANOW, mode)
