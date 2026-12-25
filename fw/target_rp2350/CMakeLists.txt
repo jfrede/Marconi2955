@@ -20,7 +20,7 @@ pico_sdk_init()
 
 set(FW ${CMAKE_CURRENT_LIST_DIR}/..)
 
-option(HAL_PROTECT_EEPROM "Refuse writes to the calibration data in the EEPROM" ON)
+option(HAL_PROTECT_EEPROM "Let the firmware refuse writes to the calibration data in the EEPROM" OFF)
 
 # What both programs need: the bus master and the start-up.
 add_library(bus INTERFACE)
@@ -30,7 +30,6 @@ target_sources(bus INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/reboot.c
     ${FW}/hal_common.c
     ${FW}/hal_screen.c)
-target_compile_definitions(bus INTERFACE HAL_PROTECT_EEPROM=$<BOOL:${HAL_PROTECT_EEPROM}>)
 target_link_libraries(bus INTERFACE pico_stdlib hardware_pio hardware_watchdog)
 
 # reboot.c handles the reboots over USB (picotool -f, 1200 baud) in place of the SDK.
@@ -63,6 +62,7 @@ if(PICO_BOARD STREQUAL "marconi2955_cpu")
         ${FW}/regmenu.c ${FW}/rfcounter.c ${FW}/scope.c ${FW}/screen.c ${FW}/selftest.c ${FW}/sensitivity.c
         ${FW}/service.c ${FW}/settings.c ${FW}/shack.c ${FW}/synth.c ${FW}/tones.c ${FW}/tx.c)
     target_link_libraries(marconi2955 m pico_flash hardware_flash)
+    target_compile_definitions(marconi2955 PRIVATE HAL_PROTECT_EEPROM=$<BOOL:${HAL_PROTECT_EEPROM}>)
 
     # The last 4 KB sector of the flash holds the frequency response table (store.c). The program's
     # flash region ends before it, so the linker fails if the program would grow into it.

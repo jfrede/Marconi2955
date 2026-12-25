@@ -97,8 +97,10 @@ line per test, with the error code of a failure and what was measured:
 **These can overwrite calibration data.** `SV` output contains these commands. Do not send it to
 an instrument unless you mean to.
 
-The RP2350 board protects the calibration data in the EEPROM. `PO` and `DU` leave such a byte as it is
-and report a data error if it should have changed. The rest of a `DU` line is written.
+Save the EEPROM first with `tools/eeprom_backup.py backup FILE`; `restore FILE` writes it back. The
+firmware can be built with a lock on the calibration data (`HAL_PROTECT_EEPROM`, off by default). `PO`
+and `DU` then leave such a byte as it is and report a data error if it should have changed. The rest of
+a `DU` line is written.
 
 A `DU` to `EC00`-`EC3F` is kept in memory and applied by the next `RS`. While HELP (a running
 self test included) or TONES is open, the settings take effect when the menu closes, as in the

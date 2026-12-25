@@ -12,8 +12,8 @@ void bus_flush(void);
 void bus_write(uint16_t addr, uint8_t value);
 
 /*
- * Writes to the calibration data in the EEPROM are refused and logged; the user's own data may be
- * written (see nonvolatile.h). Build with HAL_PROTECT_EEPROM=0 to allow them from the start.
+ * With HAL_PROTECT_EEPROM=1, writes to the calibration data in the EEPROM are refused and logged; the
+ * user's own data may be written (see nonvolatile.h). The bus test is built so, the firmware is not.
  */
 void hal_allow_calibration_writes(bool allow);
 uint32_t hal_refused_writes(void);

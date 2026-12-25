@@ -202,9 +202,10 @@ because the firmware uses the instrument's own memory map.
 On the RP2350 a PIO state machine (`bus.pio`) makes the 8085's bus cycles. The main loop
 also watches the key-pressed line (RST 6.5) and passes it to `keys_poll`, which returns a key that counts and calls no wait of its own; `main` hands it to `app_key`. `keys_read`, which waits 40 ms, is only for the keys held at power-on.
 An interrupt on RST 7.5 counts knob steps, with SID as the direction, and the main loop passes
-them to `app_knob`. `hal_poke` refuses writes to the calibration data in the EEPROM, also those
-from the calibration data menu and from GPIB (build option `HAL_PROTECT_EEPROM`, on by default).
-Stored settings, parameters and user-defined tones can be written; `fw/nonvolatile.h` has the list.
+them to `app_knob`. The calibration data in the EEPROM can be written from the calibration data menu
+and over GPIB, as in the original. With the build option `HAL_PROTECT_EEPROM` (off by default),
+`hal_poke` refuses that, and only stored settings, parameters and user-defined tones can be written;
+`fw/nonvolatile.h` has the list. The bus test always refuses it.
 
 ## Building and testing
 

@@ -8,8 +8,8 @@
 #define EEPROM_LAST 0xF7FFu
 
 /*
- * What the firmware may write in normal use. Everything else in the EEPROM is calibration data, or
- * of unknown use, and is refused unless the calibration is meant (hal_allow_calibration_writes).
+ * What the firmware writes in normal use. Everything else in the EEPROM is calibration data, or of
+ * unknown use. A build with HAL_PROTECT_EEPROM=1 refuses to write that.
  */
 static inline uint8_t nonvolatile_user_data(uint16_t addr)
 {
