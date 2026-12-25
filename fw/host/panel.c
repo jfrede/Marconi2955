@@ -9,6 +9,9 @@
  * EEPROM files are only read. Without an EEPROM image, the instruments start with the
  * calibration data of ideal analog parts.
  *
+ * The hardware is the real-time model of the emulator (docs/architecture.md): the generator follows
+ * what the firmware programs, and reaches the measuring side in one-port duplex and in the self test.
+ *
  * Instead of a fixed AF signal, a simulated receiver under test can feed AF INPUT, for the search
  * for a receiver's sensitivity: its SINAD follows this firmware's generator level, its tone the
  * modulation frequency. The original firmware hears the same receiver, at this firmware's level.
@@ -72,7 +75,9 @@
 #define SLICE_CYCLES 20000u       /* both instruments take turns at this rate */
 #define SLICE_MS ((int)(SLICE_CYCLES / (CPU_HZ / 1000u)))
 #define POLL_CYCLES (CPU_HZ / 2500u) /* assumed duration of one main loop pass of this firmware: 0.4 ms */
+#define BUS_CYCLES 9u             /* and of each bus access of the RP2350 board: 3.6 us */
 #define MAX_LAG_CYCLES (CPU_HZ / 5u)
+#define SCATTER_CYCLES (CPU_HZ * 3u / 100u) /* 30 ms: five time constants of the RMS converter */
 #define UNWATCHED_MS 2000u        /* no request for this long: the emulation pauses */
 
 #define KEY_HOLD_CYCLES 200000u
@@ -122,8 +127,18 @@ static char session_id[ID_LEN + 1];
 static bool powered = true, switching_off;
 static int held_row = -1, held_col = -1; /* the key held down while switching on */
 
-uint8_t hal_read(uint16_t addr) { return ours.cpu.read(&ours, addr); }
-void hal_poke(uint16_t addr, uint8_t value) { ours.cpu.write(&ours, addr, value); }
+uint8_t hal_read(uint16_t addr)
+{
+    ours.cpu.cycles += BUS_CYCLES;
+    return ours.cpu.read(&ours, addr);
+}
+
+void hal_poke(uint16_t addr, uint8_t value)
+{
+    ours.cpu.cycles += BUS_CYCLES;
+    ours.cpu.write(&ours, addr, value);
+}
+
 void hal_screen_wait(void) {}
 void hal_screen_done(void) {}
 void hal_delay_us(uint16_t us) { ours.cpu.cycles += (uint64_t)us * CPU_HZ / 1000000u; }
@@ -201,17 +216,36 @@ static bool modulated(const machine *m)
     return (m->io[REG_LEVEL_DAC_LOW - IO_BASE] & OUTPUT_MODE_MASK) != OUTPUT_OFF;
 }
 
-/* Both instruments hear the receiver at this firmware's generator level. Ours gets it once for
- * every main loop pass, so that each reading sees new scatter and the modulation gate of an S/N
- * measurement; the original runs a whole slice at once and gets it once for the slice. */
+/* Both instruments hear the receiver at this firmware's generator level. A change of the level, the
+ * tone or the modulation (as in an S/N measurement) counts at once. Otherwise the scatter changes
+ * every SCATTER_CYCLES: the RMS converter must follow it, or it would average it away. */
 static void feed_receiver(machine *m)
 {
+    static struct {
+        uint64_t at;
+        double level_dbm, tone_hz;
+        bool on, modulated;
+    } fed[2];
+    size_t i = m == &original;
     instrument_settings now;
 
-    if (!receiver_on)
+    if (!receiver_on) {
+        fed[i].on = false;
         return;
+    }
     app_get_settings(&now);
-    machine_set_receiver(m, &receiver, now.level_tenths / 10.0, now.af_freq / 10.0, modulated(m));
+    double level_dbm = now.level_tenths / 10.0, tone_hz = now.af_freq / 10.0;
+    bool with_tone = modulated(m);
+
+    if (fed[i].on && level_dbm == fed[i].level_dbm && tone_hz == fed[i].tone_hz && with_tone == fed[i].modulated
+        && m->cpu.cycles - fed[i].at < SCATTER_CYCLES)
+        return;
+    fed[i].at = m->cpu.cycles;
+    fed[i].level_dbm = level_dbm;
+    fed[i].tone_hz = tone_hz;
+    fed[i].modulated = with_tone;
+    fed[i].on = true;
+    machine_set_receiver(m, &receiver, level_dbm, tone_hz, with_tone);
 }
 
 static void run_slice(void)
@@ -224,8 +258,6 @@ static void run_slice(void)
         machine_run(&original, SLICE_CYCLES);
     }
     while (ours.cpu.cycles < emulated) {
-        if (ours.key_row >= 0 && ours.cpu.cycles >= ours.key_release)
-            ours.key_row = ours.key_col = -1;
         if (!in_boot_loader) {
             feed_receiver(&ours);
             app_poll();
@@ -649,6 +681,16 @@ void hal_boot_loader(void)
     in_boot_loader = false;
 }
 
+/* The hardware at switch-on, with other random contents each time. Without a signal the discriminator
+ * is silent, as measured on one instrument. */
+static void start_hardware(machine *m)
+{
+    machine_set_realtime(m, true, instrument_number << 8 | (power_ons & 0xFFu));
+    machine_set_noise(m, 0.0);
+    if (held_row >= 0)
+        machine_press_key(m, held_row, held_col, POWER_ON_HOLD_CYCLES);
+}
+
 /* One switch-on, in a new copy of the supply process. */
 static void run_instrument(int control)
 {
@@ -657,14 +699,9 @@ static void run_instrument(int control)
     if (carried && carried->valid)
         carry(false);
     load_state();
-    if (held_row >= 0) {
-        /* Held since before the switch-on: no key press edge for the key latch. */
-        ours.key_row = original.key_row = held_row;
-        ours.key_col = original.key_col = held_col;
-        ours.key_release = ours.cpu.cycles + POWER_ON_HOLD_CYCLES;
-        original.key_release = original.cpu.cycles + POWER_ON_HOLD_CYCLES;
-        held_row = held_col = -1;
-    }
+    start_hardware(&ours);
+    start_hardware(&original);
+    held_row = held_col = -1;
     app_power_on();
     run_until(0);
 }

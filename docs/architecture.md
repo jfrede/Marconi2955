@@ -72,11 +72,14 @@ show the CPU, so both firmwares see the same thing:
   new firmware's generator level drives it, for the original too.
 - **Alarm:** the N socket pad reports that it is too hot.
 
-Some of this is assumed, not measured: the counter's minimum signal (1 mW at the N socket,
-10 uW at BNC), the audio counter's clock choice, the notch's sharpness (second order, Q = 5),
-and that the RF counter's gate stays open while no signal arrives. Modulation of the RF
-signal, the AF filters and the scope trace are not simulated. The character shapes are our
-own, because the character PROM is not part of this project.
+The hardware behind the panel is the [real-time model](#the-real-time-model): a measurement takes its
+time, and the generator does what the firmware programs. In one-port duplex and in the self test the
+generator reaches the measuring side, so the self test passes with nothing connected. Without a signal
+the demodulator is silent.
+
+Some of this is assumed, not measured: the notch's sharpness (second order, Q = 5) and what the section
+on the real-time model lists. Modulation of the RF signal, the AF filters and the scope trace are not
+simulated. The character shapes are our own, because the character PROM is not part of this project.
 
 ## Firmware modules
 
@@ -313,7 +316,7 @@ fault completely: the RP2350 board is much faster than the 8085, so a firmware t
 for the hardware passes every test and then fails in the instrument. The real-time model,
 `emu/realtime.c`, lets the hardware take its time, and makes the generator and the measuring
 receiver follow what the firmware really programmed. It is off by default, so that the older
-comparisons stay as they are.
+comparisons stay as they are. The browser front panel always uses it.
 
 | Part | What the model does |
 |---|---|
@@ -346,7 +349,8 @@ A T-state of the 8085 is 0.4 us, because it halves its 5 MHz clock. The original
 its own time. In `test_fw`, with the model on, a bus access takes 3.6 us as on the RP2350 board, a
 write returns while up to three accesses still wait for the bus, and the waits of `hal.h` take as
 long as they say. Without the model, accesses and waits take no time there, and every pass of the
-main loop 0.4 ms.
+main loop 0.4 ms. In the browser front panel an access takes 3.6 us, and a pass of the main loop 0.4 ms
+on top of its accesses.
 
 ### Scripts
 
