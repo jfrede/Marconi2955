@@ -52,7 +52,7 @@ docker compose logs -f
 
 After pulling a new version of the repository, run `docker compose up -d --build` again. To show
 the version on the HELP page, put this in front of the command:
-`FIRMWARE_VERSION="1.0.$(git rev-list --count HEAD)"`.
+`FIRMWARE_VERSION="$(sh ../fw/version.sh)"`.
 The volume stays. To start again from the ideal EEPROM, remove it along with the container:
 
 ```

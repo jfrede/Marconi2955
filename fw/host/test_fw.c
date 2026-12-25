@@ -1708,7 +1708,7 @@ static void test_help_version(void)
     PRESS(KEY_HELP);
     poll_all();
     check_row(29, "2955 OPEN FIRMWARE DK3JF", "HELP: name");
-    check_row(30, "VERSION 1.0", "HELP: version");
+    check_row(30, "VERSION 1.1", "HELP: version");
     PRESS(KEY_HOLD_DISPLAY); /* RETURN */
     poll_all();
     check_value(help_active(), 0, "HELP closed after the version");
