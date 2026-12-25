@@ -1,7 +1,7 @@
 # Hardware
 
-Add-on boards for the Marconi 2955, as KiCad projects. Each folder has a zip file with the Gerber
-and drill files, which can be uploaded to a board maker such as JLCPCB or PCBWay as it is.
+Add-on boards for the Marconi 2955, as KiCad projects. Each folder in this table has a zip file with
+the Gerber and drill files, which can be uploaded to a board maker such as JLCPCB or PCBWay as it is.
 
 | Folder | Board |
 |---|---|
@@ -12,6 +12,14 @@ and drill files, which can be uploaded to a board maker such as JLCPCB or PCBWay
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
 | `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, built and tested; see its SPEC.md) |
 | `PikoCPU/` | PikoCPU: RP2354B board for the 8085 socket, runs the new firmware (v1.0, built, runs the firmware in the instrument, measuring functions not checked yet; see its SPEC.md) |
+
+## Future ideas
+
+Only described so far. Nothing here is drawn or built, so there are no KiCad or Gerber files.
+
+- `lan-module/`: Ethernet in place of the GPIB board. The instrument sees the GPIB chip it knows, and
+  programs reach it over the network with VXI-11 or a plain TCP socket. See
+  [lan-module/SPEC.md](lan-module/SPEC.md).
 
 ## Pictures
 
