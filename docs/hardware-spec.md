@@ -206,7 +206,7 @@ with says nothing about another one.
 
 | What | Original | Needed |
 |---|---|---|
-| ADC: start a conversion, then read it or switch the path | 1.5 ms or more | 0.3 ms (ADC0809 at 250 kHz) |
+| ADC: start a conversion, then read it or switch the path | 1.5 ms or more | 0.3 ms (ADC0809 at 250 kHz). Ours takes 0.5 ms |
 | Analog circuits after a change of path, range or filter | waits for `EE00` bit 2 | 65 ms |
 | RF counter: start, then look at "gate done" | 10 ms or more | 0.3 ms |
 | RF counter: select a digit, then read it | 83 us | not known, a custom chip without a data sheet; 3.4 us worked on one instrument. Ours takes 83 us too |

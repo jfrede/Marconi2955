@@ -2,7 +2,7 @@
 
 #include "hal.h"
 
-#define CONVERSION_US 330u /* 0.3 ms at 250 kHz, and the time the write may take to the bus */
+#define CONVERSION_US 500u /* 0.3 ms at 250 kHz, 20 us for the write to get to the bus, and a reserve */
 
 static uint32_t started_at;
 static uint8_t running;

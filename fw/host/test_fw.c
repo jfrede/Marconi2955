@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../adc.h"
 #include "../../emu/machine.h"
 #include "../../emu/script.h"
 #include "../app.h"
@@ -3842,6 +3843,23 @@ static void test_duplex_deviation(void)
     end_realtime();
 }
 
+/* A conversion takes up to 0.3 ms. The rest is a reserve, for an instrument whose converter is slower. */
+static void test_adc_reserve(void)
+{
+    double us;
+    uint64_t start;
+
+    power_on_realtime(1);
+    adc_start(ADC_RMS);
+    wait_for_bus();
+    start = m.cpu.cycles;
+    while (!adc_done())
+        pass_time(ticks(4));
+    us = (double)(m.cpu.cycles - start) * 1.0e6 / MACHINE_CPU_HZ;
+    check_value(us > 450.0 && us < 520.0, 1, "ADC: read about 0.5 ms after the start");
+    end_realtime();
+}
+
 static void start_selftest(void)
 {
     rt_key(KEY_HELP);
@@ -7102,7 +7120,8 @@ static void test_selftest_while_the_receiver_moves(void)
         last = m.cpu.cycles;
     }
     snprintf(what, sizeof what, "self test while the receiver moves: peak detectors off for %.0f ms at the most", longest);
-    check_value(longest > 5.0 && longest < 100.0, 1, what);
+    /* up to one measuring cycle of about 150 ms, depending on where in it a test begins */
+    check_value(longest > 5.0 && longest < 200.0, 1, what);
     end_realtime();
 }
 
@@ -8192,6 +8211,7 @@ int main(int argc, char **argv)
         test_transmitter_waits();
         test_duplex_deviation();
         test_rf_counter_waits();
+        test_adc_reserve();
         test_selftest_results();
         test_tx_freq_group();
         test_rx_equals_tx();
