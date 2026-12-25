@@ -30,8 +30,12 @@
 #define GPIB_LOK 0x20u
 #define GPIB_SERVICE_REQUEST 0x40u
 #define GPIB_AUX_RETURN_TO_LOCAL 0x05u
+#define GPIB_AUX_STAY_LOCAL 0x0Du
+#define GPIB_AUX_CHIP_RESET 0x02u
+#define GPIB_MODE_TALK_ONLY 0x80u
 #define GPIB_STATUS_TALK 0x02u
 #define GPIB_STATUS_LISTEN 0x04u
+#define GPIB_STATUS_CONTROLLER 0x80u
 #define GPIB_BYTE_DELAY 400u
 #define GPIB_UNTALK_DELAY 1500u /* from the end of a line until an AR488 takes the talk address away: 0.6 ms */
 
@@ -306,10 +310,22 @@ static uint8_t mem_read(void *ctx, uint16_t a)
         return value;
     }
     case REG_GPIB_ADDR:
-        return m->gpib_addr_status;
+        /* An 8291A shows talk-only mode in the bit that says controller in a uPD7210. */
+        return m->gpib_addr_status | (m->gpib_8291a ? m->io[REG_GPIB_ADDR - IO_BASE] & GPIB_MODE_TALK_ONLY : 0);
     default:
         return m->io[a - IO_BASE];
     }
+}
+
+/* As a reset pulse: every interface function goes to its idle state, the controller and the remote state too, and the
+ * status byte is cleared (uPD7210 data sheet). */
+static void gpib_chip_reset(machine *m)
+{
+    m->gpib_addr_status = 0;
+    m->gpib_isr1 = m->gpib_isr2 = 0;
+    m->gpib_di_at = m->gpib_do_at = 0;
+    m->gpib_remote = m->gpib_lockout = m->gpib_stay_local = false;
+    m->io[REG_GPIB_STATUS_BYTE - IO_BASE] = 0;
 }
 
 static void mem_write(void *ctx, uint16_t a, uint8_t v)
@@ -413,10 +429,16 @@ static void mem_write(void *ctx, uint16_t a, uint8_t v)
         m->gpib_imr2 = v;
         break;
     case REG_GPIB_AUX:
-        if (v == GPIB_AUX_RETURN_TO_LOCAL && m->gpib_remote && !m->gpib_lockout) {
+        /* 05h clears rtl. Only the uPD7210 gives a pulse if it was clear already. */
+        if ((v == GPIB_AUX_STAY_LOCAL || (v == GPIB_AUX_RETURN_TO_LOCAL && !m->gpib_8291a && !m->gpib_stay_local)) &&
+            m->gpib_remote && !m->gpib_lockout) {
             m->gpib_remote = false;
             m->gpib_isr2 |= GPIB_REMC;
         }
+        if (v == GPIB_AUX_STAY_LOCAL || v == GPIB_AUX_RETURN_TO_LOCAL)
+            m->gpib_stay_local = v == GPIB_AUX_STAY_LOCAL;
+        if (v == GPIB_AUX_CHIP_RESET)
+            gpib_chip_reset(m);
         break;
     default:
         break;
@@ -499,7 +521,7 @@ void machine_knob(machine *m, int direction)
 void machine_gpib_send(machine *m, const char *text)
 {
     size_t len = strlen(text);
-    if (len + 1 > GPIB_BUFFER)
+    if (len + 1 > GPIB_BUFFER || (m->gpib_addr_status & GPIB_STATUS_CONTROLLER))
         return;
     memcpy(m->gpib_in, text, len);
     m->gpib_in[len] = '\n';
@@ -621,9 +643,15 @@ void machine_ideal_eeprom(machine *m)
     memset(e + 0x7AA, 100, 0x56); /* power, high bands: (100 + 100) / 200 = 1 */
 }
 
+void machine_gpib_take_control(machine *m)
+{
+    m->gpib_addr_status = GPIB_STATUS_CONTROLLER;
+    m->gpib_isr2 |= GPIB_ADSC;
+}
+
 void machine_gpib_set_remote(machine *m, bool remote)
 {
-    m->gpib_remote = remote;
+    m->gpib_remote = remote && !m->gpib_stay_local;
     m->gpib_isr2 |= GPIB_REMC;
 }
 
@@ -635,9 +663,9 @@ void machine_gpib_set_lockout(machine *m, bool lockout)
 
 uint8_t machine_gpib_serial_poll(machine *m)
 {
-    uint8_t status = m->io[0xE04B - IO_BASE];
+    uint8_t status = m->io[REG_GPIB_STATUS_BYTE - IO_BASE];
 
-    m->io[0xE04B - IO_BASE] = (uint8_t)(status & ~GPIB_SERVICE_REQUEST);
+    m->io[REG_GPIB_STATUS_BYTE - IO_BASE] = (uint8_t)(status & ~GPIB_SERVICE_REQUEST);
     return status;
 }
 

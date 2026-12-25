@@ -42,10 +42,12 @@
 #define ISR2_LOCKOUT 0x20u
 #define ADDR_TALK_OR_LISTEN 0x06u
 #define ADDR_TALKER 0x02u
+#define ADDR_CONTROLLER 0x80u /* the chip is the controller in charge */
 
 #define AUX_RESET 0x02u
 #define AUX_CLEAR 0x00u
-#define AUX_RETURN_TO_LOCAL 0x05u
+#define AUX_RETURN_TO_LOCAL 0x05u /* uPD7210: a pulse; 8291A: takes AUX_STAY_LOCAL back */
+#define AUX_STAY_LOCAL 0x0Du
 #define AUX_REGISTER_B_SETUP 0x23u
 #define AUX_EOS_MODE 0x8Cu /* end a reception and send EOI on the EOS byte */
 #define AUX_REGISTER_E_SETUP 0xA0u
@@ -57,6 +59,7 @@
 #define SWITCH_UPPER_CASE_FROM 0x30u
 #define EOS_LF 0x0Au
 #define EOS_ETX 0x03u
+#define RELEASE_AFTER_MS 100u
 #define BEEP_TOGGLES 255u
 #define BEEP_HALF_PERIOD_US 185u
 #define BEEP_ROUTE_BITS 0x30u
@@ -144,6 +147,7 @@ typedef struct {
 
 static struct {
     uint8_t present;
+    uint8_t intel; /* the chip is an Intel 8291A, not a uPD7210 */
     uint8_t upper_case;
     uint8_t data_out_ready;
     uint8_t last_sent; /* the byte the chip got last */
@@ -152,6 +156,8 @@ static struct {
     int16_t knob_count;
     uint8_t address;   /* from the switches on the GPIB board */
     uint8_t addressed; /* by the controller on the bus */
+    uint8_t controller; /* the chip took the bus over, at controller_since in ms */
+    uint32_t controller_since;
     gpib_port ports[PORT_COUNT];
     uint8_t current;     /* the port of the line being run, and of its replies */
     uint8_t serial_open; /* a program has the serial port open, so the serial port is in charge */
@@ -1063,7 +1069,7 @@ uint8_t gpib_front_panel_key(uint8_t code)
         return 1;
     if (code == KEY_HELP && !q->lockout) {
         if (p == PORT_BUS) {
-            hal_write(REG_AUX, AUX_RETURN_TO_LOCAL);
+            hal_write(REG_AUX, gpib.intel ? AUX_STAY_LOCAL : AUX_RETURN_TO_LOCAL);
         } else {
             q->remote = 0;
             gpib_redraw_indicators();
@@ -1177,16 +1183,36 @@ static void reset_port(uint8_t p)
         gpib.byte_lost = 0;
 }
 
+/* After a chip reset: the address, the mode and the end byte. The last write puts the chip on the bus. */
+static void set_up_chip(void)
+{
+    hal_write(REG_ADDR_MODE, ADDR_MODE_NORMAL);
+    hal_write(REG_ADDR, gpib.address);
+    hal_write(REG_ADDR, ADDR_DISABLE_SECOND);
+    if (gpib.talk_only)
+        hal_write(REG_ADDR_MODE, ADDR_MODE_TALK_ONLY);
+
+    hal_write(REG_ISR2, 0); /* polled, so no interrupts */
+    hal_write(REG_ISR1, 0);
+    hal_write(REG_AUX, AUX_REGISTER_B_SETUP);
+    hal_write(REG_AUX, AUX_EOS_MODE);
+    hal_write(REG_AUX, AUX_REGISTER_E_SETUP);
+    hal_write(REG_EOS, gpib.end_byte);
+    hal_write(REG_AUX, AUX_CLEAR);
+}
+
 /* gpib.serial_open follows the serial port and is left alone here. */
 void gpib_init(void)
 {
     for (uint8_t p = 0; p < PORT_COUNT; p++)
         reset_port(p);
     gpib.present = 0;
+    gpib.intel = 0;
     gpib.address = 0;
     gpib.upper_case = 0;
     gpib.data_out_ready = 0;
     gpib.addressed = 0;
+    gpib.controller = 0;
     gpib.current = PORT_BUS;
     gpib.talk_only = 0;
     gpib.indicators_shown = 0;
@@ -1213,24 +1239,53 @@ void gpib_init(void)
         return;
     gpib.present = 1;
 
+    /* As the original tells the two chips apart: only the 8291A shows talk-only mode in this bit. */
+    hal_write(REG_ADDR_MODE, ADDR_MODE_TALK_ONLY);
+    gpib.intel = (hal_read(REG_ADDR_MODE) & ADDR_MODE_TALK_ONLY) != 0;
+
     uint8_t switches = (uint8_t)~hal_read(REG_SWITCHES);
 
     gpib.address = switches & SWITCH_ADDRESS_MASK;
-    hal_write(REG_ADDR_MODE, ADDR_MODE_NORMAL);
-    hal_write(REG_ADDR, switches & SWITCH_ADDRESS_MASK);
-    hal_write(REG_ADDR, ADDR_DISABLE_SECOND);
     gpib.upper_case = (switches & 0x3Fu) >= SWITCH_UPPER_CASE_FROM;
     gpib.talk_only = (switches & SWITCH_TALK_ONLY) != 0;
-    if (gpib.talk_only)
-        hal_write(REG_ADDR_MODE, ADDR_MODE_TALK_ONLY);
+    set_up_chip();
+}
 
-    hal_write(REG_ISR2, 0); /* polled, so no interrupts */
-    hal_write(REG_ISR1, 0);
-    hal_write(REG_AUX, AUX_REGISTER_B_SETUP);
-    hal_write(REG_AUX, AUX_EOS_MODE);
-    hal_write(REG_AUX, AUX_REGISTER_E_SETUP);
-    hal_write(REG_EOS, EOS_LF);
-    hal_write(REG_AUX, AUX_CLEAR);
+/*
+ * The uPD7210 can also be a controller, and it becomes one if it reads Take Control (09h) while it is addressed to
+ * talk. Serial Poll Disable (19h), which ends every serial poll, turns into that when one data line fails for a moment,
+ * such as in a bad connector. From then on nobody on the bus gets through. The instrument is no controller, so it gives
+ * the bus back. In the original it stays that way until the controller sends Interface Clear.
+ * The status byte and the buffers stay; the instrument is local until it is addressed again.
+ */
+static void release_bus(void)
+{
+    uint8_t status = hal_read(REG_SERIAL_POLL); /* the reset clears it */
+
+    hal_write(REG_AUX, AUX_RESET);
+    set_up_chip();
+    hal_write(REG_SERIAL_POLL, status);
+    gpib.controller = 0;
+    gpib.data_out_ready = 0;
+    gpib.byte_lost = 0;
+    gpib.addressed = 0;
+    BUS.remote = BUS.lockout = 0;
+    gpib_redraw_indicators();
+    hal_debug("GPIB: the interface had become the controller, bus released\n");
+}
+
+/* A controller that frees the bus itself within the time finds the chip as it was. Not for talk-only mode: there is no
+ * controller on the bus then, and an Intel 8291A, which the original knows too, shows that mode in the same bit. */
+static void watch_for_control(void)
+{
+    if (!(hal_read(REG_ADDR_MODE) & ADDR_CONTROLLER)) {
+        gpib.controller = 0;
+    } else if (!gpib.controller) {
+        gpib.controller = 1;
+        gpib.controller_since = hal_millis();
+    } else if (hal_millis() - gpib.controller_since >= RELEASE_AFTER_MS) {
+        release_bus();
+    }
 }
 
 /* A line too long for the input buffer is dropped as a whole, as in the original: the part that fits could
@@ -1310,6 +1365,8 @@ static void poll_bus(void)
         BUS.lockout = (isr2 & ISR2_LOCKOUT) != 0;
         gpib_redraw_indicators();
     }
+    if (gpib.intel && (isr2 & ISR2_ADDRESS_CHANGE))
+        hal_write(REG_AUX, AUX_RETURN_TO_LOCAL); /* or it would stay local when addressed again */
 
     /* A serial poll withdraws the request in the chip. */
     update_request_shown();
@@ -1348,6 +1405,8 @@ void gpib_serial_session(uint16_t session)
 void gpib_poll(void)
 {
     gpib_serial_session(hal_serial_session());
+    if (gpib.present && !gpib.talk_only)
+        watch_for_control(); /* also while the board is ignored: the others need the bus */
     if (gpib.present && (!gpib.serial_open || gpib.talk_only))
         poll_bus();
     ar488_poll();

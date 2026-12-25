@@ -141,8 +141,13 @@ static void note_rf_write(uint16_t addr, uint8_t value)
     }
 }
 
+/* While set, the GPIB option is not fitted and nothing drives the data lines when its chip is read. */
+static int gpib_missing;
+
 uint8_t hal_read(uint16_t addr)
 {
+    if (gpib_missing && addr >= 0xE048 && addr <= 0xE04F)
+        return 0xFF;
     if (watch_rf_lines && addr == REG_RF_DATA) {
         digit_us_min = shorter(digit_us_min, rf_select_at);
         digits_read++;
@@ -5464,8 +5469,7 @@ static void test_screen_heals(void)
     m.eeprom[0x6BB] = 0; /* PO allowed */
     app_init();
     machine_gpib_set_remote(&m, true);
-    for (int i = 0; i < 50; i++)
-        poll_all();
+    gpib_send_line("RS"); /* the instrument stays addressed from here on, with ADR on the screen */
     screen_snapshot(good);
 
     /* Not through the firmware: the cell holds something else, as after power-on or a noisy bus. */
@@ -7499,6 +7503,151 @@ static void test_gpib_several_answers(void)
     poll_all();
 }
 
+enum { GPIB_SERIAL_POLL = 0xE04B, GPIB_AUX = 0xE04D, GPIB_EOS = 0xE04F };
+
+static uint32_t gpib_commands(void) { return m.io_writes[GPIB_AUX - IO_BASE]; }
+static int gpib_is_controller(void) { return (m.gpib_addr_status & 0x80u) != 0; }
+
+static void poll_ms(unsigned ms)
+{
+    uint32_t start = hal_millis();
+
+    while (hal_millis() - start < ms)
+        poll_all();
+}
+
+/* A disturbed command of the controller makes the chip the controller in charge: it holds the bus. The firmware takes it
+ * off again after 100 ms, and the controller goes on where it was: status byte, answers and settings are kept. */
+static void test_gpib_released(void)
+{
+    enum { RAM_FF00 = 0xFF00 - 0xF800 };
+    static const char *const names[] = {"bus released", "bus released, a program has the serial port open"};
+    char answer[64], what[96];
+    uint8_t status, store_disable = m.eeprom[PARAM_STORE_DISABLE - 0xF000u];
+
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0; /* PO allowed */
+    for (int serial_in_use = 0; serial_in_use < 2; serial_in_use++) {
+        app_init();
+        poll_all();
+        machine_gpib_set_remote(&m, true);
+        m.ram[RAM_FF00] = 76;
+        gpib_send_line("SQ1EXDG1");
+        gpib_send_line("PE65280"); /* an answer that waits */
+        gpib_send_line("PO130816,1"); /* a data error, which requests service */
+        status = m.io[GPIB_SERIAL_POLL - IO_BASE];
+        check_value(status & 0x68, 0x68, "service requested before the bus is taken");
+        check_row(16, "rem", "remote before the bus is taken");
+        if (serial_in_use) {
+            serial_open();
+            poll_all();
+        }
+
+        debug_text[0] = 0;
+        machine_gpib_take_control(&m);
+        machine_gpib_send(&m, "PO65280,77");
+        poll_ms(60);
+        check_value(gpib_is_controller(), 1, "the bus is held for a while");
+        check_value(m.ram[RAM_FF00], 76, "nobody gets through meanwhile");
+        poll_ms(60);
+        check_value(gpib_is_controller(), 0, names[serial_in_use]);
+        check_value(strstr(debug_text, "bus released") != NULL, 1, "bus released: debug message");
+        snprintf(what, sizeof what, "%s: status byte", names[serial_in_use]);
+        check_value(m.io[GPIB_SERIAL_POLL - IO_BASE], status, what);
+        snprintf(what, sizeof what, "%s: end byte", names[serial_in_use]);
+        check_value(m.io[GPIB_EOS - IO_BASE], 0x03, what);
+
+        if (serial_in_use) {
+            check_serial("++addr\r", "1\r\n", "bus released: the serial port answers");
+            serial_close();
+            poll_all();
+        }
+        check_row_has(16, "rem", 0, "bus released: local until addressed");
+        check_row_has(18, "adr", 0, "bus released: not addressed");
+        check_row(20, "srq", "bus released: the service request stays");
+        check_value(machine_gpib_serial_poll(&m), status, "bus released: a serial poll");
+        machine_gpib_set_remote(&m, true);
+        gpib_read_line(answer, sizeof answer);
+        check_text(answer, "76", "bus released: the answer that waited");
+        gpib_send_line("PO65280,78");
+        check_value(m.ram[RAM_FF00], 78, "bus released: the next command");
+        gpib_send_line("DG0");
+    }
+
+    /* A controller that frees the bus in time finds the chip as it was, and each time counts from its own start. */
+    app_init();
+    poll_all();
+    uint32_t commands = gpib_commands();
+    for (int i = 0; i < 5; i++) {
+        machine_gpib_take_control(&m);
+        poll_ms(60);
+        m.gpib_addr_status = 0; /* Interface Clear */
+        poll_ms(1);
+    }
+    check_value((long)(gpib_commands() - commands), 0, "bus freed by the controller: the chip is left alone");
+
+    /* Talk only, for a printer: an Intel 8291A shows that mode in the bit that says controller in the uPD7210. */
+    m.gpib_switches = (uint8_t)~0x26u;
+    m.gpib_8291a = true;
+    app_init();
+    poll_all();
+    commands = gpib_commands();
+    check_value(hal_read(0xE04C) & 0x80, 0x80, "an 8291A shows talk only");
+    poll_ms(300);
+    check_value((long)(gpib_commands() - commands), 0, "talk-only mode of an 8291A: the chip is left alone");
+    m.gpib_8291a = false;
+    m.gpib_switches = (uint8_t)~6u;
+
+    /* Without the option there is no chip to look after. */
+    gpib_missing = 1;
+    app_init();
+    poll_all();
+    commands = gpib_commands();
+    poll_ms(300);
+    check_value((long)(gpib_commands() - commands), 0, "no GPIB board: nothing written to it");
+    gpib_missing = 0;
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = store_disable;
+    machine_gpib_set_remote(&m, false);
+    app_init();
+    poll_all();
+}
+
+/* HELP returns to local, and the controller gets the instrument back by addressing it. An Intel 8291A needs other
+ * commands for that than a uPD7210. */
+static void test_gpib_return_to_local(void)
+{
+    static const char *const names[] = {"uPD7210", "8291A"};
+    char what[64];
+
+    for (int intel = 0; intel < 2; intel++) {
+        m.gpib_8291a = intel;
+        app_init();
+        poll_all();
+        for (int round = 0; round < 2; round++) {
+            gpib_send_line("PG");
+            machine_gpib_set_remote(&m, true);
+            poll_all();
+            snprintf(what, sizeof what, "%s: remote, round %d", names[intel], round + 1);
+            check_value(gpib_front_panel_key(KEY_TX), 0, what);
+            machine_gpib_set_lockout(&m, true);
+            poll_all();
+            app_key(KEY_HELP);
+            poll_all();
+            snprintf(what, sizeof what, "%s: HELP with Local Lockout", names[intel]);
+            check_value(m.gpib_remote, 1, what);
+            machine_gpib_set_lockout(&m, false);
+            poll_all();
+            app_key(KEY_HELP);
+            poll_all();
+            snprintf(what, sizeof what, "%s: HELP returns to local, round %d", names[intel], round + 1);
+            check_value(gpib_front_panel_key(KEY_TX), 1, what);
+            check_row_has(16, "rem", 0, what);
+        }
+    }
+    m.gpib_8291a = false;
+    app_init();
+    poll_all();
+}
+
 /* The self test runs at the level that the generator has outside it: with the frequency response correction. The
  * generator of the model is flat, so here the correction shows as it is, as far as the DAC of the model follows the
  * level table. */
@@ -8105,6 +8254,8 @@ int main(int argc, char **argv)
         test_one_reading_moves_no_receiver();
         test_duplex_keeps_its_receiver();
         test_gpib_several_answers();
+        test_gpib_released();
+        test_gpib_return_to_local();
         test_selftest_corrected();
         test_restart_after_a_hang();
         test_silence_before_a_restart();

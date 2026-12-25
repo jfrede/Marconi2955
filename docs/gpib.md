@@ -184,6 +184,26 @@ the key shows when that is possible. `ADR` shows when the instrument is addresse
 original, HELP (with the self test) and TONES leave these indicators out; they come back when the
 menu closes.
 
+## If the interface takes the bus over
+
+The uPD7210 on the GPIB board can also be a controller. It becomes one when it reads the command Take
+Control (`09h`) while the instrument is addressed to talk. A controller ends every serial poll with
+Serial Poll Disable (`19h`), one bit away from that, so a data line that fails for a moment is enough,
+such as in a bad connector. From then on no instrument on the bus answers.
+
+The firmware looks for this all the time, also while a program has the USB serial port open. After
+100 ms it resets the chip, which frees the bus. The status byte, answers not read yet and all settings
+stay. The instrument is local until it is addressed again, and a Local Lockout has to be sent again.
+With `DG1` a debug message tells about it.
+
+The service manual lists an Intel 8291A in the place of the uPD7210. That chip has no controller part, so an
+instrument with it cannot block the bus in this way. As the original does, the firmware finds out at start
+which of the two is fitted, because the HELP key needs another command to return an 8291A to local.
+
+The original firmware does not look for it, so there the bus should stay blocked until the controller
+sends Interface Clear (`++ifc` on an AR488), or until the instrument is switched off. We conclude this
+from its code and the data sheet of the chip; it has not been tried.
+
 ## Status byte
 
 The controller reads this with a serial poll.

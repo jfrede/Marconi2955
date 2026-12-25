@@ -33,6 +33,7 @@ enum {
     REG_GPIB_DATA = 0xE048,
     REG_GPIB_ISR1 = 0xE049,
     REG_GPIB_ISR2 = 0xE04A,
+    REG_GPIB_STATUS_BYTE = 0xE04B, /* the serial poll mode register */
     REG_GPIB_ADDR = 0xE04C,
     REG_GPIB_AUX = 0xE04D,
     REG_ADC = 0xE800,          /* ADC0809: write starts a conversion, read returns it */

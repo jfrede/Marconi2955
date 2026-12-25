@@ -48,6 +48,8 @@ typedef struct machine {
     bool gpib_line_done;             /* the talker has sent LF */
     bool gpib_remote;                /* instrument is in the GPIB remote state */
     bool gpib_lockout;               /* local lockout: HELP may not return to local */
+    bool gpib_8291a;                 /* the chip is an Intel 8291A */
+    bool gpib_stay_local;            /* its local message rtl is set: no remote state */
 
     uint8_t adc[4];                  /* ADC0809 inputs: peak, trough, RMS, horizontal shift */
     uint8_t adc_output;              /* result of the last conversion started by a write */
@@ -97,6 +99,9 @@ void machine_tick(machine *m);                         /* applies time-dependent
 void machine_gpib_send(machine *m, const char *text);  /* addressed to listen, text + LF */
 void machine_gpib_set_remote(machine *m, bool remote);
 void machine_gpib_set_lockout(machine *m, bool lockout);
+/* Take Control arrives while the instrument is addressed to talk, from a disturbed Serial Poll Disable: the chip
+ * becomes the controller in charge. Until it is none any more, machine_gpib_send does not get through. */
+void machine_gpib_take_control(machine *m);
 /* A serial poll: returns the status byte and withdraws the service request. */
 uint8_t machine_gpib_serial_poll(machine *m);
 void machine_set_rf(machine *m, uint64_t hz, bool present);
