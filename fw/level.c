@@ -73,12 +73,13 @@ static int16_t external_attenuator[2]; /* 0.1 dB: N socket, BNC socket */
 
 /*
  * The level asked for last, so that it can be set again with another frequency response correction:
- * after a change of the generator's frequency, or of the table. The parked, lowest and self test
- * levels have no correction.
+ * after a change of the generator's frequency, or of the table. The parked and the lowest level
+ * have no correction.
  */
-enum { REQUEST_UNCORRECTED, REQUEST_SOCKET, REQUEST_ONE_PORT };
+enum { REQUEST_UNCORRECTED, REQUEST_SOCKET, REQUEST_ONE_PORT, REQUEST_SELF_TEST };
 static uint8_t request_kind;
 static int16_t request_tenths_dbm;
+static int16_t request_attenuation; /* the self test's */
 static uint8_t request_bnc;
 static int32_t generator_freq_10hz;
 static int16_t correction_applied; /* 0.01 dB */
@@ -254,8 +255,10 @@ void level_set_one_port(int16_t tenths_dbm)
 void level_set_self_test(int16_t attenuation)
 {
     one_port = 1;
-    request_kind = REQUEST_UNCORRECTED;
-    set_attenuation(attenuation, af_range, 0);
+    request_kind = REQUEST_SELF_TEST;
+    request_attenuation = attenuation;
+    correction_applied = response_correction(generator_freq_10hz);
+    set_attenuation(attenuation, af_range, correction_applied);
 }
 
 void level_set_lowest(void)
@@ -271,8 +274,10 @@ void level_correction_changed(void)
         return;
     if (request_kind == REQUEST_SOCKET)
         level_set(request_tenths_dbm, request_bnc);
-    else
+    else if (request_kind == REQUEST_ONE_PORT)
         level_set_one_port(request_tenths_dbm);
+    else
+        level_set_self_test(request_attenuation);
 }
 
 void level_set_frequency(int32_t freq_10hz)

@@ -256,7 +256,8 @@ correction is interpolated linearly; below the first and above the last point th
 table that ends at 100 MHz leaves everything above as it was. The correction acts as a change of the
 attenuation by as much: the 10 dB steps and pads are those of the corrected level, with their usual
 order and waits, and at the top or the bottom of the range the level goes no further than without a
-correction. The self test and the parked generator of the transmitter test are not corrected.
+correction. The self test runs with the correction too, so its power tests rate the level that the
+generator has outside it. The parked generator of the transmitter test is not corrected.
 
 The table is kept in the flash of the RP2350 board (format in [data-formats.md](data-formats.md)),
 not in the EEPROM. It belongs to one instrument: it holds a fingerprint of the instrument's

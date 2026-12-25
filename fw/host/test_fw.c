@@ -6094,6 +6094,18 @@ static void test_response_table(void)
     synth_set_frequency(30000000);
     check_value(same_regs(read_level_regs(), before), 1, "back to 300 MHz: as before");
 
+    /* The self test's level too, and it follows the frequency and the table. */
+    level_set_self_test(20);
+    check_value(same_regs(read_level_regs(), expected_regs(200, 0)), 1, "self test, 2 dB at 300 MHz: no correction");
+    synth_set_frequency(2500000);
+    check_value(same_regs(read_level_regs(), expected_regs(320, 0)), 1, "self test, to 25 MHz: the level follows");
+    level_set_self_test(50);
+    check_value(same_regs(read_level_regs(), expected_regs(620, 0)), 1, "self test, 5 dB at 25 MHz: corrected");
+    gpib_send_line("FO0");
+    check_value(same_regs(read_level_regs(), expected_regs(500, 0)), 1, "self test, FO0: no correction");
+    gpib_send_line("FO1");
+    check_value(same_regs(read_level_regs(), expected_regs(620, 0)), 1, "self test, FO1: corrected again");
+
     /* Over the keys too, at both sockets. */
     gpib_send_line("RGFR25MZLV-50DM");
     check_value(same_regs(read_level_regs(), expected_regs(3120, 0)) || same_regs(read_level_regs(), expected_regs(5120, 1)), 1,
@@ -7487,6 +7499,38 @@ static void test_gpib_several_answers(void)
     poll_all();
 }
 
+/* The self test runs at the level that the generator has outside it: with the frequency response correction. The
+ * generator of the model is flat, so here the correction shows as it is, as far as the DAC of the model follows the
+ * level table. */
+static void test_selftest_corrected(void)
+{
+    double mw[3] = {1.0, 1.0, 1.0};
+    char text[SELFTEST_TEXT_SIZE], what[48];
+
+    power_on_realtime(5);
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0;
+    erase_response_table();
+    run_us(300000);
+    gpib_send_line("FNFA1000,50,20000,-100,100000,-50FW3");
+    check_value(response_status(), RESPONSE_ACTIVE, "self test: with a table");
+    start_selftest();
+    for (int i = 0; i < 40; i++) {
+        selftest_result_text(7, text); /* 2.2 */
+        if (strstr(text, "PASSED"))
+            break;
+        run_us(1000000);
+    }
+    for (uint8_t i = 0; i < 3; i++) {
+        snprintf(what, sizeof what, "self test 2.%u with a table", i);
+        selftest_result_text((uint8_t)(5u + i), text);
+        check_value(sscanf(text, "2.%*c PASSED %lfmW", &mw[i]), 1, what);
+    }
+    check_near(10.0 * log10(mw[1] / mw[0]), 0.0, 0.05, "self test, 849 against 300 MHz: outside the table");
+    check_near(10.0 * log10(mw[2] / mw[0]), -1.0, 0.3, "self test, 20 against 300 MHz: corrected");
+    erase_response_table();
+    end_realtime();
+}
+
 /* The watchdog of the board has started the firmware: the default settings with a notice, and not the last session,
  * which may have the RF level up or be what the firmware hung on. */
 static void test_restart_after_a_hang(void)
@@ -8061,6 +8105,7 @@ int main(int argc, char **argv)
         test_one_reading_moves_no_receiver();
         test_duplex_keeps_its_receiver();
         test_gpib_several_answers();
+        test_selftest_corrected();
         test_restart_after_a_hang();
         test_silence_before_a_restart();
         test_signs_of_life_in_a_long_line();

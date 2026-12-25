@@ -37,9 +37,10 @@ void level_set_one_port(int16_t tenths_dbm);
 void level_set_lowest(void);
 
 /*
- * The frequency response correction (response.c) acts on level_set and level_set_one_port, with the
- * generator's frequency. synth.c reports each new frequency; the level is set again when its
- * correction changes. level_correction_changed does the same after a change of the table.
+ * The frequency response correction (response.c) acts on level_set, level_set_one_port and
+ * level_set_self_test, with the generator's frequency. synth.c reports each new frequency; the level
+ * is set again when its correction changes. level_correction_changed does the same after a change of
+ * the table.
  */
 void level_set_frequency(int32_t freq_10hz);
 void level_correction_changed(void);

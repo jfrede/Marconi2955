@@ -462,6 +462,8 @@ reading has time to settle. It starts without the 20 dB pad, which would hide th
 counter. Each test tunes the receiver. The generator needs about 3 s to settle within a few hertz after a
 change of frequency, so the RF counter tests wait 3 s and rate the count that starts then. The power
 tests read after 1.5 s, like the original, because the detector creeps up for some seconds.
+The generator runs with its frequency response correction, if there is a table (see [gpib.md](gpib.md)),
+so the power tests rate the level that it has in the other modes.
 
 A failure shows a two-digit code. The first digit is the test group. The operating manual has the
 list. The last failure code of each group is kept in the EEPROM. Each result also shows what was
