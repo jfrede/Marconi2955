@@ -1,4 +1,4 @@
-# A tag like v1.1.5 builds the firmware and publishes it as a release, then the update page gets the new version.
+# A tag like v1.1.5 builds the firmware and publishes it as a release. The web server of the update page finds it there.
 # How to make one: docs/architecture.md, "Making a release".
 name: Release
 on:
@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: write # the release
-  actions: write # start pages.yml
 
 env:
   SDK_COMMIT: 98a542c1a62fb549ffb5d66a3e5892b06276b670 # Pico SDK 2.3.0
@@ -58,4 +57,3 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Version ${GITHUB_REF_NAME#v}" \
             --notes-file "$RUNNER_TEMP/release/notes.md" "$RUNNER_TEMP"/release/*.uf2
-          gh workflow run pages.yml --ref "${{ github.event.repository.default_branch }}"

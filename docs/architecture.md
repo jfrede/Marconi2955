@@ -314,7 +314,7 @@ waits in its latched GPIO interrupt. With `DG1` the firmware reports how long it
 ## Making a release
 
 A tag makes a release. GitHub then tests and builds the firmware (`.github/workflows/release.yml`), offers the image on
-the releases page and puts it on the update page.
+the releases page. The update page finds it there within a quarter of an hour.
 
 1. Add a section `## 1.1.N` to `CHANGELOG.md`; it becomes the text of the release. N counts the commits since 1.0
    (`fw/version.sh`), so it is one more than `sh fw/version.sh` prints before the commit.
@@ -330,7 +330,7 @@ the same release; the update page then offers the models it finds.
 
 ## The update page
 
-`web/` is a static page without any library: <https://jfrede.github.io/Marconi2955/>. It needs a browser based on
+`web/` is a static page without any library: <https://m2955flash.dk3jf.de/>. It needs a browser based on
 Chromium, as others have no WebUSB and WebSerial.
 
 | File | What it does |
@@ -345,7 +345,8 @@ back before it restarts the board. It refuses an RP2350 in the small package, wh
 to the instrument's memory.
 
 `tools/build_update_site.py DIR` puts the page together with the images of all releases, since a page may not read them
-from GitHub's download server. `.github/workflows/pages.yml` runs it after each release and each change of `web/`.
+from GitHub's download server. The web server does this every 15 minutes with what is on `main`, so a push to `web/`
+goes live too. `web/server/` has what it needs: the script, a systemd service and timer, and a site for Caddy.
 `node --test web/test/*.test.mjs` tests the modules against stand-ins for the boot loader and the instrument.
 
 To try the page locally, run `tools/build_update_site.py /tmp/site` and `python3 -m http.server -d /tmp/site`, then open

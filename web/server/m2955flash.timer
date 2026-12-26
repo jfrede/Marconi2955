@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for a new version of the Marconi 2955 firmware
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=2min
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

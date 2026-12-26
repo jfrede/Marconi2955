@@ -4,9 +4,9 @@
     build_update_site.py OUTPUT_DIR [--repository OWNER/NAME]
 
 The images come from the project's GitHub releases. They have to lie beside the page, because GitHub does not
-let a page of another address read them. GITHUB_TOKEN in the environment raises GitHub's limit on requests.
+let a page of another address read them.
 An image is named marconi<model>_<version>.uf2, such as marconi2955_1.1.2.uf2 or, later, marconi2955R_1.2.0.uf2.
-No further packages. The workflow .github/workflows/pages.yml runs this.
+No further packages. web/server/update-site.sh runs this on the web server.
 """
 import argparse
 import hashlib
@@ -23,9 +23,6 @@ IMAGE_NAME = re.compile(r"marconi(2955[A-Z]*)_(\d+(?:\.\d+)+)\.uf2")
 
 def get(url, accept):
     request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "build-update-site"})
-    if token := os.environ.get("GITHUB_TOKEN"):
-        # Not sent on to the storage server that GitHub redirects downloads to.
-        request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(request, timeout=60) as response:
         return response.read()
 
@@ -51,7 +48,8 @@ def add_release(release, output):
         if not match:
             continue
         model, version = match.groups()
-        data = get(asset["url"], "application/octet-stream")
+        # Unlike the asset's API address, this one does not count against the limit on requests.
+        data = get(asset["browser_download_url"], "application/octet-stream")
         file = f"firmware/{asset['name']}"
         os.makedirs(os.path.join(output, "firmware"), exist_ok=True)
         with open(os.path.join(output, file), "wb") as target:
@@ -69,7 +67,7 @@ def main():
     parser.add_argument("--repository", default="jfrede/Marconi2955")
     args = parser.parse_args()
 
-    shutil.copytree(WEB, args.output, ignore=shutil.ignore_patterns("test", "package.json"))
+    shutil.copytree(WEB, args.output, ignore=shutil.ignore_patterns("test", "server", "package.json"))
     releases = [entry for r in list_releases(args.repository) if (entry := add_release(r, args.output))]
     with open(os.path.join(args.output, "firmware.json"), "w", encoding="utf-8") as target:
         json.dump({"releases": releases}, target, indent=1)

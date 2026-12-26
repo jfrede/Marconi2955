@@ -9,7 +9,7 @@ user-defined power-on default, plain-text self-test error messages).
 The firmware runs on the [PicoCPU](hardware/PicoCPU/SPEC.md), a small board in the socket of the 8085. You need no
 tools to install it:
 
-1. Open the [update page](https://jfrede.github.io/Marconi2955/) in Chrome or Edge.
+1. Open the [update page](https://m2955flash.dk3jf.de/) in Chrome or Edge.
 2. Save the EEPROM of your instrument there. It holds the calibration data, which cannot be recreated. With a GPIB
    adapter (AR488) this works with the original processor too.
 3. Connect the board by USB and install the version you want.

@@ -1,0 +1,15 @@
+# Tests the update page (web/). The web server fetches the page itself, see docs/architecture.md, "The update page".
+name: Update page
+on:
+  push:
+    paths: ['web/**', '.github/workflows/web.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: node --test web/test/*.test.mjs

@@ -26,7 +26,7 @@ The first release of the open firmware for the Marconi 2955. It runs on the
 8085 processor, and does the job of the original firmware. The original ROMs stay in the instrument: with the 8085 back
 in its socket, it runs the original firmware again.
 
-**Install it** with the [update page](https://jfrede.github.io/Marconi2955/) (Chrome or Edge), or copy the `.uf2` file
+**Install it** with the [update page](https://m2955flash.dk3jf.de/) (Chrome or Edge), or copy the `.uf2` file
 below onto the USB drive that the board shows in its boot loader. **Save the calibration data of your instrument
 first**; the update page does that too.
 

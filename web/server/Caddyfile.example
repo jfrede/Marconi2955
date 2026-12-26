@@ -1,0 +1,13 @@
+# Caddy site for the update page. Browsers allow USB only over HTTPS, which Caddy provides by itself.
+flash.example.org {
+	root * /srv/www/m2955flash/current
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Cache-Control no-cache
+		-Server
+	}
+	file_server
+}

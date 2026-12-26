@@ -1,0 +1,23 @@
+[Unit]
+Description=Update page of the Marconi 2955 firmware
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=m2955flash
+ExecStart=/usr/local/lib/m2955flash/update-site.sh /srv/www/m2955flash
+TimeoutStartSec=5min
+# It runs a script fetched from GitHub, so it may write to its own folder and nowhere else.
+ProtectSystem=strict
+ReadWritePaths=/srv/www/m2955flash
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+Environment=HOME=/tmp PYTHONDONTWRITEBYTECODE=1
