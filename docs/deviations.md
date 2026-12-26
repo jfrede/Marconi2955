@@ -31,7 +31,7 @@ simplification, without real analog circuits. "Instrument" is what the new firmw
 | Store and recall | Yes | Yes, also `RECALL 00` after power-on. Not a STORE cut short |
 | HELP and parameters | Yes | Yes |
 | Self test | Screens and error codes, with simulated readings | Yes, all tests run and give plausible readings |
-| Calibration data menu | Reading and writing, with our own access keys | It opens. Nothing has been written with it |
+| Calibration data menu | Reading and writing, with our own access keys | Yes, a byte of the EEPROM written and set back, with no other byte changed |
 | Hardware register menu | New function | Yes, going through the pages and fields |
 | Front panel LEDs | Yes | Yes, all of them |
 | GPIB commands and readings | Yes | Yes, over the GPIB board and over USB. Not every command |

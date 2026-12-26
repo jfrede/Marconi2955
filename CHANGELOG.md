@@ -3,6 +3,22 @@
 Each section is the text of the release on GitHub, see "Making a release" in
 [docs/architecture.md](docs/architecture.md).
 
+## 1.1.7
+
+Nearly all functions have been checked in a real instrument by now, among them the SSB test, the sensitivity search and
+the tones. What is still open is in
+[deviations.md](https://github.com/jfrede/Marconi2955/blob/main/docs/deviations.md#test-status).
+
+How to install it is in the [README](https://github.com/jfrede/Marconi2955#readme). An update leaves the calibration data
+and the stored settings as they are.
+
+### New
+
+- **The receiver sensitivity search starts over GPIB too:** `SN12` searches for the generator level that gives 12 dB SINAD
+  or S/N, and `RD41` tells how far the search is. See
+  [gpib.md](https://github.com/jfrede/Marconi2955/blob/main/docs/gpib.md#sensitivity-search).
+- The register menu says which keys change the page.
+
 ## 1.1.3
 
 The first release of the open firmware for the Marconi 2955. It runs on the
