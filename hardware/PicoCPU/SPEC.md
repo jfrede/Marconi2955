@@ -14,7 +14,7 @@ and the first one is built. Tested so far, on USB power and outside the instrume
 USB console, waiting for /RESET IN, the reboot into BOOTSEL with `picotool load -f` and with
 1200 baud, all address, data and input lines, and the times of the bus strobes. In the
 instrument it reads the original ROM and the EEPROM without errors, and the firmware runs with
-screen, keys and VARIABLE knob working. The measuring functions are not checked there yet. Points
+all modes working; see "Test status" in [docs/deviations.md](../../docs/deviations.md). Points
 still to be measured are listed at the end.
 
 ## Board v1.0 as built
@@ -380,8 +380,8 @@ Heights above AB4:
 2. In the instrument, `bustest` only: read the EEPROM (`d F000 800`) and compare it with the
    backup; read EE00 and the inputs (`s`). No writes.
 3. Screen and keys with `bustest` (`w E026 ..`, `w E027 ..`, `w E025 ..`).
-4. The firmware `marconi2955`. It may write the user's settings to the EEPROM and the NOVRAM,
-   but refuses writes to the calibration data until that protection is switched off in the build.
+4. The firmware `marconi2955`. It writes the user's settings to the EEPROM and the NOVRAM, and the
+   calibration data when told to (calibration data menu, GPIB). So keep the backup of the EEPROM.
 
 ## Still to be measured
 

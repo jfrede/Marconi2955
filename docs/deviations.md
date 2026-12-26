@@ -2,34 +2,52 @@
 
 ## Test status
 
-Since 20 December 2026 the new firmware runs in a real instrument, on the
-[PicoCPU](../hardware/PicoCPU/SPEC.md) board. Screen, keys and the VARIABLE control work. The first
-tests there showed places where it did not wait long enough for the hardware, which the emulator of
-that time could not show (see "Timing" in the [hardware specification](hardware-spec.md)). The
-measurements are being checked again since.
+Since 20 December 2026 the new firmware runs in a real instrument, a 2955, on the
+[PicoCPU](../hardware/PicoCPU/SPEC.md) board. All modes work there, and nearly all functions have been checked
+with measuring equipment: signal generators, a spectrum analyser, an oscilloscope, a frequency counter, a sound card,
+and transmitters of up to 100 W, the stronger ones behind an attenuator. It has not run in a second instrument yet, nor
+in a 2955A or 2955R.
 
-The checks so far are:
+"Emulator" is the comparison with the original firmware, both running in the emulator. Its hardware model is a
+simplification, without real analog circuits. "Instrument" is what the new firmware did in the real one.
 
-| Function | Compared with the original in the emulator | Original firmware checked on the real instrument |
+| Function | Emulator | Instrument |
 |---|---|---|
-| RX screen, keys, voltmeter, SINAD | Yes | Voltmeter and SINAD against a signal generator |
-| Bar charts and scope controls | Yes | Screen compared by eye |
-| TX screen, tuning, measurements | Yes | RF counter, power and FM at a few frequencies |
-| GPIB commands | Yes | `RD39` page layout, `SV` |
-| Status byte, serial poll, return to local | Against our own hardware model only | No |
-| Store and recall | Yes | No |
-| HELP and parameters | Yes | No |
-| DUPLEX | Yes, without real signals | No |
-| Overload warning | Screen and restore, with a simulated status bit | No |
-| Calibration data menu | Reading and writing, with our own access keys | No |
-| Self test | Screens and error codes, with simulated readings | No |
-| Front panel LEDs | Yes | No |
-| AUDIO TEST | Screens and registers; readings with the audio model | No |
-| TONES menus, sub-audible tone, two tones, sending | Screens and registers | No |
-| TONES decoding | No (the emulator has no audio signal); tested with simulated samples | No |
-| Printing during HOLD | No (talk-only mode is not settable in the emulator) | No |
+| Keys, VARIABLE control, screen | Yes | Yes. 101 of 101 key presses counted once |
+| Receiver test: voltmeter, SINAD, AF frequency | Yes | Yes, 10 mV to 1.7 V and 20 Hz to 20 kHz. S/N in FM with a transceiver |
+| RF generator: frequency, level, modulation | Registers | Yes, against a counter and a spectrum analyser |
+| Transmitter test: frequency, power, FM, PM, AM | Yes | Yes, 10 to 900 MHz, and with two transceivers |
+| SSB receiver test | New function | Yes, USB and LSB with a transceiver, at 14.175 and 50.1 MHz |
+| SSB transmitter test | New function | Yes, USB and LSB with a transceiver of 20 W at 51 MHz: the carrier within 5 Hz, 1 % AM with one tone |
+| Sensitivity search | New function | Yes, with two transceivers, from the front panel and over GPIB: for a SINAD in FM, AM, USB and LSB, and for an S/N in FM. Repeated searches agree within 0.4 dB |
+| DUPLEX | Yes, without real signals | Yes, with one and two sockets, with a signal generator as the transmitter and a spectrum analyser as the receiver. Not with a transceiver |
+| AUDIO TEST, AF generator | Screens and registers; readings with the audio model | Yes. AF generator 20 Hz to 20 kHz and 10 mV to 2.5 V; into the AF voltmeter 0.6 % distortion at 1 kHz |
+| TONES, sending | Screens and registers | Yes, the durations and frequencies of sequential tones |
+| TONES, two tones | Screens and registers | Yes, in the audio test: both tones have the same level |
+| TONES, sub-audible tone | Screens and registers | Yes, the tone squelch of a transceiver opens at its tone of 88.5 Hz and stays closed at the neighbouring ones |
+| TONES, decoding | No, the emulator has no audio signal; tested with simulated samples | Yes, CCIR, ZVEI, DZVEI and EEA |
+| Bar charts and scope controls | Yes | Yes |
+| Overload warning | Screen and restore, with a simulated status bit | Yes, with 2 W at BNC |
+| Store and recall | Yes | Yes, also `RECALL 00` after power-on. Not a STORE cut short |
+| HELP and parameters | Yes | Yes |
+| Self test | Screens and error codes, with simulated readings | Yes, all tests run and give plausible readings |
+| Calibration data menu | Reading and writing, with our own access keys | It opens. Nothing has been written with it |
+| Hardware register menu | New function | No |
+| Front panel LEDs | Yes | Yes, all of them |
+| GPIB commands and readings | Yes | Yes, over the GPIB board and over USB. Not every command |
+| GPIB status byte, serial poll | Against our own hardware model only | Yes |
+| GPIB remote state, return to local | Against our own hardware model only | Yes, the keys are locked and the HELP key returns to local. With Local Lockout the `LCL` box is gone and HELP does nothing |
+| GPIB bus released after a fault | Against our own hardware model only | No |
+| GPIB board with an Intel 8291A | Against our own hardware model only | No |
+| Printing during HOLD | No, talk-only mode is not settable in the emulator | No |
+| RF level correction over frequency | New function | Yes, measured, stored and checked |
 
-The emulator's hardware model is a simplification. It has no real analog circuits.
+The first tests in the instrument showed places where the firmware did not wait long enough for the hardware, which the
+emulator of that time could not show (see "Timing" in the [hardware specification](hardware-spec.md)). They are fixed,
+and the emulator has a real-time model since.
+
+The original firmware was measured on the same instrument for comparison: voltmeter, SINAD, RF counter, power and FM at a
+few frequencies, the RF level, and the commands `RD39` and `SV`.
 
 ## Deliberate differences from the original
 

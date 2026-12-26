@@ -178,7 +178,8 @@ tools/calibrate_level.py --analyser 192.0.2.10 measure-response --max-mhz 100
 tools/calibrate_level.py --analyser 192.0.2.10 response --max-mhz 100 --save old_table.csv
 ```
 
-These have been tested against the firmware in the emulator only.
+On a real instrument, `measure-response` has been run, and a table was written with the commands that `response` uses
+and then checked. `response` as a whole has only run against the firmware in the emulator.
 
 ## Screen
 

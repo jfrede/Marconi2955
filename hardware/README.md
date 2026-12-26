@@ -11,7 +11,7 @@ the Gerber and drill files, which can be uploaded to a board maker such as JLCPC
 | `om345-testrig/` | Test fixture for measuring an OM345 or a replacement board |
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
 | `10mhz-to-1mhz-v2/` | Redesign of the converter with SMD parts and a single 5 V supply (v2.0, built and tested; see its SPEC.md) |
-| `PicoCPU/` | PicoCPU: RP2354B board for the 8085 socket, runs the new firmware (v1.0, built, runs the firmware in the instrument, measuring functions not checked yet; see its SPEC.md) |
+| `PicoCPU/` | PicoCPU: RP2354B board for the 8085 socket, runs the new firmware (v1.0, built, in use in the instrument; see its SPEC.md) |
 
 ## Future ideas
 
