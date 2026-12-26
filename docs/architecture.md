@@ -19,6 +19,7 @@ It aims to do what the original firmware does, not to copy how it does it.
 fw/      the new firmware
 emu/     an 8085 emulator with a model of the instrument's hardware
 tools/   helper scripts
+web/     the update page, see "The update page"
 docs/    these files
 ```
 
@@ -196,7 +197,7 @@ because the firmware uses the instrument's own memory map.
 | Target | Status |
 |---|---|
 | `fw/host/test_fw.c` | Runs the firmware against the emulator's hardware model |
-| `fw/target_rp2350/` | An RP2354B board in the 8085 socket ([specification](../hardware/PikoCPU/SPEC.md)). Runs in the instrument |
+| `fw/target_rp2350/` | An RP2354B board in the 8085 socket ([specification](../hardware/PicoCPU/SPEC.md)). Runs in the instrument |
 | `fw/target8085/` | Only measures code size |
 
 On the RP2350 a PIO state machine (`bus.pio`) makes the 8085's bus cycles. The main loop
@@ -309,6 +310,46 @@ that sector only for the GPIB commands `FW` and `FE`. Meanwhile the processor ca
 interrupts off, the firmware stands still for about 50 ms (at worst about 0.5 s), the bus to the
 instrument is idle after its queued cycles, USB is answered with NAK, and a knob step or the reset line
 waits in its latched GPIO interrupt. With `DG1` the firmware reports how long it stood.
+
+## Making a release
+
+A tag makes a release. GitHub then tests and builds the firmware (`.github/workflows/release.yml`), offers the image on
+the releases page and puts it on the update page.
+
+1. Add a section `## 1.1.N` to `CHANGELOG.md`; it becomes the text of the release. N counts the commits since 1.0
+   (`fw/version.sh`), so it is one more than `sh fw/version.sh` prints before the commit.
+2. Commit and push to `main`.
+3. `git tag "v$(sh fw/version.sh)"` and `git push origin "v$(sh fw/version.sh)"`.
+
+A tag that does not fit the version, or a version without a section, makes no release. `tools/build_release.sh DIR` does
+the same build locally. With the same versions of the SDK and the compiler, two builds of a commit differ only in the
+date and the hash over it.
+
+An image is named `marconi<model>_<version>.uf2`. Images for other models, such as a `marconi2955R_1.2.0.uf2`, go into
+the same release; the update page then offers the models it finds.
+
+## The update page
+
+`web/` is a static page without any library: <https://jfrede.github.io/Marconi2955/>. It needs a browser based on
+Chromium, as others have no WebUSB and WebSerial.
+
+| File | What it does |
+|---|---|
+| `picoboot.js` | Reads and writes the flash through the PICOBOOT interface of the RP2350's boot loader, over WebUSB, as `picotool` does |
+| `uf2.js` | Takes a `.uf2` file apart and finds the version in a flash image |
+| `instrument.js` | Reads EEPROM and NOVRAM over WebSerial, through the board's USB port or an AR488, in the way of `tools/eeprom_backup.py`; sets the port to 1200 baud for the boot loader |
+| `app.js` | The buttons |
+
+The page erases only the sectors that the firmware covers, so the frequency response table stays, and reads everything
+back before it restarts the board. It refuses an RP2350 in the small package, which cannot be a PicoCPU. It never writes
+to the instrument's memory.
+
+`tools/build_update_site.py DIR` puts the page together with the images of all releases, since a page may not read them
+from GitHub's download server. `.github/workflows/pages.yml` runs it after each release and each change of `web/`.
+`node --test web/test/*.test.mjs` tests the modules against stand-ins for the boot loader and the instrument.
+
+To try the page locally, run `tools/build_update_site.py /tmp/site` and `python3 -m http.server -d /tmp/site`, then open
+<http://localhost:8000/>. USB works only on `localhost` and over HTTPS.
 
 ## The real-time model
 

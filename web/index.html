@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Marconi 2955 firmware: update and backup</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Marconi 2955 open firmware</h1>
+  <p>Save the memory of your instrument, and put the firmware on a PicoCPU board.
+    Everything runs in this page; nothing about your instrument is sent anywhere.
+    <a href="https://github.com/jfrede/Marconi2955">Project on GitHub</a></p>
+</header>
+<main>
+<p id="unsupported" class="note" hidden>This browser cannot talk to USB devices. Please use Chrome, Edge or
+  another browser based on Chromium, on a computer. Or install the firmware
+  <a href="#by-hand">by hand</a>, which works with every browser.</p>
+
+<section aria-labelledby="backup-title">
+  <h2 id="backup-title">1. Back up the instrument</h2>
+  <p>The EEPROM holds the calibration data of your instrument. Nobody can recreate it without measuring the
+    instrument again, so <strong>save it before you change anything</strong>. The NOVRAM holds the present
+    settings. The backup only reads, and takes about a minute.</p>
+  <fieldset>
+    <legend>How is the instrument connected?</legend>
+    <label><input type="radio" name="link" value="gpib" checked> GPIB adapter (AR488), also with the original processor</label>
+    <label><input type="radio" name="link" value="board"> USB cable to the PicoCPU board in the instrument</label>
+    <label id="address-row">GPIB address of the instrument <input id="address" type="number" min="0" max="30" value="6"></label>
+  </fieldset>
+  <button id="backup">Back up…</button>
+  <progress id="backup-progress" max="1" value="0" hidden></progress>
+  <p id="backup-status" role="status"></p>
+  <p id="backup-files"></p>
+  <details>
+    <summary>Restoring a backup</summary>
+    <p>This page does not write to the instrument's memory. The EEPROM file is the plain content of the chip
+      (2048 bytes), for <code>tools/eeprom_backup.py restore</code> or for an EPROM programmer; see
+      <a href="https://github.com/jfrede/Marconi2955/blob/main/docs/gpib.md#writing-to-memory">the documentation</a>.
+      The NOVRAM file has the 64 bytes from address EC00.</p>
+  </details>
+</section>
+
+<section aria-labelledby="update-title">
+  <h2 id="update-title">2. Install or update the firmware</h2>
+  <p>For the PicoCPU board, new or in use. The calibration data and the frequency response table stay as they are.</p>
+  <p class="note"><strong>Mains voltage:</strong> the board's USB socket can only be reached with the instrument
+    open. If you are not used to working on open mains equipment, take the board out and update it on the desk; the USB
+    cable supplies it.</p>
+  <ol>
+    <li>
+      <h3>Start the boot loader</h3>
+      <p>A <strong>new, empty board</strong> is in its boot loader as soon as you plug it in: go on with the next step.</p>
+      <p>A board that <strong>already has the firmware</strong>, on the desk or in the instrument, has to change to
+        it:</p>
+      <button id="boot-loader">Change to the boot loader…</button>
+      <p id="boot-status" role="status"></p>
+      <details>
+        <summary>If that does not work</summary>
+        <p>On the desk: hold the BOOT button while you plug in the USB cable. In the instrument: hold the
+          HOLD DISPLAY key while you switch the instrument on.</p>
+      </details>
+    </li>
+    <li>
+      <h3>Connect the board</h3>
+      <p>Choose the device named “RP2350 Boot”.</p>
+      <button id="connect">Connect…</button>
+      <p id="connect-status" role="status"></p>
+    </li>
+    <li>
+      <h3>Choose and install</h3>
+      <div class="choices">
+        <label>Instrument <select id="model"></select></label>
+        <label>Version <select id="version"></select></label>
+      </div>
+      <details id="notes-box"><summary>What is in this version</summary><div id="notes"></div></details>
+      <button id="install" disabled>Install</button>
+      <progress id="install-progress" max="1" value="0" hidden></progress>
+      <p id="install-status" role="status"></p>
+    </li>
+  </ol>
+</section>
+
+<section id="by-hand" aria-labelledby="hand-title">
+  <h2 id="hand-title">Without this page</h2>
+  <p>In the boot loader, the board also shows up as a USB drive named RP2350. Download the
+    <a id="download">firmware file</a> and copy it onto that drive. The board then restarts by itself with the new
+    firmware.</p>
+</section>
+
+<section aria-labelledby="help-title">
+  <h2 id="help-title">Help</h2>
+  <h3>Linux: the board is not listed, or access is denied</h3>
+  <p>Save this as <code>/etc/udev/rules.d/60-marconi2955.rules</code>, run <code>sudo udevadm control --reload</code>
+    and plug the board in again:</p>
+  <pre>SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0009", TAG+="uaccess"</pre>
+  <p>For a GPIB adapter, your user must be allowed to use serial ports (group <code>dialout</code> on Debian and
+    Ubuntu).</p>
+  <h3>The update was interrupted</h3>
+  <p>Nothing is lost. The board checks its firmware at every start and stays in the boot loader if it is not
+    complete. Connect it again and install once more.</p>
+</section>
+</main>
+</body>
+</html>

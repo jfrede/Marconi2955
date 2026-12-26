@@ -208,7 +208,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/dbf7dd0e-9da9-4109-9b36-17f2a5bcda42")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -368,7 +368,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/97c6d7f1-d8e2-48ed-9796-37747d93bd99")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -537,7 +537,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/6680e521-3e54-4d34-a8c9-65f77776df9f")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -697,7 +697,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/ac9d64e3-7762-43b2-a8f5-b9979273cc6c")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -857,7 +857,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/bfb6ba56-e503-44d1-bc01-7592909eac36")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1015,7 +1015,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/42c57919-2e87-4255-9ece-608505809dc9")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1186,7 +1186,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/c8f6f000-848a-4b1a-8dd0-368fc1a8659e")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1350,7 +1350,7 @@
 		(property ki_fp_filters "Pin* Test*")
 		(path "/16eddf1f-1c15-47fd-8a5a-9b9ffddc28d9")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1467,7 +1467,7 @@
 		(property ki_fp_filters "*QFN*10x10mm?P0.4mm?EP3.4x3.4mm*")
 		(path "/fe9f0ef1-f927-4afa-be2c-162ecb65d713")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2738,7 +2738,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/62fade10-d49e-433e-95c0-ac492c880432")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2896,7 +2896,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/f7c6ad43-0256-4b5f-bc67-59e8c8cc40b6")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3056,7 +3056,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/ce4b882f-5a64-4e8f-822e-7e79c092606c")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3214,7 +3214,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/11973ef4-a1e6-4e51-b530-a64c2d4eb955")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3385,7 +3385,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/9cb9add4-f132-4bfe-8c41-b8b02d783fe4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3556,7 +3556,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/3cf84b34-7419-4363-a458-bcaebeabd89a")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3714,7 +3714,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/bcd9be09-276f-4900-bfb3-a3290fa03c4d")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3874,7 +3874,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/9844efd7-985b-4753-a0bd-3120b3877a56")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4034,7 +4034,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/9affc1ba-4452-4253-91cc-3c373ebc0bf7")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4194,7 +4194,7 @@
 		(property ki_fp_filters "Choke_* *Coil* Inductor_* L_*")
 		(path "/18c84c19-f645-4462-bcb3-2db9ea236955")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4354,7 +4354,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/4bce8892-0b88-4af8-83c8-76f694c6f0d0")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4512,7 +4512,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/82e46a3a-b225-4492-950d-28c9b5150d61")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4676,7 +4676,7 @@
 		(property ki_fp_filters "SOT?23* SOT?553* Texas?R-PDSO-G5?DCK* Texas?R-PDSO-N5?DRL* Texas?X2SON*0.8x0.8mm*P0.48mm*")
 		(path "/fc815d5d-de7b-48e7-9b00-2554021862b0")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4976,7 +4976,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/1a4fb31f-179a-43af-a49f-102a1e3417f0")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5136,7 +5136,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/987746eb-da38-468c-9d3b-5a819ee6a438")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5307,7 +5307,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/d0916a39-61ec-4b3e-8dc6-6a06475355c4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5478,7 +5478,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/0e27cd0c-8a66-41a3-8051-ff0683043708")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5636,7 +5636,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/14205c41-8536-47f6-a047-7bbec244294d")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5807,7 +5807,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/a3cc5283-3e66-4c94-bdd7-01166f87384a")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5971,7 +5971,7 @@
 		(property ki_fp_filters "Pin* Test*")
 		(path "/2a53d893-650f-44a5-b77d-83d302b3c638")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6077,7 +6077,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/bc5d33b8-037e-48db-b47d-f53adee4096a")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6241,7 +6241,7 @@
 		(property ki_fp_filters "Pin* Test*")
 		(path "/10df3fe0-2aa6-42fe-838d-95e6b971b0f4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6347,7 +6347,7 @@
 		(property ki_fp_filters "SOT?23?5*")
 		(path "/94f6b166-8b7f-4b8c-b2dc-b3cdfce70171")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6771,7 +6771,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/dfd91632-09ba-4a1e-8de5-16908414d93e")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6942,7 +6942,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/9dc3ccf6-996a-42dc-b325-9f787e823ee4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7102,7 +7102,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/bdf5784c-e6a8-448c-90df-ce654597c117")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7259,7 +7259,7 @@
 		(property ki_fp_filters "Crystal*")
 		(path "/6c13bf57-6bac-4484-9010-d94b9451a2aa")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7452,7 +7452,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/45616c3c-3583-4dd7-b23e-5553c4ddeb2b")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7612,7 +7612,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/ebf2b05d-8a8a-410f-b1b7-90e4f311b2af")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7772,7 +7772,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/73d3f5d3-a93b-4a68-8dec-cb23e5a6e0a4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7943,7 +7943,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/8cfeac89-35bf-4aa3-9706-efea8187219e")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8103,7 +8103,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/751f4603-592c-4fd0-9391-837b31fdbc40")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8274,7 +8274,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/28ab19c7-c78f-4490-936e-e6f67c9f7358")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8436,7 +8436,7 @@
 		(property ki_fp_filters "TO-???* *_Diode_* *SingleDiode* D_*")
 		(path "/9d064310-e36c-42f5-a5f0-732700058318")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8724,7 +8724,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/7de6fb7d-178c-4f2d-b732-b7dc26eddd88")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8885,7 +8885,7 @@
 		(property ki_fp_filters "DIP*W15.24mm*")
 		(path "/2e9c87da-b160-4716-801a-ea3a29c506da")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(attr through_hole dnp)
 		(duplicate_pad_numbers_are_jumpers no)
 		(fp_arc
@@ -9798,7 +9798,7 @@
 		(property ki_fp_filters "USB*C*Receptacle*")
 		(path "/d648cce7-07df-434d-8cb2-b246e7b6ea2a")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -10302,7 +10302,7 @@
 		(property ki_fp_filters "Pin* Test*")
 		(path "/a33f5946-f03c-4de4-ba3e-7f9102583fc0")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -10410,7 +10410,7 @@
 		)
 		(path "/4207ab17-ca2e-4d1c-a929-46f90352baa3")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -10757,7 +10757,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/5d6b389a-aae8-49a9-b6b8-56ac1e18f9f9")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -11561,7 +11561,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/2ecfac7e-464c-459e-abb7-c876492047f4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -11721,7 +11721,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/d3715639-0f76-43b4-9fd3-6f71f0ac020b")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -11881,7 +11881,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/a06000b0-f160-4ab0-8ab1-ca796fb9cd5f")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12052,7 +12052,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/c4cddcfb-5280-41db-95bf-c6bc40b57e52")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12213,7 +12213,7 @@
 		(property ki_fp_filters "Pin* Test*")
 		(path "/c7338a59-932f-489d-a0a5-a249bd09caf4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12319,7 +12319,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/d5aabb74-6365-4f45-a6a4-ef3279804e98")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12479,7 +12479,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/d8571569-1ee0-43f7-b9b3-dbbf522bf87a")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12639,7 +12639,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/9878e13e-dca4-4af5-91ee-3d4bebdbbae5")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12803,7 +12803,7 @@
 		(property ki_fp_filters "TO-???* *_Diode_* *SingleDiode* D_*")
 		(path "/1b773c03-f40b-46fc-88f5-d6c968201462")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -13091,7 +13091,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/31028618-346a-49a0-98cd-aaeb4b69cfff")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -13802,7 +13802,7 @@
 		)
 		(path "/a8c1ec57-d0f2-4016-b82e-17d0bb6e4ed4")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -14149,7 +14149,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/6d84175c-a85c-45b2-959e-3e69b842a24d")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -14309,7 +14309,7 @@
 		(property ki_fp_filters "SOT?23*")
 		(path "/da297ccf-1700-472e-a463-927d6ae557cf")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -14704,7 +14704,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/52d63b92-b23a-4b99-b8c5-ec7fd5f010ec")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -14865,7 +14865,7 @@
 		(property ki_fp_filters "DGG48 DGG48-M DGG48-L")
 		(path "/3e85faf1-f19a-4a90-92b0-f44775419dd0")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -17525,7 +17525,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/3fb024fc-2951-4ce0-adb9-6e9fd1bf197d")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -17686,7 +17686,7 @@
 		(property ki_fp_filters "DGG48 DGG48-M DGG48-L")
 		(path "/26fefe0a-37c3-4fee-a592-ab3ff8d67b6e")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -20346,7 +20346,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/e3b43f94-8754-450c-b171-91bf72f0e190")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -20506,7 +20506,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/440d15b3-464c-4c93-8b98-af55bfd6fd52")
 		(sheetname "/")
-		(sheetfile "Marconi_2955_PikoCPU.kicad_sch")
+		(sheetfile "Marconi_2955_PicoCPU.kicad_sch")
 		(units
 			(unit
 				(name "A")

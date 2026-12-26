@@ -1,4 +1,4 @@
-# PikoCPU: RP2354B in the 8085 socket
+# PicoCPU: RP2354B in the 8085 socket
 
 A small board that plugs into the 8085 socket on board AB4, the processor board, in place of
 the 8085 (IC1 on the AB4 circuit diagram). An RP2354B runs the new firmware from `fw/` and
@@ -8,8 +8,8 @@ back into the socket, the instrument runs its original firmware again.
 This document is the specification for the schematic and the layout. The firmware for it is in
 `fw/target_rp2350/`.
 
-Status: board v1.0 is laid out (`Marconi_2955_PikoCPU.kicad_pro`, Gerber files in
-`Marconi_2955_PikoCPU-v1.0.zip`)
+Status: board v1.0 is laid out (`Marconi_2955_PicoCPU.kicad_pro`, Gerber files in
+`Marconi_2955_PicoCPU-v1.0.zip`)
 and the first one is built. Tested so far, on USB power and outside the instrument: flashing, the
 USB console, waiting for /RESET IN, the reboot into BOOTSEL with `picotool load -f` and with
 1200 baud, all address, data and input lines, and the times of the bus strobes. In the

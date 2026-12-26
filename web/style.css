@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light dark;
+  --back: #f6f5f1; --panel: #fff; --text: #22252a; --soft: #5b616a; --line: #d5d3cb;
+  --accent: #1d5fa8; --on-accent: #fff; --warn: #fff3d6; --good: #1c6e3a; --bad: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --back: #17191c; --panel: #202327; --text: #e6e6e3; --soft: #a4a9b0; --line: #3a3e44;
+    --accent: #7db4f0; --on-accent: #10202f; --warn: #3b3118; --good: #7fd19b; --bad: #ff9d94;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--back); color: var(--text); font: 1rem/1.55 system-ui, sans-serif; }
+header, main { max-width: 46rem; margin: 0 auto; padding: 0 1rem; }
+header { padding-top: 2rem; }
+h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 .5rem; }
+h2 { font-size: 1.25rem; margin: 0 0 .5rem; }
+h3 { font-size: 1rem; margin: 0 0 .25rem; }
+p { margin: .5rem 0; }
+a { color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; padding: 1.25rem; margin: 1.25rem 0; }
+section ol { padding-left: 1.25rem; margin: 1rem 0 0; }
+section ol > li { padding: .75rem 0; }
+section ol > li::marker { font-weight: 600; }
+fieldset { border: 1px solid var(--line); border-radius: .375rem; margin: 1rem 0; padding: .5rem 1rem .75rem; }
+fieldset label { display: block; margin: .35rem 0; }
+input[type="number"] { width: 4.5rem; }
+input, select, button { font: inherit; }
+select { min-width: 8rem; }
+.choices { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: .5rem 0; }
+button { background: var(--accent); color: var(--on-accent); border: 0; border-radius: .375rem; padding: .5rem 1rem; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+progress { display: block; width: 100%; margin: .75rem 0 0; accent-color: var(--accent); }
+summary { cursor: pointer; color: var(--soft); }
+details { margin: .5rem 0; }
+pre { overflow-x: auto; background: var(--back); border: 1px solid var(--line); border-radius: .375rem; padding: .75rem; font-size: .85rem; }
+.note { background: var(--warn); border-radius: .375rem; padding: .6rem .8rem; }
+.good { color: var(--good); font-weight: 600; }
+.bad { color: var(--bad); font-weight: 600; }
+.file { display: inline-block; margin: 0 1rem .25rem 0; }
+#notes { border-left: 3px solid var(--line); padding-left: 1rem; }
+#notes h2, #notes h3 { font-size: 1rem; margin-top: .75rem; }

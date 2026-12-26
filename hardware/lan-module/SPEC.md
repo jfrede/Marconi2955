@@ -10,10 +10,10 @@ reach the instrument through VISA or a plain TCP socket and use the commands in
 [docs/gpib.md](../../docs/gpib.md).
 
 The instrument itself is not changed. The module is meant to work with the new firmware and with
-the original ROMs, on the 8085 and on the [PikoCPU](../PikoCPU/SPEC.md). To go back, plug the GPIB
+the original ROMs, on the 8085 and on the [PicoCPU](../PicoCPU/SPEC.md). To go back, plug the GPIB
 board in again.
 
-The PikoCPU already takes the same commands on its USB port. The module is for instruments that
+The PicoCPU already takes the same commands on its USB port. The module is for instruments that
 still have the 8085, and for those that should be on the network.
 
 ## What the module has to do
@@ -79,9 +79,9 @@ From AB4 sheet 3 (Fig. 18):
 | Ready for the next access, with all registers up to date | within 1.5 us | 250 ns |
 
 - An 8085 at 400 ns per T state still reads correctly about 300 ns after /RD falls on contact 15
-  (calculated with the longest gate delays). The PikoCPU samples about 700 ns after its own /RD.
-- /RD is low for about 0.5 us with the 8085 and 0.8 us with the PikoCPU.
-- Between two accesses to the module there are at least 1.9 us with the PikoCPU, and about 2.2 us with
+  (calculated with the longest gate delays). The PicoCPU samples about 700 ns after its own /RD.
+- /RD is low for about 0.5 us with the 8085 and 0.8 us with the PicoCPU.
+- Between two accesses to the module there are at least 1.9 us with the PicoCPU, and about 2.2 us with
   the 8085 (calculated for the shortest case in the original firmware).
 - IC7 turns round as soon as the processor's /RD rises, while the module still drives the bus for
   a moment. The GPIB board does the same. The series resistors on D0-D7 limit the current.
@@ -170,7 +170,7 @@ What the network does, and what the instrument sees of it:
   than IEEE 488.2; both firmwares take `*IDN?` as a syntax error (emulator). Everything else is
   passed on unchanged.
 - **Timeouts.** The instrument may take no commands for a while, for example as long as a program has
-  the USB port of the PikoCPU open. The module then reports a timeout and stays ready.
+  the USB port of the PicoCPU open. The module then reports a timeout and stays ready.
 - **Address:** DHCP, then a link-local address, or a fixed address set on the web page. Holding the
   LAN RESET button for 5 s goes back to DHCP and clears the password.
 - **MAC address:** the W5500 has none of its own. Use a locally administered one, made from the
@@ -207,14 +207,14 @@ AB1 PLC ══ ribbon ══ J1 ── U2 74LVC16245A ── U1 RP2354A ── S
 
 | Ref | Part | Package | Notes |
 |---|---|---|---|
-| U1 | RP2354A | QFN-60, 0.4 mm pitch | 30 GPIO, 2 MB flash inside. Circuit as on the PikoCPU |
-| U2 | 74LVC16245A | TSSOP-48 | 3.3 V, all pins accept 5 V. The type the PikoCPU uses on the same kind of bus; do not use the bus-hold variant |
+| U1 | RP2354A | QFN-60, 0.4 mm pitch | 30 GPIO, 2 MB flash inside. Circuit as on the PicoCPU |
+| U2 | 74LVC16245A | TSSOP-48 | 3.3 V, all pins accept 5 V. The type the PicoCPU uses on the same kind of bus; do not use the bus-hold variant |
 | U3 | W5500 | LQFP-48 | Ethernet MAC and PHY, circuit from WIZnet's reference schematic |
-| U4 | 3.3 V low-dropout regulator, at least 500 mA | SOT-223 | turns up to about 0.3 W into heat, so not the SOT-23-5 type of the PikoCPU |
+| U4 | 3.3 V low-dropout regulator, at least 500 mA | SOT-223 | turns up to about 0.3 W into heat, so not the SOT-23-5 type of the PicoCPU |
 | Y1, Y2 | 12 MHz for U1, 25 MHz for U3 | 3225 | |
 | J1 | box header, 2 x 10, 2.54 mm, keyed | THT | pin number = contact number of PLC |
 | J2 | RJ45 with transformer and two LEDs | THT | |
-| J3 | USB-C, USB 2.0 | SMD | flashing; diode-OR with +5 V as on the PikoCPU |
+| J3 | USB-C, USB 2.0 | SMD | flashing; diode-OR with +5 V as on the PicoCPU |
 | D1 | LED, red and green | | LAN status |
 | SW1 | LAN RESET button, recessed | | |
 | SW2 | slide switch "memory writes" | | inside the instrument, seldom needed |
@@ -286,7 +286,7 @@ instrument's +5 V.
 
 The module sits next to a sensitive receiver and a generator that goes down to -140 dBm. It brings a
 25 MHz crystal, and the 12 MHz of the RP2354A has harmonics at 144.000 and 432.000 MHz, inside
-amateur bands. The PikoCPU has a 12 MHz crystal too.
+amateur bands. The PicoCPU has a 12 MHz crystal too.
 
 - Run the link at 10 Mbit/s, half duplex. That is plenty for these commands, takes less current and
   avoids the 125 MHz of the faster mode. If no link comes up, for example at a port that no longer
@@ -303,7 +303,7 @@ amateur bands. The PikoCPU has a 12 MHz crystal too.
   at full size. The GPIB connector and the address switches are at one of the short edges, at the
   rear panel. The connector's two screw holes are about 47 mm apart.
 - J2, D1, SW1 and J3 go to the same edge, behind a small plate that covers the GPIB opening. With J3
-  there, the USB port can be reached with the instrument closed, unlike that of the PikoCPU.
+  there, the USB port can be reached with the instrument closed, unlike that of the PicoCPU.
 - PLC on AB1 is a double-row header with 0.64 mm square pins, probably on a 2.54 mm grid. The ribbon
   cable of AG1 appears to be soldered to it, so the module needs its own cable.
 - A plug put on the wrong way round swaps 0 V and +5 V. Key the cable and mark contact 1 on both ends.
@@ -328,7 +328,7 @@ amateur bands. The PikoCPU has a 12 MHz crystal too.
 - Contacts 1 to 20 of PLC against the pins of the chip on AG1, with a meter and the instrument off.
 - Outline, fixing and height of AG1, the opening in the rear panel, the space behind it, the length
   of the cable.
-- Width of /RD and /WR on PLC, with the 8085 and with the PikoCPU.
+- Width of /RD and /WR on PLC, with the 8085 and with the PicoCPU.
 - Current that AG1 takes from the +5 V.
 
 ## Later, perhaps

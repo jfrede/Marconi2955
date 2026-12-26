@@ -1,0 +1,61 @@
+# A tag like v1.1.5 builds the firmware and publishes it as a release, then the update page gets the new version.
+# How to make one: docs/architecture.md, "Making a release".
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # the release
+  actions: write # start pages.yml
+
+env:
+  SDK_COMMIT: 98a542c1a62fb549ffb5d66a3e5892b06276b670 # Pico SDK 2.3.0
+  TOOLCHAIN: arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+  TOOLCHAIN_SHA256: 597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
+  TOOLS_URL: https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.0-1
+  PICOTOOL_SHA256: 5e92e819a473e3cefe0c06041efb611f43afde70a02f8fd76c7990e205caa493
+  PIOASM_SHA256: 3e7b09cb957f6ab4b53213640a2e1d60a8d3126b713893485df0e987cf9d557e
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version counts the commits
+      - name: Test the firmware on the host
+        run: |
+          make -C emu
+          make -C fw
+          fw/build/test_fw
+      - name: Test the update page
+        run: node --test web/test/*.test.mjs
+      - name: Get the Pico SDK and the tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libusb-1.0-0 # for picotool
+          mkdir "$RUNNER_TEMP/pico" && cd "$RUNNER_TEMP/pico"
+          git init -q sdk
+          git -C sdk fetch -q --depth 1 https://github.com/raspberrypi/pico-sdk "$SDK_COMMIT"
+          git -C sdk checkout -q FETCH_HEAD
+          git -C sdk submodule update -q --init --depth 1 lib/tinyusb
+          fetch() { curl -sSfL --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum -c; }
+          fetch "https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/$TOOLCHAIN.tar.xz" gcc.tar.xz "$TOOLCHAIN_SHA256"
+          fetch "$TOOLS_URL/picotool-2.3.0-x86_64-lin.tar.gz" picotool.tar.gz "$PICOTOOL_SHA256"
+          fetch "$TOOLS_URL/pico-sdk-tools-2.3.0-x86_64-lin.tar.gz" pioasm.tar.gz "$PIOASM_SHA256"
+          tar xf gcc.tar.xz && tar xf picotool.tar.gz && tar xf pioasm.tar.gz
+          {
+            echo "PICO_SDK_PATH=$PWD/sdk"
+            echo "PICO_TOOLCHAIN_PATH=$PWD/$TOOLCHAIN"
+            echo "picotool_DIR=$PWD/picotool"
+            echo "pioasm_DIR=$PWD/pioasm"
+          } >> "$GITHUB_ENV"
+      - name: Build
+        run: tools/build_release.sh "$RUNNER_TEMP/release" "$GITHUB_REF_NAME"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Version ${GITHUB_REF_NAME#v}" \
+            --notes-file "$RUNNER_TEMP/release/notes.md" "$RUNNER_TEMP"/release/*.uf2
+          gh workflow run pages.yml --ref "${{ github.event.repository.default_branch }}"

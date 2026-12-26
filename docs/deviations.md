@@ -3,7 +3,7 @@
 ## Test status
 
 Since 20 December 2026 the new firmware runs in a real instrument, on the
-[PikoCPU](../hardware/PikoCPU/SPEC.md) board. Screen, keys and the VARIABLE control work. The first
+[PicoCPU](../hardware/PicoCPU/SPEC.md) board. Screen, keys and the VARIABLE control work. The first
 tests there showed places where it did not wait long enough for the hardware, which the emulator of
 that time could not show (see "Timing" in the [hardware specification](hardware-spec.md)). The
 measurements are being checked again since.

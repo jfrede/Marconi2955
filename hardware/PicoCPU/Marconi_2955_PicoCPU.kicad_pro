@@ -573,7 +573,7 @@
     ]
   },
   "meta": {
-    "filename": "Marconi_2955_PikoCPU.kicad_pro",
+    "filename": "Marconi_2955_PicoCPU.kicad_pro",
     "version": 3
   },
   "net_settings": {
@@ -803,7 +803,7 @@
     "subpart_id_separator": 0,
     "top_level_sheets": [
       {
-        "filename": "Marconi_2955_PikoCPU.kicad_sch",
+        "filename": "Marconi_2955_PicoCPU.kicad_sch",
         "name": "2955_PikoCPU",
         "uuid": "24358ee5-8f25-474e-93de-3ac0b1aebb80"
       }

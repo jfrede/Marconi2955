@@ -12730,7 +12730,7 @@
 			(uuid "f8d0ffa9-0399-4dc2-a23b-c13e32419ef4")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR07")
 					(unit 1)
@@ -12808,7 +12808,7 @@
 			(uuid "0acbc832-48f4-4007-9086-32e1edeeab1b")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR021")
 					(unit 1)
@@ -12886,7 +12886,7 @@
 			(uuid "5443a963-6511-476a-ab00-b4073323c680")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR09")
 					(unit 1)
@@ -12965,7 +12965,7 @@
 			(uuid "dd43660c-510c-4ac7-96b4-b424f9a02c6b")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#FLG02")
 					(unit 1)
@@ -13043,7 +13043,7 @@
 			(uuid "ae1112ce-91a8-4345-aead-717f3af11033")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR019")
 					(unit 1)
@@ -13122,7 +13122,7 @@
 			(uuid "c7eb6e0b-e62d-4438-b5eb-301e2b7c13bf")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#FLG05")
 					(unit 1)
@@ -13200,7 +13200,7 @@
 			(uuid "80a9d173-48de-46db-a403-2e6b00d37696")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR013")
 					(unit 1)
@@ -13279,7 +13279,7 @@
 			(uuid "7f098e75-b1e6-4554-95d3-1d5a75d7e234")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C15")
 					(unit 1)
@@ -13359,7 +13359,7 @@
 			(uuid "8f0e6970-0ad8-4c4b-b640-d52562699d97")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "TP5")
 					(unit 1)
@@ -13441,7 +13441,7 @@
 			(uuid "386aad24-a327-489e-9f45-42f9b3feed49")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C11")
 					(unit 1)
@@ -13520,7 +13520,7 @@
 			(uuid "18609efb-4068-4d9e-820b-36a6465fc66b")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R4")
 					(unit 1)
@@ -13600,7 +13600,7 @@
 			(uuid "ca563519-de05-4793-8ee5-b84ace0cd913")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "TP4")
 					(unit 1)
@@ -13681,7 +13681,7 @@
 			(uuid "b9244fed-2c45-4b9a-bff2-17d7d4dc455e")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "L1")
 					(unit 1)
@@ -13763,7 +13763,7 @@
 			(uuid "4ef4056e-3b91-4780-80e1-6554acb3edab")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C16")
 					(unit 1)
@@ -13844,7 +13844,7 @@
 			(uuid "2ce3fc8b-e954-4caf-ac91-e2fcfe9f6727")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "D1")
 					(unit 1)
@@ -14065,7 +14065,7 @@
 			(uuid "b50d03f7-06d4-4828-ab8c-10a328eb5cf8")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "U5")
 					(unit 1)
@@ -14143,7 +14143,7 @@
 			(uuid "0e2cdea2-fb4d-4cea-a896-9648f893987a")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR020")
 					(unit 1)
@@ -14225,7 +14225,7 @@
 			(uuid "b3294fc7-67e4-437b-9cc9-c597fb0799c8")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C6")
 					(unit 1)
@@ -14303,7 +14303,7 @@
 			(uuid "bbdd8206-ebc4-46f9-894e-156a502545f4")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR025")
 					(unit 1)
@@ -14383,7 +14383,7 @@
 			(uuid "40da7298-1fb6-4913-9cd1-e66472d90784")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "TP3")
 					(unit 1)
@@ -14580,7 +14580,7 @@
 			(uuid "5d4ac8ca-214d-4e59-840f-8e2d335e2ebc")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "J2")
 					(unit 1)
@@ -14662,7 +14662,7 @@
 			(uuid "fdac06f8-4f75-4b90-bdc9-e18e243c80dd")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C21")
 					(unit 1)
@@ -14744,7 +14744,7 @@
 			(uuid "56e3325e-1153-4fcc-b0b9-336d55bfd55a")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C8")
 					(unit 1)
@@ -14822,7 +14822,7 @@
 			(uuid "ea9f8590-bfce-40ec-99ef-059d33951165")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR05")
 					(unit 1)
@@ -14904,7 +14904,7 @@
 			(uuid "4885bc2c-15ff-4588-9a82-8ca77c946814")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C24")
 					(unit 1)
@@ -15125,7 +15125,7 @@
 			(uuid "c48534f0-5d2d-41d8-a1ba-56f428d7b791")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "U4")
 					(unit 1)
@@ -15206,7 +15206,7 @@
 			(uuid "f53e0d58-62a7-40e4-ab02-4c050112dbd8")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C4")
 					(unit 1)
@@ -15285,7 +15285,7 @@
 			(uuid "1ebb3bcb-07c6-4e1a-b669-f443984904b5")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "SW1")
 					(unit 1)
@@ -15364,7 +15364,7 @@
 			(uuid "a303a1c0-648f-40c6-a915-5e629e43de59")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R5")
 					(unit 1)
@@ -15442,7 +15442,7 @@
 			(uuid "11b98002-0492-40c9-a2d7-3ff90e5bb01b")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR012")
 					(unit 1)
@@ -15524,7 +15524,7 @@
 			(uuid "68572b82-0122-4e6d-aef6-bcd988f75e7c")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C13")
 					(unit 1)
@@ -15606,7 +15606,7 @@
 			(uuid "0d440d55-b298-45d9-bd61-515793c9028c")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C25")
 					(unit 1)
@@ -15684,7 +15684,7 @@
 			(uuid "cc25ecaa-a130-4c1f-9558-6735d206b171")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR015")
 					(unit 1)
@@ -15766,7 +15766,7 @@
 			(uuid "103b3556-0b4d-4bc5-ab23-fcdec6f39d98")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C3")
 					(unit 1)
@@ -15844,7 +15844,7 @@
 			(uuid "dbe4f449-a4ec-4ffd-8964-9a4ccfcd978e")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR023")
 					(unit 1)
@@ -15926,7 +15926,7 @@
 			(uuid "4ec62cf9-766b-43b7-ab20-f3dba01caccc")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C17")
 					(unit 1)
@@ -16008,7 +16008,7 @@
 			(uuid "1eaca21c-bb0a-4520-9b5b-ed5005b0a56f")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R19")
 					(unit 1)
@@ -16085,7 +16085,7 @@
 			(uuid "167f1d8a-4ad6-4aa1-b128-0da5911a5579")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR04")
 					(unit 1)
@@ -16166,7 +16166,7 @@
 			(uuid "ed395e7d-8e24-42d5-b133-8ea10a2cebc7")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R11")
 					(unit 1)
@@ -16245,7 +16245,7 @@
 			(uuid "b0bee5be-5d92-4046-a62f-c8c83aa9f004")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R3")
 					(unit 1)
@@ -16324,7 +16324,7 @@
 			(uuid "6444ef46-a138-46fc-ad33-d8d479e47587")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#FLG03")
 					(unit 1)
@@ -16434,7 +16434,7 @@
 			(uuid "ec28b7f2-fc3f-41bd-9ce8-c2618d65d06d")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "Y1")
 					(unit 1)
@@ -16513,7 +16513,7 @@
 			(uuid "0d4b2ebf-fbe9-4201-8d02-a83549da696d")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#FLG04")
 					(unit 1)
@@ -16591,7 +16591,7 @@
 			(uuid "a9cfa492-5294-45fb-bb9c-296c95e951a6")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR024")
 					(unit 1)
@@ -16672,7 +16672,7 @@
 			(uuid "eee39c34-c089-48c7-9dec-76ff7b6a0aaa")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C5")
 					(unit 1)
@@ -16749,7 +16749,7 @@
 			(uuid "eaf212a1-8f97-4584-9fc4-35da8d028701")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR010")
 					(unit 1)
@@ -16826,7 +16826,7 @@
 			(uuid "5179a84f-0297-44f9-9b2b-7ccd79d61968")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR011")
 					(unit 1)
@@ -16908,7 +16908,7 @@
 			(uuid "f2916d2d-2b23-4087-8288-885d3bcac72f")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R23")
 					(unit 1)
@@ -16987,7 +16987,7 @@
 			(uuid "4d546b8f-a987-4e71-aac7-2c97596cf980")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R7")
 					(unit 1)
@@ -17065,7 +17065,7 @@
 			(uuid "813b0520-8c7a-45e4-bba0-0d1b045530d2")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR017")
 					(unit 1)
@@ -17144,7 +17144,7 @@
 			(uuid "6e7cc20d-86b6-4075-a125-9e61995b78cc")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R8")
 					(unit 1)
@@ -17226,7 +17226,7 @@
 			(uuid "1f8fbf36-9b6f-46a7-93af-c421b5e156a3")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C20")
 					(unit 1)
@@ -17304,7 +17304,7 @@
 			(uuid "3c882ba2-a711-4c8a-831e-8272440ac3af")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR02")
 					(unit 1)
@@ -17382,7 +17382,7 @@
 			(uuid "85c370ee-1e32-450e-893a-eb6865dfb39f")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR01")
 					(unit 1)
@@ -17463,7 +17463,7 @@
 			(uuid "247c8452-36c7-4532-9c48-88917fc38d12")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R16")
 					(unit 1)
@@ -17541,7 +17541,7 @@
 			(uuid "165700fb-320f-4776-8e53-d101c3705ef9")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR018")
 					(unit 1)
@@ -17631,7 +17631,7 @@
 			(uuid "cbbded6d-400e-40cc-ab2a-c1618ded7d7a")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "U6")
 					(unit 1)
@@ -17710,7 +17710,7 @@
 			(uuid "6f44a190-6f18-4b8e-8c3f-1fefc0dd00b0")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R6")
 					(unit 1)
@@ -17789,7 +17789,7 @@
 			(uuid "9261eaa2-dfac-42e0-8df8-14d31d9aeb59")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R13")
 					(unit 1)
@@ -17868,7 +17868,7 @@
 			(uuid "1e514d97-f6e3-4f9a-8181-61c3a4daeb83")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R22")
 					(unit 1)
@@ -17950,7 +17950,7 @@
 			(uuid "0db3036d-afcc-4d40-bb3c-ef075f69cf22")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C1")
 					(unit 1)
@@ -18032,7 +18032,7 @@
 			(uuid "8c7fb8e2-06fb-46de-9942-e2ceff9acdaa")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R10")
 					(unit 1)
@@ -18111,7 +18111,7 @@
 			(uuid "b4bfbafe-cf59-4712-96b4-9d8ff4df6d09")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R21")
 					(unit 1)
@@ -18190,7 +18190,7 @@
 			(uuid "6323e445-cbd2-4dc8-a29a-6f7fb97d9254")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "D2")
 					(unit 1)
@@ -18269,7 +18269,7 @@
 			(uuid "c6c0e950-6313-4684-a183-ac409713ad6f")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R1")
 					(unit 1)
@@ -18348,7 +18348,7 @@
 			(uuid "ec3b3e33-dc56-4f17-b8d9-46ffc098b98d")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C10")
 					(unit 1)
@@ -18427,7 +18427,7 @@
 			(uuid "dd3f6824-81f9-4751-80e1-5d7422f1e834")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR022")
 					(unit 1)
@@ -18506,7 +18506,7 @@
 			(uuid "da0ff51a-7d5e-44b8-a351-37e9a526bedd")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "TP1")
 					(unit 1)
@@ -18588,7 +18588,7 @@
 			(uuid "249eecd3-d1c5-452e-8e7f-18a08eb0cb9d")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C7")
 					(unit 1)
@@ -18665,7 +18665,7 @@
 			(uuid "72f8bc1d-4153-4aad-ad74-6f7d7bd29294")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR03")
 					(unit 1)
@@ -18743,7 +18743,7 @@
 			(uuid "5218a3f6-64a8-489a-9c38-f6ba499eb40c")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR014")
 					(unit 1)
@@ -18822,7 +18822,7 @@
 			(uuid "a143803b-a17a-4e68-ac9c-8a5504174775")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "SW2")
 					(unit 1)
@@ -18900,7 +18900,7 @@
 			(uuid "857f32e5-be5a-4baf-abc0-2658c4a71331")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR08")
 					(unit 1)
@@ -18979,7 +18979,7 @@
 			(uuid "6517e80d-85fe-4486-809f-1cb8f4ca4abf")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R14")
 					(unit 1)
@@ -19057,7 +19057,7 @@
 			(uuid "52fd1277-e5a0-4094-a353-76cf38d96ea3")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR06")
 					(unit 1)
@@ -19134,7 +19134,7 @@
 			(uuid "70c34e21-2c81-47dc-9b38-472179199bbb")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#PWR016")
 					(unit 1)
@@ -19216,7 +19216,7 @@
 			(uuid "a147d17c-f95c-4c34-b89e-53f22fc355db")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C19")
 					(unit 1)
@@ -19298,7 +19298,7 @@
 			(uuid "205ceb3b-6ac9-4d01-93fc-a2a3f4da3e9f")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C26")
 					(unit 1)
@@ -19379,7 +19379,7 @@
 			(uuid "1a1a3c13-91cd-4015-bb97-a9893f3b0f10")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R9")
 					(unit 1)
@@ -19461,7 +19461,7 @@
 			(uuid "52515656-9557-45e2-aac4-ba05dd5b0c98")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C23")
 					(unit 1)
@@ -19542,7 +19542,7 @@
 			(uuid "84e1f807-b21e-4d33-ade7-6aafa98ba470")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R12")
 					(unit 1)
@@ -19618,7 +19618,7 @@
 			(uuid "c8ba8d5b-8e57-457c-8194-3874437cfd72")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "TP2")
 					(unit 1)
@@ -19697,7 +19697,7 @@
 			(uuid "a41367ce-bd4a-4e4b-afaf-b0aa6ce84bb5")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R2")
 					(unit 1)
@@ -19778,7 +19778,7 @@
 			(uuid "e07225de-c5d6-4521-838e-41683f1b487b")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R15")
 					(unit 1)
@@ -19857,7 +19857,7 @@
 			(uuid "ef0a0bbd-a027-4bb7-81bc-089c26f04fba")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R20")
 					(unit 1)
@@ -19936,7 +19936,7 @@
 			(uuid "0654dc11-d05c-40a6-8c96-c0d9fcb7864c")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C12")
 					(unit 1)
@@ -20018,7 +20018,7 @@
 			(uuid "2e316594-2299-4f4e-8510-5d245d0c7054")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C9")
 					(unit 1)
@@ -20137,7 +20137,7 @@
 			(uuid "591db67a-2102-4439-9464-92e3c2475b27")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "J1")
 					(unit 1)
@@ -20216,7 +20216,7 @@
 			(uuid "59d90d6b-a392-45ae-8180-40828cbe54ee")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R17")
 					(unit 1)
@@ -20312,7 +20312,7 @@
 			(uuid "2bd7bd88-a096-45e0-9193-9fa6f0a27bbc")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "U1")
 					(unit 1)
@@ -20394,7 +20394,7 @@
 			(uuid "c54e5764-3f87-4c6b-ac14-0bf657e82c98")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C18")
 					(unit 1)
@@ -20476,7 +20476,7 @@
 			(uuid "7b9d5ac7-65d5-4af9-81a8-97f561b23a62")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "R18")
 					(unit 1)
@@ -20558,7 +20558,7 @@
 			(uuid "94385454-3d94-445a-9cda-4293e7f1a69c")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C14")
 					(unit 1)
@@ -20640,7 +20640,7 @@
 			(uuid "15c8b8cd-4816-4d60-92bf-934fa186a42e")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C22")
 					(unit 1)
@@ -20719,7 +20719,7 @@
 			(uuid "e4c4202c-0ebd-4ef1-bb1e-218510d23cac")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "#FLG01")
 					(unit 1)
@@ -20801,7 +20801,7 @@
 			(uuid "0a2facba-0860-461f-8568-9da3dc5ef289")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "C2")
 					(unit 1)
@@ -20891,7 +20891,7 @@
 			(uuid "ac26817d-93d2-45d0-b556-b8a46dc7ee05")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "U3")
 					(unit 1)
@@ -21232,7 +21232,7 @@
 			(uuid "bb3fbd61-7698-4fbb-a177-1f506e75c74a")
 		)
 		(instances
-			(project "Marconi_2955_PikoCPU"
+			(project "Marconi_2955_PicoCPU"
 				(path "/24358ee5-8f25-474e-93de-3ac0b1aebb80"
 					(reference "U2")
 					(unit 1)

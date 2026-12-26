@@ -1,0 +1,33 @@
+# Publishes the update page (web/) with all released firmware images on GitHub Pages.
+name: Update page
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'tools/build_update_site.py', '.github/workflows/pages.yml']
+  workflow_dispatch: # also started by release.yml
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the page
+        run: node --test web/test/*.test.mjs
+      - name: Collect the page and the images
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tools/build_update_site.py _site --repository "$GITHUB_REPOSITORY"
+      - uses: actions/upload-pages-artifact@v5
+      - id: deploy
+        uses: actions/deploy-pages@v5
