@@ -32,7 +32,7 @@ simplification, without real analog circuits. "Instrument" is what the new firmw
 | HELP and parameters | Yes | Yes |
 | Self test | Screens and error codes, with simulated readings | Yes, all tests run and give plausible readings |
 | Calibration data menu | Reading and writing, with our own access keys | It opens. Nothing has been written with it |
-| Hardware register menu | New function | No |
+| Hardware register menu | New function | Yes, going through the pages and fields |
 | Front panel LEDs | Yes | Yes, all of them |
 | GPIB commands and readings | Yes | Yes, over the GPIB board and over USB. Not every command |
 | GPIB status byte, serial poll | Against our own hardware model only | Yes |

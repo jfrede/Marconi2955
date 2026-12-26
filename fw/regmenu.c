@@ -28,6 +28,7 @@
 #define STATUS_ROW_FIRST 4u
 #define ADC_ROW_FIRST 16u
 #define SWITCH_ROW 28u
+#define HINT_ROW 30u
 #define FIRST_REGISTER_SHOWN 0xE017u /* the page most often wanted first */
 
 #define FIELD_LOCKED 1u
@@ -195,6 +196,7 @@ static void draw_common(const char *name)
     screen_print(0, ROW_REGISTER, name);
     screen_softkey_box(RETURN_POSITION, RETURN_WIDTH);
     screen_print((uint8_t)(SCREEN_COLS - 2u - RETURN_WIDTH), (uint8_t)(RETURN_POSITION * 4u + 1u), "RETURN");
+    screen_print(0, HINT_ROW, "USE FREQ UP / DOWN TO CHANGE THE PAGE");
 }
 
 static void draw_field_value(const reg_field *f, uint8_t row, uint8_t known, uint8_t value)

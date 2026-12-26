@@ -4418,6 +4418,7 @@ static void test_rf_generator_recovers(void)
     for (int i = 0; i < 40 && !screen_has("SYNTH STROBES"); i++)
         PRESS(KEY_FREQ_UP);
     check_value(screen_has("SYNTH STROBES"), 1, "register menu: page of E001");
+    check_row(30, "USE FREQ UP / DOWN TO CHANGE THE PAGE", "register menu: how to change the page");
     hal_write(REG_SYNTH_DATA, 0x30); /* out of step */
     run_us(5000);
     PRESS(KEY_SELECT);
