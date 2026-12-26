@@ -36,6 +36,7 @@ Number characters typed in a command act like the keypad.
 | `HDn` | Hold display: 0 off, 1 on |
 | `MDn` | Modulation: 0 off, 1 on |
 | `SNn` | Second reading: 0 dBV, 1 SINAD, 2 S/N, 3 distortion |
+| `SNx` | Any other number starts a sensitivity search for x dB, see below. Not in the original. |
 | `IPn` | Input socket: 0 BNC, 1 N. In DUPLEX: 1 two port, 2 one port |
 | `PD`, `EM` | Show voltages as PD or EMF. A level in volts keeps its number and so moves by 6 dB. Stored permanently. |
 | `EV`, `DV` | Enable or disable the VARIABLE knob in remote |
@@ -47,6 +48,7 @@ Number characters typed in a command act like the keypad.
 | `RDn` | One reading, see below |
 | `RD39` | A whole page of settings and readings |
 | `RD40` | Results of the last self test, see below. Not in the original. |
+| `RD41` | State of the sensitivity search, see below. Not in the original. |
 | `VN` | Software version |
 | `ER` | Number of the last entry error |
 | `SK` | Report the next key pressed, in remote |
@@ -85,6 +87,24 @@ line per test, with the error code of a failure and what was measured:
 ```
 
 `ACTIVE` is the test that runs now, or the one at which the self test was cut short. `-` did not run.
+
+### Sensitivity search
+
+`SN` with a target from 1 to 40 dB starts the receiver sensitivity search, as a target typed at the front
+panel does: `SN12`, `SN12.5`. It searches for the reading that is shown, SINAD or S/N, and for a SINAD if
+neither is, so `SN2 SN20` searches for 20 dB S/N. `SN1` to `SN3` choose the reading; write `SN3.0` for a
+target of 3 dB. The search runs in the receiver test only, and not during HOLD; elsewhere `SN12` gives a
+data error.
+
+`RD41` returns the state. Readings do not disturb the search, but a command that acts as a key ends it.
+
+| `RD41` | Meaning |
+|---|---|
+| `OFF` | No search |
+| `CHECKING` | At S9, waiting for the receiver. Behind it, separated by commas, what has to be put right: `AF LOW`, `AF HIGH`, `FREQ NOT 1kHz`, `RATIO LOW`, `MOD OFF` |
+| `SEARCHING` | On the way |
+| `FOUND` | Finished; `RD28` gives the level |
+| `LEVEL LIMIT`, `UNSTEADY`, `S9 OUTSIDE` | Finished without a result |
 
 ## Writing to memory
 

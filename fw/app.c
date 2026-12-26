@@ -2161,13 +2161,10 @@ static void draw_sens_box(void)
     sens_box_shown = 1;
 }
 
-static void start_sensitivity(void)
+static void start_sensitivity(int32_t target)
 {
-    int32_t target;
     int16_t level;
 
-    if (!entry_value(10, &target))
-        return;
     if (target < SENS_TARGET_MIN || target > SENS_TARGET_MAX) {
         /* The entry stays, as an out-of-range level does. */
         gpib_report_entry_error(target > SENS_TARGET_MAX ? ENTRY_ERROR_LEVEL_HIGH : ENTRY_ERROR_LEVEL_LOW);
@@ -2181,6 +2178,20 @@ static void start_sensitivity(void)
     if (level != app.rf_level)
         step_rf_level((int16_t)(level - app.rf_level));
     draw_sens_box();
+}
+
+uint8_t app_search_sensitivity(int32_t target)
+{
+    if (help_active() || tones_active() || overload_active() || app.held || app.prompt || app.transmit || app.duplex
+        || app.audio)
+        return 0;
+    end_sensitivity();
+    if (app_sinad_mode() == 0)
+        select_measure(MEASURE_SINAD);
+    app.settings_changed = 1;
+    start_sensitivity(target);
+    app_redraw();
+    return 1;
 }
 
 static void poll_sensitivity(void)
@@ -2906,8 +2917,10 @@ static void key_action(uint8_t code)
         break;
     case KEY_DB:
         if (app.group == GROUP_SINAD) {
-            if (app.entry_len)
-                start_sensitivity();
+            int32_t target;
+
+            if (app.entry_len && entry_value(10, &target))
+                start_sensitivity(target);
         } else if (app.entering_inc && app.field == FIELD_LEVEL && app.entry_len) {
             int32_t value;
 

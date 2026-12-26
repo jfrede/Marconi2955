@@ -16,6 +16,7 @@
 #include "tones.h"
 #include "screen.h"
 #include "selftest.h"
+#include "sensitivity.h"
 #include "settings.h"
 #include "synth.h"
 #include "tx.h"
@@ -85,6 +86,7 @@
 
 #define READING_ALL 39u
 #define READING_SELF_TEST 40u /* not in the original */
+#define READING_SEARCH 41u    /* not in the original */
 #define READING_LAST_PLAIN 38u
 #define MEMORY_READ_START 0xE000u
 #define EEPROM_START 0xF000u
@@ -445,6 +447,36 @@ static void put_selftest_results(void)
     }
 }
 
+/* How far the sensitivity search is; while it waits at S9 for the receiver, what has to be put right. */
+static void put_search_state(void)
+{
+    static const char *const names[] = {
+        [SENS_OFF] = "OFF",
+        [SENS_CHECKING] = "CHECKING",
+        [SENS_SEARCHING] = "SEARCHING",
+        [SENS_FOUND] = "FOUND",
+        [SENS_LIMIT] = "LEVEL LIMIT",
+        [SENS_UNSTEADY] = "UNSTEADY",
+        [SENS_NO_S9] = "S9 OUTSIDE",
+    };
+    static const struct {
+        uint8_t problem;
+        const char *text;
+    } problems[] = {
+        {SENS_AF_LOW, ",AF LOW"},       {SENS_AF_HIGH, ",AF HIGH"}, {SENS_AF_FREQ, ",FREQ NOT 1kHz"},
+        {SENS_RATIO_LOW, ",RATIO LOW"}, {SENS_NO_READING, ",MOD OFF"},
+    };
+
+    put_string(names[sens_phase_now()]);
+    if (sens_phase_now() == SENS_CHECKING) {
+        for (uint8_t i = 0; i < sizeof problems / sizeof problems[0]; i++) {
+            if (sens_problems() & problems[i].problem)
+                put_string(problems[i].text);
+        }
+    }
+    put_line_end();
+}
+
 /* ---- parser helpers ------------------------------------------------------------------ */
 
 static uint8_t is_letter(char c) { return c >= 'A' && c <= 'Z'; }
@@ -575,6 +607,39 @@ static void set_second_reading(uint8_t n)
             press(KEY_DISTORTION);
         break;
     }
+}
+
+/*
+ * SN and one digit chooses the second reading, as in the original. Any other number is a target in dB for the
+ * sensitivity search, which is not in the original: SN12, SN12.5, and SN3.0 for a target of 3 dB.
+ */
+static void second_reading_command(void)
+{
+    int32_t target = 0;
+    uint8_t digits = 0, has_point = 0, digit;
+
+    if (!has_more() || !is_digit(*line_pos)) {
+        report_error(ERROR_SYNTAX);
+        return;
+    }
+    digit = (uint8_t)(*line_pos - '0');
+    for (; has_more() && is_digit(*line_pos); line_pos++, digits++) {
+        if (target < SENS_TARGET_MAX)
+            target = target * 10 + (*line_pos - '0');
+    }
+    target *= 10;
+    if (has_more() && *line_pos == '.') {
+        has_point = 1;
+        line_pos++;
+        if (has_more() && is_digit(*line_pos))
+            target += *line_pos++ - '0';
+        while (has_more() && is_digit(*line_pos))
+            line_pos++; /* beyond 0.1 dB */
+    }
+    if (digits == 1u && !has_point && digit <= 3u)
+        set_second_reading(digit);
+    else if (!app_search_sensitivity(target))
+        report_error(ERROR_DATA);
 }
 
 static void set_filter(uint8_t n)
@@ -709,7 +774,7 @@ static void reading_command(void)
 {
     uint16_t n;
 
-    if (!read_number(&n) || n > READING_SELF_TEST) {
+    if (!read_number(&n) || n > READING_SEARCH) {
         report_error(ERROR_DATA);
         return;
     }
@@ -717,6 +782,8 @@ static void reading_command(void)
         put_page();
     } else if (n == READING_SELF_TEST) {
         put_selftest_results();
+    } else if (n == READING_SEARCH) {
+        put_search_state();
     } else if (n != 0 && n <= READING_LAST_PLAIN) {
         put_reading((uint8_t)n);
         put_line_end();
@@ -852,8 +919,7 @@ static void run_command(char first, char second)
             press(KEY_MOD_ON_OFF);
         break;
     case ('S' << 8) | 'N':
-        if (read_single_digit(4, &digit))
-            set_second_reading(digit);
+        second_reading_command();
         break;
     case ('I' << 8) | 'P':
         if (read_single_digit(3, &digit))

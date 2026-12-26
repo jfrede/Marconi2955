@@ -194,7 +194,7 @@ reverse field; further presses switch between SINAD and S/N, and the mark stays.
 then appears over the reading, and `dB` starts the search for the generator level that gives
 it, from 1 to 40 dB. Any key or a turn of the knob stops the search and closes its box; the
 level stays where it is. Over GPIB the key switches at once, as in the original, because the
-`SN` command relies on that.
+`SN` command relies on that; `SN12` starts a search for 12 dB.
 
 The generator goes to S9 (-73 dBm below 30 MHz, -93 dBm from there). A box between the bar
 charts says what has to be put right before the search can start:

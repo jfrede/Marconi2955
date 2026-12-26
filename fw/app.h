@@ -98,6 +98,11 @@ uint8_t app_held(void);
 uint8_t app_mod_off(void);
 uint8_t app_sinad_mode(void);      /* 0 off, 1 SINAD, 2 S/N */
 uint8_t app_distortion_on(void);
+
+/* Starts the sensitivity search (sensitivity.h) for the SINAD or S/N on the screen, else for a SINAD. The
+ * target is in 0.1 dB. Returns 0 where there is no search: outside the receiver test's screen, during HOLD
+ * and with an overload. */
+uint8_t app_search_sensitivity(int32_t target);
 uint8_t app_input_select(void);    /* 0 BNC, 1 N type; in DUPLEX 0 two port, 1 one port */
 uint8_t app_is_duplex(void);
 

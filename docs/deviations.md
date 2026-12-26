@@ -97,7 +97,7 @@ These can change a displayed value in the last digit.
 | `FREQ` arrows without a step size | New. In the receiver test they go to the middle of the next amateur band, in the transmitter test they tune the receiver there. The band is shown below the generator frequency and beside the TX frequency. In the original they do nothing. |
 | `LEVEL` arrows without a step size | New, receiver test only. They go to the next S step, S0 to S9+60 dB, and the level is then also shown in S units below it. In the original they do nothing. |
 | `SINAD S/N` key from the front panel | The first press marks SINAD or S/N for a target, further presses switch. Over GPIB it switches at once, as in the original. |
-| Receiver sensitivity search | New, receiver test only. A target typed after `SINAD S/N` and ended with `dB` makes the firmware search for the generator level that gives that SINAD or S/N. See principles of operation. |
+| Receiver sensitivity search | New, receiver test only. A target typed after `SINAD S/N` and ended with `dB` makes the firmware search for the generator level that gives that SINAD or S/N. Over GPIB `SN` with the target starts it, and `RD41` gives its state. See principles of operation. |
 | AF generator level in uV | New. The uV key (GPIB `UV`) is accepted for the AF level, and levels below 1 mV are shown in uV. |
 | Overload warning | One extra line under the large letters says which input is the likely cause. The letters and the tone are our own design. |
 | GPIB commands over USB | New, RP2350 board only. The USB serial port acts as an AR488 GPIB adapter with the instrument on its bus. See [gpib.md](gpib.md). |

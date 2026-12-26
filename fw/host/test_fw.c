@@ -976,6 +976,7 @@ static void test_band_and_s_steps(void)
 }
 
 static void gpib_send_line(const char *text);
+static void gpib_read_line(char *out, size_t size);
 
 static bool screen_has(const char *text)
 {
@@ -1662,6 +1663,101 @@ static void test_sensitivity_search(void)
     check_text(readings_get(READING_GEN_LEVEL), "-93.0dBm", "S9 above 30 MHz");
     check_row(17, "AF VOLTS", "bar charts back for the search");
     PRESS(KEY_RF_GEN);
+    app_init();
+    poll_all();
+}
+
+static void check_gpib_answer(const char *command, const char *expected)
+{
+    char answer[32];
+
+    gpib_send_line(command);
+    gpib_read_line(answer, sizeof answer);
+    check_text(answer, expected, command);
+}
+
+/* Whether the command leaves the data error, or an entry error with this number (0: none). */
+static void check_search_refused(const char *command, uint8_t entry_error, const char *what)
+{
+    char number[8];
+
+    machine_gpib_serial_poll(&m);
+    gpib_send_line(command);
+    check_value(sens_phase_now(), SENS_OFF, what);
+    snprintf(number, sizeof number, "%u", entry_error);
+    check_value(machine_gpib_serial_poll(&m) & 0x3F, entry_error ? 0x30 : 0x28, what);
+    if (entry_error)
+        check_gpib_answer("ER\n", number);
+}
+
+/* SN with a target over GPIB starts the same search, and RD41 tells how far it is. */
+static void test_sensitivity_search_gpib(void)
+{
+    app_init();
+    poll_all();
+    PRESS(KEY_RF_GEN, KEY_FREQ, KEY_1, KEY_4, KEY_5, KEY_MHZ);
+    receiver = (receiver_model){-118.0, 1.0, 1.0};
+    gpib_send_line("PG\n");
+    check_gpib_answer("RD41\n", "OFF");
+
+    /* One digit up to 3 stays the original's choice of the reading. */
+    for (int n = 0; n <= 3; n++) {
+        char command[8];
+
+        snprintf(command, sizeof command, "SN%d\n", n);
+        gpib_send_line(command);
+        check_value(meter_mode(), n == 0 ? MEASURE_DBV : n == 1 ? MEASURE_SINAD : n == 2 ? MEASURE_SN : MEASURE_DISTORTION,
+                    command);
+        check_value(sens_phase_now(), SENS_OFF, command);
+    }
+
+    /* From the distortion: a search for a SINAD. Reading does not disturb it, and the next command in the
+     * line is still carried out. */
+    gpib_send_line("SN12BP\n");
+    check_value(meter_mode(), MEASURE_SINAD, "SN12 measures the SINAD");
+    check_value(sens_target(), 120, "SN12");
+    check_text(readings_get(READING_GEN_LEVEL), "-93.0dBm", "SN12 starts at S9");
+    check_gpib_answer("RD41\n", "CHECKING");
+    receiver.af_volts = 0.08;
+    poll_receiver(3000);
+    check_gpib_answer("RD41\n", "CHECKING,AF LOW");
+    receiver.af_volts = 1.0;
+    poll_receiver(3000);
+    check_gpib_answer("RD41\n", "SEARCHING");
+    search_until_done();
+    check_found_near(-118.0, 1.0, "SN12");
+    check_gpib_answer("RD41\n", "FOUND");
+    check_gpib_answer("RD28\n", readings_get(READING_GEN_LEVEL));
+
+    /* S/N chosen before; tenths; 3 dB. */
+    gpib_send_line("SN2 SN20.5\n");
+    check_value(meter_mode(), MEASURE_SN, "SN2 before the target");
+    check_value(sens_target(), 205, "SN20.5");
+    gpib_send_line("SN1 SN3.0\n");
+    check_value(meter_mode(), MEASURE_SINAD, "SN1 before the target");
+    check_value(sens_target(), 30, "SN3.0");
+    gpib_send_line("SN4\n");
+    check_value(sens_target(), 40, "SN4");
+    gpib_send_line("LV\n");
+    check_gpib_answer("RD41\n", "OFF");
+
+    /* No search: target out of range, HOLD, HELP, and outside the receiver test. */
+    machine_gpib_set_remote(&m, true);
+    check_search_refused("SN40.1\n", 4, "no search for 40.1 dB");
+    check_search_refused("SN99999999999\n", 4, "no search for a huge target");
+    check_search_refused("SN0.9\n", 5, "no search for 0.9 dB");
+    machine_gpib_set_remote(&m, false);
+    poll_all();
+    PRESS(KEY_HOLD_DISPLAY);
+    check_search_refused("SN12\n", 0, "no search during HOLD");
+    PRESS(KEY_HOLD_DISPLAY, KEY_HELP);
+    check_search_refused("SN12\n", 0, "no search in HELP");
+    PRESS(KEY_HELP, KEY_TX);
+    check_search_refused("SN12\n", 0, "no search in the transmitter test");
+    PRESS(KEY_RX, KEY_DUPLEX);
+    check_search_refused("SN12\n", 0, "no search in DUPLEX");
+    PRESS(KEY_RX);
+    machine_set_af_input(&m, 0.0, 0.0, 0.0);
     app_init();
     poll_all();
 }
@@ -8173,6 +8269,7 @@ int main(int argc, char **argv)
         test_level_after_direct_writes();
         test_no_level_peaks();
         test_sensitivity_search();
+        test_sensitivity_search_gpib();
         test_af_default();
         test_af_level_knob();
         test_level_entry_errors();
