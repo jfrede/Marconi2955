@@ -3,8 +3,11 @@
 Solid-state replacement for the coarse step attenuator AT1 of the Marconi 2955: 100 dB in three
 switched groups of 20, 40 and 40 dB. Version 2 puts each 20 dB stage into a shielded chamber of its own.
 
-Status: schematic and layout are finished, nothing has been built yet. The figures marked "calculated" have
-not been measured.
+Status: built, tested and fitted in the instrument, see [Measurements](#measurements). The figures marked
+"calculated" have not been measured.
+
+![V2.0 fitted in the instrument, seen from the back with the two SMA jacks](pictures/fitted.jpg)
+![Component side of the board, with the milled lid behind it](pictures/board_and_lid.jpg)
 
 | File | |
 |---|---|
@@ -38,7 +41,8 @@ with 1.1 nH for each of the five capacitors and a dielectric constant of 4.5, fi
 resonances, gives 1187 MHz for the third. The signal probably gets in and out where the pins of the SMA
 jacks pass through the plane.
 
-V1.5 has the same pair of planes inside the board, so it is likely to behave in the same way.
+V1.5 has the same pair of planes inside the board, so it is likely to behave in the same way. V2.0 has none
+of these resonances.
 
 ## Requirements
 
@@ -54,8 +58,8 @@ V1.5 has the same pair of planes inside the board, so it is likely to behave in 
 
 ## Mechanics
 
-The lid is the second step. The board is measured on the bench without it first. It only fits into the
-instrument with the 14 mm lid, because it has no holes for the aluminum profile any more.
+The board only fits into the instrument with the 14 mm lid, because it has no holes for the aluminum profile
+any more. It needs the lid for its isolation, too, see [Measurements](#measurements).
 
 The lid is milled from one piece of aluminum and sits on the component side. The closed ground on the back of
 the board is the other half of the chambers, so there is no plate.
@@ -149,7 +153,8 @@ The contacts are in the same place, so the ribbon cable fits both boards.
 
 There is no ground on J2, because the original attenuator only had relays between +5 V and the outputs.
 The current of the pull-ups returns through these outputs. Only about 2 mA for the five HMC802A flow
-through the ground of the board.
+through the ground of the board. It gets this ground through the lid, which is screwed to the chassis, and
+through the SMA cables.
 
 C28, 10 µF in 1210, sits next to J2 between +5V and GND.
 
@@ -185,15 +190,80 @@ All parts are 0603 unless stated otherwise. 1 nF are C0G, 100 nF are X7R. J1 and
 On the back: `Marconi 2955 Step Attenuator`, `V2.0` and `github.com/jfrede/Marconi2955`, 1.0 mm high,
 0.15 mm lines.
 
+## Assembly
+
+- **Sides:** J1 and J3 go on the back, all other parts on the front.
+- **HMC802A:** it has no leads, so its joints are hard to see. Tin the ground pad thinly, otherwise the chip
+  floats up and pins at the edge stay open. The vias in this pad are open on purpose: press the chip down
+  while the solder is liquid, and the surplus leaves through them to the back. Hot air is enough.
+- **Check the pins ACG1 to ACG3 before the lid goes on.** Measure their capacitors on the board with an LCR
+  meter at 100 kHz, without power, and compare the five stages. A loose 100 nF capacitor read about 90 nF, and
+  one on a soldered pin about 100 nF, because the chip lies in parallel. A capacitor that reads like a loose
+  one has no contact to the chip.
+- **Test at a few MHz, too.** An open ACG pin only shows at low frequencies: with two of them open, a stage had
+  11 dB instead of 20 dB below 10 MHz, but its normal attenuation above 300 MHz.
+- **Lid:** all twelve M2 screws, then the two M3 screws to the chassis.
+- **Level:** calibrate it after fitting the board, see `tools/calibrate_level.py` in
+  [docs/gpib.md](../../docs/gpib.md). The instrument corrects each 10 dB step by up to 2.0 dB (`F700` to `F70B`).
+
 ## Tests
 
 On the bench, +5 V at J2 pin 5 and ground at the SMA jacks. A control line is at 20 or 40 dB when it is
-connected to ground, and at 0 dB when it is open. At 145, 300 and 435 MHz, and up to 1300 MHz if possible:
+connected to ground, and at 0 dB when it is open. At 1, 7, 145, 300 and 435 MHz, and up to 1300 MHz if
+possible:
 
-| Test | Passed when |
-|---|---|
-| Board with only J1 and J3 fitted, lid closed | at least 125 dB below the input |
-| If that fails: both cables off the board and terminated | shows the share of the test set-up |
-| 20, 40 and 40 dB alone, then 60, 80 and 100 dB | 100 dB within 0.5 dB of the sum |
-| Loss and match up to 1 GHz, all stages at 0 dB | recorded |
-| In the instrument, 10 dB steps at 300 MHz | no growing error towards low levels |
+| Test | Passed when | Result |
+|---|---|---|
+| Board with only J1 and J3 fitted, lid closed | at least 125 dB below the input | passed up to 703 MHz, 114 to 122 dB from 753 to 1003 MHz |
+| If that fails: both cables off the board and terminated | shows the share of the test set-up | 125 dB or more up to 1003 MHz |
+| 20, 40 and 40 dB alone, then 60, 80 and 100 dB | 100 dB within 0.5 dB of the sum | passed up to 1003 MHz |
+| Loss and match up to 1 GHz, all stages at 0 dB | recorded | loss 2.5 to 5.6 dB, match not measured |
+| In the instrument, 10 dB steps at 300 MHz | no growing error towards low levels | not measured yet |
+
+## Measurements
+
+One board, measured with a spectrum analyzer and its tracking generator at 0 dBm.
+
+### Attenuation
+
+In the instrument, which selected the steps, with the lid closed. In dB, against the 0 dB position:
+
+| MHz | 20 dB | 40 dB, stages 4 and 5 | 60 dB | 80 dB | 100 dB | 100 dB against 20 + 80 dB |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.4 | 19.3 | 39.5 | 59.1 | 78.7 | 98.2 | −0.24 |
+| 1 | 19.4 | 39.7 | 59.2 | 79.0 | 98.5 | −0.04 |
+| 7 | 19.4 | 39.7 | 59.3 | 79.0 | 98.5 | −0.07 |
+| 23 | 19.4 | 39.8 | 59.3 | 78.9 | 98.4 | −0.04 |
+| 53 | 19.5 | 40.1 | 59.4 | 79.2 | 98.6 | 0.08 |
+| 103 | 19.4 | 40.0 | 59.4 | 79.3 | 98.8 | −0.06 |
+| 145 | 19.4 | 39.7 | 59.1 | 78.8 | 98.2 | −0.06 |
+| 203 | 19.4 | 39.7 | 59.0 | 78.9 | 98.2 | 0.08 |
+| 303 | 19.4 | 39.6 | 58.9 | 78.7 | 98.1 | −0.09 |
+| 435 | 19.4 | 39.9 | 59.2 | 78.8 | 98.2 | 0.01 |
+| 603 | 19.4 | 40.1 | 59.5 | 79.4 | 98.7 | 0.10 |
+| 671 | 19.6 | 40.0 | 59.5 | 79.2 | 98.3 | 0.47 |
+| 803 | 19.4 | 40.0 | 59.6 | 79.2 | 98.8 | −0.18 |
+| 1003 | 20.0 | 40.5 | 60.2 | 80.2 | 99.7 | 0.46 |
+
+"Against 20 + 80 dB" shows how much is missing at 100 dB, compared with these two steps added. More than 0.5 dB
+would mean that a signal bypasses the stages.
+
+![Attenuation at 100 dB from 50 to 1400 MHz, V2.0 and V1.3](pictures/attenuation_100dB.png)
+![Attenuation at 80 dB from 50 to 1400 MHz, V2.0 and V1.3](pictures/attenuation_80dB.png)
+
+### Loss at 0 dB
+
+![Loss at 0 dB from 50 to 1000 MHz, V2.0 and V1.3](pictures/loss_0dB.png)
+
+### Isolation of the board without U1 to U5
+
+In dB below the input:
+
+| MHz | 145 | 303 | 435 | 671 | 703 | 753 | 803 | 853 | 953 | 1003 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Without the lid | 123 | 110 | 110 | 100 | 97 | 97 | 101 | 105 | 105 | 100 |
+| With the lid, all twelve screws | 138 | 132 | 130 | 127 | 132 | 122 | 120 | 120 | 114 | 118 |
+
+Above 750 MHz most of the rest probably runs along the outside of the cables and connectors: a hand on the IN
+connector lowered the level at 953 MHz by 7 to 9 dB. For a later version it may help to connect the ground pins of
+J1 and J3 without thermal reliefs and to open the solder mask around the jacks (not tested).

@@ -5,8 +5,8 @@ the Gerber and drill files, which can be uploaded to a board maker such as JLCPC
 
 | Folder | Board |
 |---|---|
-| `step-attenuator/` | Solid-state replacement for the coarse step attenuator |
-| `step-attenuator-v2/` | Redesign of the step attenuator without a +5 V plane, with a milled lid that shields each stage (v2.0, ordered, not built or tested yet; see its SPEC.md) |
+| `step-attenuator/` | Solid-state replacement for the coarse step attenuator, first version. V1.3 leaks above 200 MHz, and v1.5 has the same planes but was never built. Build v2.0 instead |
+| `step-attenuator-v2/` | Redesign of the step attenuator without a +5 V plane, with a milled lid that shields each stage (v2.0, built and tested; see its SPEC.md) |
 | `om345-replacement/` | Replacement for the OM345 hybrid amplifier, using a MAR-7SM+ or a MAR-2SM+ |
 | `om345-testrig/` | Test fixture for measuring an OM345 or a replacement board |
 | `10mhz-to-1mhz/` | Converts a 10 MHz reference signal to 1 MHz |
@@ -25,13 +25,46 @@ Only described so far. Nothing here is drawn or built, so there are no KiCad or 
 
 ### Step attenuator
 
+![Step attenuator V2.0 fitted in the instrument, seen from the back with the two SMA jacks](step-attenuator-v2/pictures/fitted.jpg)
+![Component side of a V2.0 board, with the milled lid behind it](step-attenuator-v2/pictures/board_and_lid.jpg)
+
+The pictures show V2.0, built and tested. Its lid is milled from aluminum and gives each 20 dB stage
+a chamber of its own. The orange parts are 3D-printed grips for the SMA nuts.
+
+![Attenuation at 100 dB from 50 to 1400 MHz, V2.0 and V1.3](step-attenuator-v2/pictures/attenuation_100dB.png)
+
+Attenuation in dB, against the 0 dB position:
+
+| Step | 0.4 MHz | 7 MHz | 53 MHz | 145 MHz | 303 MHz | 435 MHz | 671 MHz | 803 MHz | 1003 MHz |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20 dB | 19.3 | 19.4 | 19.5 | 19.4 | 19.4 | 19.4 | 19.6 | 19.4 | 20.0 |
+| 40 dB | 39.5 | 39.7 | 40.1 | 39.7 | 39.6 | 39.9 | 40.0 | 40.0 | 40.5 |
+| 60 dB | 59.1 | 59.3 | 59.4 | 59.1 | 58.9 | 59.2 | 59.5 | 59.6 | 60.2 |
+| 80 dB | 78.7 | 79.0 | 79.2 | 78.8 | 78.7 | 78.8 | 79.2 | 79.2 | 80.2 |
+| 100 dB | 98.2 | 98.5 | 98.6 | 98.2 | 98.1 | 98.2 | 98.3 | 98.8 | 99.7 |
+| 100 dB, V1.3 | | | 98.8 | 98.3 | 91.1 | 88.2 | 67.6 | 78.5 | 81.1 |
+
+- Each step is flat within 0.7 dB up to 800 MHz and within 1.6 dB up to 1 GHz.
+- The 100 dB step is within 0.5 dB of the 20 dB and the 80 dB step added, so hardly any signal
+  bypasses the stages. On V1.3 it does above 200 MHz: at 684 MHz only 66 dB are left.
+- With all pads off the board loses 2.5 dB at 50 MHz and 5.6 dB at 1 GHz, about as much as V1.3.
+- The steps are up to 1.9 dB below their nominal value. Calibrate the level after fitting the board,
+  see `tools/calibrate_level.py` in [docs/gpib.md](../docs/gpib.md).
+
+How it was measured: in the instrument, which selected the steps, with the lid closed. The tracking
+generator of a spectrum analyzer fed IN with 0 dBm, and the analyzer measured OUT.
+
+Assembly, tests and all details: [step-attenuator-v2/SPEC.md](step-attenuator-v2/SPEC.md).
+
+### Step attenuator, first version
+
 ![Step attenuator, 3D view from KiCad](step-attenuator/pictures/board_CAD.png)
 ![Step attenuator, 3D view of the back with the SMA jacks](step-attenuator/pictures/board_CAD_back.png)
 ![Step attenuator board](step-attenuator/pictures/board_real.jpg)
 ![Step attenuator fitted in the instrument](step-attenuator/pictures/assembled.jpg)
 
-The photos show a V1.3 board. The design files and the 3D views are V1.5, which has not been built
-yet.
+The photos show a V1.3 board. The design files and the 3D views are V1.5, which was never built. For
+a new board take V2.0.
 
 Fit the SMA jacks J1 and J2 on the back of the board and all other parts on the front.
 
