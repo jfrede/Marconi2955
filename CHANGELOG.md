@@ -3,6 +3,20 @@
 Each section is the text of the release on GitHub, see "Making a release" in
 [docs/architecture.md](docs/architecture.md).
 
+## 1.1.12
+
+How to install it is in the [README](https://github.com/jfrede/Marconi2955#readme). An update leaves the calibration data
+and the stored settings as they are. Without a value for the pad, see below, the instrument works as with 1.1.7.
+
+### New
+
+- **The pad of the N socket can be calibrated.** The RF generator took it for exactly 20 dB, as the original does, so one
+  level calibration could not fit both sockets. Its real loss can now be stored in the EEPROM (`F694`), and the generator
+  makes up for the difference at the N socket and in one-port DUPLEX. The power meter stays as it is. See
+  [principles-of-operation.md](https://github.com/jfrede/Marconi2955/blob/main/docs/principles-of-operation.md).
+- `tools/calibrate_level.py pad` measures that loss with a spectrum analyser and stores it. The tool also measures low
+  levels and the frequency response more reliably.
+
 ## 1.1.7
 
 Nearly all functions have been checked in a real instrument by now, among them the SSB test, the sensitivity search and
