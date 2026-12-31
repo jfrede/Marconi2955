@@ -81,16 +81,16 @@ RESPONSE_MHZ = [0.4, 0.45, 0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 7, 
 RESPONSE_REFERENCE_MHZ = 300.0
 RESPONSE_LIMIT = 2000      # 0.01 dB, as the firmware takes
 RESPONSE_MAX_POINTS = 64
-RESPONSE_FREQ_SETTLE_S = 1.5
+RESPONSE_FREQ_SETTLE_S = 2.5  # the generator's frequency swings by some kHz for up to 2.3 s after a hop
 FA_LINE_LIMIT = 110        # characters of one line of FA points
 
 # Analyser settings for the step measurement: name, attenuation, preamplifier, reference level,
-# resolution bandwidth and the levels (at the analyser) it is used for. The ranges overlap so that
-# steps measured in both link them.
+# resolution bandwidth, sweeps and the levels (at the analyser) it is used for. The ranges overlap so
+# that steps measured in both link them, and each ends well above its noise: 25 dB scatter by 0.2 dB.
 ANALYSER_RANGES = [
-    ("20 dB attenuation", 20, 0, 0, 1e3, (-60.0, 10.0)),
-    ("0 dB attenuation", 0, 0, -30, 1e3, (-95.0, -30.0)),
-    ("preamplifier", 0, 1, -50, 100, (-140.0, -60.0)),
+    ("20 dB attenuation", 20, 0, 0, 1e3, 4, (-60.0, 10.0)),
+    ("0 dB attenuation", 0, 0, -30, 1e3, 4, (-80.0, -30.0)),
+    ("preamplifier", 0, 1, -50, 100, 20, (-140.0, -60.0)),
 ]
 
 
@@ -128,7 +128,7 @@ class Analyser:
 
     def setup(self, mhz, attenuation, preamp, reference, rbw=1e3):
         for command in (':OUTP:STAT 0', ':TRAC1:MODE WRIT', ':SENS:DET:TRAC1 POS',
-                        f':SENS:FREQ:CENT {mhz * 1e6:.0f}', ':SENS:FREQ:SPAN 20e3',
+                        f':SENS:FREQ:CENT {mhz * 1e6:.0f}', f':SENS:FREQ:SPAN {20 * rbw:g}',
                         f':SENS:BAND:RES {rbw:g}', f':SENS:BAND:VID {rbw / 10:g}',
                         f':SENS:POW:GAIN {preamp}', f':SENS:POW:ATT {attenuation}',
                         ':DISP:WIND:TRAC:Y:RLEV:OFFS 0',  # one set for a pad would shift every reading
@@ -139,14 +139,15 @@ class Analyser:
             raise Failure("the analyser did not take the settings")
 
     def level(self, sweeps=3):
-        """The carrier peak in dBm, averaged in power over a few sweeps."""
+        """The carrier peak in dBm, from a few sweeps averaged in power point by point."""
         sweep_s = float(self.query(':SENS:SWE:TIME?'))
-        total = 0.0
+        total = []
         for _ in range(sweeps):
             time.sleep(sweep_s * 1.3 + 0.1)
             trace = [float(x) for x in self.query(':TRAC1:DATA?').replace(';', ',').split(',') if x.strip()]
-            total += 10 ** (max(trace) / 10)
-        return 10 * math.log10(total / sweeps)
+            power = [10 ** (x / 10) for x in trace]
+            total = [a + b for a, b in zip(total, power)] if total else power
+        return 10 * math.log10(max(total) / sweeps)
 
     def close(self):
         for key, value in self.saved.items():
@@ -293,7 +294,7 @@ def measure_steps(generator, analyser, loss):
     generator.start(bnc=True)
     nominals = [-(10 * step + STEP_POSITION_DB + 0.5) for step in range(STEPS)]
     readings = {}
-    for name, attenuation, preamp, reference, rbw, (low, high) in ANALYSER_RANGES:
+    for name, attenuation, preamp, reference, rbw, sweeps, (low, high) in ANALYSER_RANGES:
         members = [step for step, level in enumerate(nominals) if low <= level <= high]
         if not members:
             continue
@@ -301,7 +302,7 @@ def measure_steps(generator, analyser, loss):
         analyser.setup(generator.mhz, attenuation, preamp, reference, rbw)
         for step in members:
             generator.set_level(nominals[step])
-            readings[(name, step)] = analyser.level(sweeps=4) + loss
+            readings[(name, step)] = analyser.level(sweeps) + loss
             print(f"    step {step:2d}  {nominals[step]:7.1f} dBm  measured {readings[(name, step)]:8.2f} dBm",
                   flush=True)
     # Shift each analyser setting onto the one before, through the steps both measured.
