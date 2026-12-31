@@ -9,6 +9,9 @@
 
 #define CAL_STEP_OFFSET 0xF700u /* EEPROM: table offset for each 10 dB step */
 #define CAL_DB_TRIM 0xF70Cu     /* EEPROM: signed DAC trim for each 1 dB position */
+#define CAL_N_PAD 0xF694u       /* EEPROM: what the pad of the N socket really takes off, 0.1 dB. Not in the original */
+#define CAL_N_PAD_MIN 170u      /* anything else, such as 0 or FF, counts as not calibrated: 20 dB */
+#define CAL_N_PAD_MAX 230u
 
 #define N_SOCKET_PAD 200 /* 20 dB, in 0.1 dB units */
 #define BNC_SOCKET_PAD 0
@@ -82,7 +85,7 @@ static int16_t request_tenths_dbm;
 static int16_t request_attenuation; /* the self test's */
 static uint8_t request_bnc;
 static int32_t generator_freq_10hz;
-static int16_t correction_applied; /* 0.01 dB */
+static int16_t correction_applied; /* the frequency response alone, 0.01 dB */
 
 /* In one-port duplex the generator's path leaves this switch alone. */
 static uint8_t active_range_bit(void)
@@ -231,6 +234,20 @@ void level_set_parked(uint8_t bnc)
     set_attenuation(ATTENUATION_PARKED, (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range), 0);
 }
 
+/*
+ * How much the generator has to be raised at the N socket, in 0.01 dB, because its pad takes off more than 20 dB. Only
+ * for the generator: the calibration of the power meter contains the pad already. The level range stays the one for
+ * 20 dB, so with a pad of 20.5 dB the top 0.5 dB of it give the same level.
+ */
+static int16_t n_pad_correction(void)
+{
+    uint8_t pad = hal_read(CAL_N_PAD);
+
+    if (pad < CAL_N_PAD_MIN || pad > CAL_N_PAD_MAX)
+        return 0;
+    return (int16_t)(((int16_t)pad - N_SOCKET_PAD) * 10);
+}
+
 void level_set(int16_t tenths_dbm, uint8_t bnc)
 {
     one_port = 0;
@@ -239,7 +256,8 @@ void level_set(int16_t tenths_dbm, uint8_t bnc)
     request_bnc = bnc;
     correction_applied = response_correction(generator_freq_10hz);
     set_attenuation((int16_t)(-tenths_dbm - level_socket_loss(bnc)),
-                    (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range), correction_applied);
+                    (uint8_t)((bnc ? ATTEN_BNC_SOCKET : 0) | af_range),
+                    (int16_t)(correction_applied + (bnc ? 0 : n_pad_correction())));
 }
 
 void level_set_one_port(int16_t tenths_dbm)
@@ -248,8 +266,9 @@ void level_set_one_port(int16_t tenths_dbm)
     request_kind = REQUEST_ONE_PORT;
     request_tenths_dbm = tenths_dbm;
     correction_applied = response_correction(generator_freq_10hz);
+    /* The splitter sits behind the same pad. */
     set_attenuation((int16_t)(-tenths_dbm - ONE_PORT_LOSS_TENTHS_DB - external_attenuator[0]), af_range,
-                    correction_applied);
+                    (int16_t)(correction_applied + n_pad_correction()));
 }
 
 void level_set_self_test(int16_t attenuation)
@@ -352,7 +371,7 @@ static void switch_socket(uint8_t socket_bits)
 }
 
 /*
- * attenuation in 0.1 dB; correction in 0.01 dB raises the level (frequency response). The correction
+ * attenuation in 0.1 dB; correction in 0.01 dB raises the level (frequency response, N socket's pad). The correction
  * moves the level as a change of the attenuation by as much would: it takes the steps and pads that
  * level has, so it never drives the fine DAC past the ends of its table, and a step boundary moves with
  * it instead of giving a jump. Between two entries of the table the DAC is interpolated. Without a

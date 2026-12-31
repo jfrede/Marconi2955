@@ -152,9 +152,10 @@ file as a programmer that read the chip, and `restore` changed one unused byte a
 
 `tools/calibrate_level.py` calibrates the RF generator level against a SCPI spectrum analyser on
 the network, as the service manual does with a power meter: a live reading for R32 on AB6, the
-eleven 1 dB trims (`F70C`-`F716`) and the twelve 10 dB step offsets (`F700`-`F70B`). `measure`
-only reads. `trim` and `steps` save the whole EEPROM to a new file first, show the proposed
-values and write them only after `YES`, then measure again. The analyser limits the absolute
+eleven 1 dB trims (`F70C`-`F716`) and the twelve 10 dB step offsets (`F700`-`F70B`). With our firmware,
+`pad` also calibrates the pad of the N socket (`F694`) against the BNC socket. `measure`
+only reads. `trim`, `steps` and `pad` save the whole EEPROM to a new file first, show the proposed
+values and write them only after `YES`; `trim` and `steps` then measure again. The analyser limits the absolute
 accuracy; the 1 dB and 10 dB steps are relative and much better.
 
 ```
@@ -164,7 +165,7 @@ tools/calibrate_level.py --analyser 192.0.2.10 trim
 ```
 
 The signs of both corrections were checked against the original firmware in the emulator. `measure`
-has been run on a real instrument, `trim` and `steps` have not.
+has been run on a real instrument, `trim`, `steps` and `pad` have not.
 
 With the new firmware the same script measures and writes the frequency response table:
 `measure-response` measures the level at the N socket from 0.4 MHz up against 300 MHz, with the table as

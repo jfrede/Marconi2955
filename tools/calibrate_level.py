@@ -10,8 +10,10 @@ over LXI (tested with a Siglent SVA1015X). The procedure follows the service man
              so that no pad switches) and, with --steps, the twelve 10 dB steps (BNC socket)
     trim     like measure, then proposes new 1 dB trims (F70C-F716) and writes them after YES
     steps    like measure --steps, then proposes new step offsets (F700-F70B) and writes them
+    pad      compares the N socket with the BNC socket, then proposes the real loss of the N socket's
+             pad (F694) and writes it. Needs the new firmware, the original does not use it
 
-Only trim and steps write, and only after the whole EEPROM was saved to a new file and the
+Only trim, steps and pad write, and only after the whole EEPROM was saved to a new file and the
 proposal was confirmed with YES. tools/eeprom_backup.py restore puts a saved image back.
 
 With the new firmware (not the original) the level can also follow a frequency response table,
@@ -55,6 +57,9 @@ from eeprom_backup import Failure, Instrument, read_twice, save_image, write_che
 
 STEP_OFFSET = 0xF700  # 12 bytes, one per 10 dB step
 DB_TRIM = 0xF70C      # 11 signed bytes, one per 1 dB position
+N_PAD = 0xF694        # one byte, 0.1 dB, new firmware only; outside N_PAD_RANGE it counts as 20 dB
+N_PAD_RANGE = (170, 230)
+N_PAD_NOMINAL = 200
 STEPS = 12
 TRIMS = 11
 STORE_DISABLE = 0xF6BB
@@ -66,6 +71,7 @@ TRIM_GAIN_LIMITS = (0.002, 0.1)
 STEP_DB_PER_COUNT = 0.1
 STEP_OFFSET_LIMIT = 20
 STEP_POSITION_DB = 5  # the 10 dB steps are measured in the middle of each step
+PAD_ATTENUATIONS_DB = (3.5, 5.5, 7.5)  # where pad compares the sockets: no attenuator in, away from the ends
 SETTLE_S = 0.6
 
 # The frequency response: denser at the bottom, where the response falls fast.
@@ -91,8 +97,9 @@ ANALYSER_RANGES = [
 class Analyser:
     """A SCPI spectrum analyser on a raw socket (port 5025)."""
 
-    SAVED = (':SENS:FREQ:CENT', ':SENS:FREQ:SPAN', ':SENS:BAND:RES', ':SENS:BAND:VID', ':SENS:POW:ATT',
-             ':SENS:POW:GAIN', ':DISP:WIND:TRAC:Y:RLEV', ':TRAC1:MODE', ':SENS:DET:TRAC1', ':OUTP:STAT')
+    SAVED = (':SENS:FREQ:CENT', ':SENS:FREQ:SPAN', ':SENS:BAND:RES', ':SENS:BAND:VID', ':SENS:POW:GAIN',
+             ':SENS:POW:ATT', ':DISP:WIND:TRAC:Y:RLEV:OFFS', ':DISP:WIND:TRAC:Y:RLEV', ':TRAC1:MODE',
+             ':SENS:DET:TRAC1', ':OUTP:STAT')
 
     def __init__(self, address):
         host, _, port = address.partition(':')
@@ -123,7 +130,8 @@ class Analyser:
         for command in (':OUTP:STAT 0', ':TRAC1:MODE WRIT', ':SENS:DET:TRAC1 POS',
                         f':SENS:FREQ:CENT {mhz * 1e6:.0f}', ':SENS:FREQ:SPAN 20e3',
                         f':SENS:BAND:RES {rbw:g}', f':SENS:BAND:VID {rbw / 10:g}',
-                        f':SENS:POW:ATT {attenuation}', f':SENS:POW:GAIN {preamp}',
+                        f':SENS:POW:GAIN {preamp}', f':SENS:POW:ATT {attenuation}',
+                        ':DISP:WIND:TRAC:Y:RLEV:OFFS 0',  # one set for a pad would shift every reading
                         f':DISP:WIND:TRAC:Y:RLEV {reference}'):
             self.write(command)
         if (round(float(self.query(':SENS:POW:ATT?'))) != attenuation
@@ -143,7 +151,7 @@ class Analyser:
     def close(self):
         for key, value in self.saved.items():
             self.write(f'{key} {value}')
-        self.query('*OPC?')
+        self.query(':SENS:FREQ:CENT?')  # wait; *OPC? can hang the remote control of a Siglent
         self.sock.close()
 
 
@@ -420,6 +428,33 @@ def cmd_steps(generator, analyser, args):
     print("Worst step error now %+.2f dB" % max(errors, key=abs))
 
 
+def cmd_pad(generator, analyser, args):
+    instrument = generator.instrument
+    stored = instrument.peek([N_PAD])[0]
+    in_use = stored if N_PAD_RANGE[0] <= stored <= N_PAD_RANGE[1] else N_PAD_NOMINAL
+    save_backup(instrument, args.save or time.strftime('eeprom_before_pad_%Y%m%d_%H%M%S.bin'))
+    means = {}
+    for bnc, name, loss in ((True, 'BNC', 0), (False, 'N', N_PAD_NOMINAL / 10)):
+        input(f"The analyser cable goes to the {name} socket. Press Enter when it does.")
+        analyser.setup(generator.mhz, 20, 0, 0)
+        generator.start(bnc=bnc)
+        errors = []
+        for attenuation in PAD_ATTENUATIONS_DB:
+            generator.set_level(-attenuation - loss)
+            errors.append(analyser.level() + args.loss + attenuation + loss)
+        means[name] = sum(errors) / len(errors)
+        print(f"  {name}: error {means[name]:+.2f} dB ({min(errors):+.2f} to {max(errors):+.2f})")
+    new = in_use + round((means['BNC'] - means['N']) * 10)
+    print(f"Pad of the N socket: {in_use / 10:.1f} dB in use (F694 = {stored}), measured {new / 10:.1f} dB")
+    if not N_PAD_RANGE[0] <= new <= N_PAD_RANGE[1]:
+        raise Failure("that is too far from 20 dB: check the cables first")
+    if new == stored or not ask_yes(f"Write F694 = {new}?"):
+        print("Nothing was written.")
+        return
+    write_bytes(instrument, N_PAD, [new])
+    print("Written. It acts from the next level change on.")
+
+
 def cable_loss(path):
     """A function MHz -> dB from a CSV file of "MHz,loss" lines, interpolated linearly."""
     if not path:
@@ -570,6 +605,9 @@ def main():
     command = commands.add_parser('steps', help="calibrate the 10 dB step offsets")
     command.add_argument('--save', metavar='FILE', help="EEPROM backup file")
     command.set_defaults(action=cmd_steps)
+    command = commands.add_parser('pad', help="calibrate the pad of the N socket (new firmware)")
+    command.add_argument('--save', metavar='FILE', help="EEPROM backup file")
+    command.set_defaults(action=cmd_pad)
     for name, text in (('measure-response', "measure the frequency response only, with the table as it is"),
                        ('response', "measure the frequency response and write a new table")):
         command = commands.add_parser(name, help=text)

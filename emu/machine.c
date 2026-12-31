@@ -634,6 +634,7 @@ void machine_ideal_eeprom(machine *m)
     uint8_t *e = m->eeprom; /* index = address - F000h */
 
     memset(e + 0x68D, 0, 4);      /* no external attenuators */
+    e[0x694] = 0;                 /* the N socket's pad: 20 dB */
     memset(e + 0x69C, 150, 0x1C); /* power, low bands: (150 + 250) / 400 = 1 */
     memset(e + 0x6B8, 0, 7);      /* PD, 10 Hz counter, SINAD, writes allowed, no test failures */
     memset(e + 0x6BF, 190, 22);   /* extra power correction: (190 + 810) / 1000 = 1 */

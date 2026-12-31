@@ -34,6 +34,7 @@ AREAS = [
     (0xF68D, 0xF690, "external attenuator (new firmware)", False),
     (0xF691, 0xF692, "AF generator attenuator (new firmware)", False),
     (0xF693, 0xF693, "power-on recall (new firmware)", False),
+    (0xF694, 0xF694, "level, pad of the N socket (new firmware)", True),
     (0xF697, 0xF69B, "tone decoder, by tone standard", False),
     (0xF69C, 0xF6B7, "power meter correction, low bands", True),
     (0xF6B8, 0xF6BB, "parameters", False),

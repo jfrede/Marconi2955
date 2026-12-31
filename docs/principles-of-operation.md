@@ -46,6 +46,13 @@ The socket loss is 0 dB on BNC and 20 dB on N, which has a 20 dB pad. An externa
 0 to 40 dB can be added for each socket. The firmware keeps the total as one value per socket
 (`level_socket_loss`), so the shown level is always the level at the connected equipment.
 
+The pad of the N socket is not exactly 20 dB, and relays and cables add to it. Its real value can be
+stored in the EEPROM (`F694`, see [data-formats.md](data-formats.md)). The generator then makes up for the
+difference at the N socket, also in one-port DUPLEX, where the splitter sits behind the same pad. So one
+level calibration fits both sockets. The power meter does not use the value, because its own calibration
+contains the pad. The level range stays the same: with a pad of 20.5 dB, all levels from -20.5 to -20 dBm
+at the N socket give -20.5 dBm. The value acts from the next level change on.
+
 The tens of dB choose the attenuator step. The remainder is an index into the level table,
 which gives the DAC value. EEPROM values correct the table for each instrument. The table was
 measured with a spectrum analyser by stepping the DAC at one attenuator setting. The curve has

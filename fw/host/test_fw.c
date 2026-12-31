@@ -569,7 +569,7 @@ static void poll_all(void)
 /* Settings may be written to the EEPROM, calibration data must not. */
 static void test_nonvolatile_ranges(void)
 {
-    static const uint16_t calibration[] = {0xF681, 0xF69C, 0xF6B7, 0xF6BF, 0xF6DC, 0xF6DF, 0xF700, 0xF70C, 0xF717,
+    static const uint16_t calibration[] = {0xF681, 0xF694, 0xF69C, 0xF6B7, 0xF6BF, 0xF6DC, 0xF6DF, 0xF700, 0xF70C, 0xF717,
                                            0xF723, 0xF74A, 0xF77A, 0xF7A6, 0xF7AA, 0xF7FF};
     static const uint16_t settings[] = {PARAM_LEVEL_EMF, PARAM_COUNTER_FINE, PARAM_SN_DEFAULT, PARAM_STORE_DISABLE,
                                         PARAM_AF_ATTENUATOR, PARAM_AF_600_OHM, PARAM_EXT_ATTEN_N,
@@ -2474,7 +2474,7 @@ static void test_serial_opened_during_bus_line(void)
     m.eeprom[0x6BB] = 0; /* PO allowed */
     snprintf(expected, sizeof expected, "%s\r\n", readings_get(READING_GEN_FREQ));
     delay_hook = open_port_with_lines;
-    gpib_send_line("PO63124,0"); /* F694, not used */
+    gpib_send_line("PO63125,0"); /* F695, not used */
     check_value(delay_hook == 0, 1, "the port opened during the PO line");
     check_serial("++read eoi\r", expected, "answer to the first line after the port opened");
     serial_close();
@@ -7579,6 +7579,83 @@ static void test_refused_writes(void)
     poll_all();
 }
 
+/* The pad of the N socket as measured (F694): it moves the generator at N, and nothing else. */
+static void test_n_pad(void)
+{
+    static const uint8_t not_calibrated[] = {0, 1, 169, 200, 231, 0xFF};
+    uint8_t calibration[0x17], pad = m.eeprom[0x694], store_disable = m.eeprom[PARAM_STORE_DISABLE - 0xF000u];
+    char what[60];
+    int differ = 0;
+
+    memcpy(calibration, &m.eeprom[0x700], sizeof calibration);
+    memset(&m.eeprom[0x700], 0, sizeof calibration);
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = 0;
+    erase_response_table();
+    app_init();
+    poll_all();
+
+    for (size_t i = 0; i < sizeof not_calibrated; i++) {
+        m.eeprom[0x694] = not_calibrated[i];
+        snprintf(what, sizeof what, "F694 = %d: the pad counts as 20 dB", not_calibrated[i]);
+        check_value(same_regs(level_at(30000000, -500, 0), expected_regs(3000, 0)), 1, what);
+    }
+    m.eeprom[0x694] = 170;
+    check_value(same_regs(level_at(30000000, -500, 0), expected_regs(3300, 0)), 1, "a pad of 17 dB: 3 dB more attenuation");
+    m.eeprom[0x694] = 230;
+    check_value(same_regs(level_at(30000000, -500, 0), expected_regs(2700, 0)), 1, "a pad of 23 dB: 3 dB less attenuation");
+
+    /* Every level of both sockets with a pad of 20.5 dB. */
+    m.eeprom[0x694] = 205;
+    for (int tenths = 0; tenths <= 1200; tenths++) {
+        int32_t fine = tenths * 10 - 50;
+
+        differ += !same_regs(level_at(30000000, (int16_t)(-tenths), 1), expected_regs(tenths * 10, 1));
+        differ += !same_regs(level_at(30000000, (int16_t)(-tenths - 200), 0), expected_regs(fine < 0 ? 0 : fine, 0));
+    }
+    check_value(differ, 0, "20.5 dB: BNC as before, N 0.5 dB higher, at the top as high as it goes");
+
+    /* One port: 26 dB to the socket, of which the pad is a part. Not where no socket is in the path. */
+    level_entered();
+    level_set_one_port(-900);
+    check_value(same_regs(read_level_regs(), expected_regs(6400 - 50, 0)), 1, "one port: 0.5 dB higher");
+    level_entered();
+    level_set_self_test(50);
+    check_value(same_regs(read_level_regs(), expected_regs(500, 0)), 1, "self test: as before");
+    level_entered();
+    level_set_parked(0);
+    check_value(same_regs(read_level_regs(), expected_regs(10000, 0)), 1, "parked: as before");
+    check_value(level_socket_loss(0), 200, "the power meter and the level range keep their 20 dB");
+
+    /* Together with the frequency response, and after a change of the frequency alone. */
+    machine_gpib_set_remote(&m, true);
+    write_test_table();
+    check_value(same_regs(level_at(2500000, -500, 0), expected_regs(3000 + 120 - 50, 0)), 1, "with -1.2 dB of the table");
+    level_at(30000000, -550, 0); /* away from the ends of a step, where it would keep the step in use */
+    synth_set_frequency(2500000);
+    check_value(same_regs(read_level_regs(), expected_regs(3500 + 120 - 50, 0)), 1, "a new frequency: both corrections");
+    synth_set_frequency(30000000);
+    check_value(same_regs(read_level_regs(), expected_regs(3500 - 50, 0)), 1, "back at 300 MHz: the pad alone");
+    erase_response_table();
+
+    /* Written over GPIB, it acts from the next level on. */
+    m.eeprom[0x694] = 0;
+    gpib_send_line("RXIP1RGFR300MZLV-50DM");
+    check_value(same_regs(read_level_regs(), expected_regs(3000, 0)), 1, "GPIB, -50 dBm at N, not calibrated");
+    gpib_send_line("PO63124,205");
+    check_value(m.eeprom[0x694], 205, "PO63124: the pad stored");
+    gpib_send_line("RGLV-60DM");
+    gpib_send_line("RGLV-50DM");
+    check_value(same_regs(read_level_regs(), expected_regs(3000 - 50, 0)), 1, "GPIB, -50 dBm at N with the pad");
+    check_text(readings_get(READING_GEN_LEVEL), "-50.0dBm", "the level shown stays the one asked for");
+
+    machine_gpib_set_remote(&m, false);
+    m.eeprom[0x694] = pad;
+    m.eeprom[PARAM_STORE_DISABLE - 0xF000u] = store_disable;
+    memcpy(&m.eeprom[0x700], calibration, sizeof calibration);
+    app_init();
+    poll_all();
+}
+
 /* One line may ask for several answers, and the controller reads them one by one. After each of them it stops listening
  * before it takes the talk address away, and the chip loses what the talker sends meanwhile. */
 static void test_gpib_several_answers(void)
@@ -8387,6 +8464,7 @@ int main(int argc, char **argv)
         test_rf_resolution();
         test_level_after_selftest();
         test_refused_writes();
+        test_n_pad();
     }
     puts(failures ? "firmware tests FAILED" : "firmware tests passed");
     return failures != 0;

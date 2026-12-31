@@ -126,6 +126,7 @@ Images written by the original firmware pass it.
 | `F68F`-`F690` | The same for the BNC socket |
 | `F691`-`F692` | AF generator attenuator, 1 to 300 in 0.1 dB, low byte first. Our firmware only; counts only while `F7A8` is non-zero. Any other value but 0 means off. |
 | `F693` | 1: power-on recalls the last session (`STORE FUNCTION` set to `RECALL`), only while `F6BB` is 0. Our firmware only. |
+| `F694` | Pad of the N socket as measured, 170 to 230 in 0.1 dB, for the RF generator. Our firmware only. Any other value means 20 dB. |
 | `F6BC`-`F6BE` | Last self test failure code of each test group (1, 2, 3) |
 | `F6E0`-`F6FD` | User-defined tones, 15 words: 0.1 Hz, or bit 15 set and whole Hz from 3276.8 Hz |
 | `F6FE`-`F6FF` | User-defined tone duration, 0.1 ms |

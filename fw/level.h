@@ -10,7 +10,8 @@
  */
 /* The loss in 0.1 dB between the instrument's own circuits and the connected equipment:
  * the internal pad of the socket plus an external attenuator, if one is set.
- * Both the RF generator level and the power meter use this value. */
+ * Both the RF generator level and the power meter use this value. What the pad of the N socket really
+ * takes off, if that is calibrated, only corrects the generator (level.c). */
 int16_t level_socket_loss(uint8_t bnc);
 
 /* An external attenuator is 0 to 40 dB in 0.1 dB; 0 means none. It stays in the EEPROM. */
